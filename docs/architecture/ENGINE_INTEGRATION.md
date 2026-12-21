@@ -26,11 +26,12 @@ file (`dlls/hl.def`). Shared struct layouts are checked by `scripts/check_abi.py
 
 | Patch | Contents |
 |---|---|
-| `engine/03_video_sound_fixes` | Video mode and window state, HUD layout after resizing (`hud_reinit`), saved renderer name, sound de-duplication (`s_dedupe_ms`, `s_logstart`) |
+| `engine/03_video_sound_fixes` | Video mode and window state, HUD layout after resizing, saved renderer name, sound de-duplication (`s_dedupe_ms`) |
 | `engine/05_ref_vk_fixes` | Renderer: loading screens, late-loaded models, view model depth range, raster flashlight, light pool, sky names, studio events |
 | `engine/06_engine_64bit_fixes` | Function names in saves, staging ring size and diagnostics, ring allocator fix |
 | `ui/04_mainui_video_options` | Hides OpenGL-only video options |
 | `ui/07_freevgui_fixes` | freevgui load crash, image loading, seek results |
+| `ui/08_mainui_no_background_map` | The menu never loads a map behind itself, even if the game folder lists one |
 
 ## Changing the engine
 

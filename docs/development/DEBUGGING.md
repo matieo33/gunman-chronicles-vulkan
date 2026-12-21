@@ -28,5 +28,5 @@ It loads the DLL without the engine and prints exceptions with module and offset
 
 ## Useful console commands
 
-`developer 2`, `s_show 1` (playing sounds), `s_logstart 1` (log every sound start), `hud_reinit`,
+`developer 2`, `s_show 1` (playing sounds),
 `r_speeds 1`. Renderer options: [rendering/DEBUGGING.md](../rendering/DEBUGGING.md).

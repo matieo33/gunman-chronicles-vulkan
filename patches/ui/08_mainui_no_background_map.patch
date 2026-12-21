@@ -1,0 +1,45 @@
+--- a/3rdparty/mainui/BaseMenu.cpp
++++ b/3rdparty/mainui/BaseMenu.cpp
+@@ -1015,32 +1015,6 @@
+ 	EngFuncs::COM_FreeFile( afile );
+ }
+ 
+-static void UI_LoadBackgroundMapList( void )
+-{
+-	if( !EngFuncs::FileExists( "scripts/chapterbackgrounds.txt", true ))
+-		return;
+-
+-	char *afile = (char *)EngFuncs::COM_LoadFile( "scripts/chapterbackgrounds.txt", NULL );
+-	char *pfile = afile;
+-	char token[1024];
+-
+-	if( !afile )
+-	{
+-		Con_Printf( "UI_LoadBackgroundMapList: chapterbackgrounds.txt not found\n" );
+-		return;
+-	}
+-
+-	while(( pfile = EngFuncs::COM_ParseFile( pfile, token, sizeof( token ))) != NULL )
+-	{
+-		// skip the numbers (old format list)
+-		if( isdigit( token[0] )) continue;
+-
+-		uiStatic.bgmaps.AddToTail( token );
+-	}
+-
+-	EngFuncs::COM_FreeFile( afile );
+-}
+-
+ static void UI_LoadSounds( void )
+ {
+ 	memset( uiStatic.sounds, 0, sizeof( uiStatic.sounds ) );
+@@ -1112,9 +1086,6 @@
+ 
+ 	UI_ScaleCoords( NULL, NULL, &uiStatic.outlineWidth, NULL );
+ 
+-	// trying to load chapterbackgrounds.txt
+-	UI_LoadBackgroundMapList ();
+-
+ 	// VidInit FontManager
+ 	g_FontMgr->VidInit();
+ 

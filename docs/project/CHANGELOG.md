@@ -5,7 +5,8 @@ Work before 2026-12-21 (Git history starts that day) is summarised from the arch
 
 ## 2026-12-21: `release` branch
 
-- Removed the custom features: modern menu, background map, console window, subtitles, `spawn_tank`, `-quietlog`, modern key binds.
+- Removed the custom features: modern menu, background map, console window, subtitles, `spawn_tank`, `-quietlog`, modern key binds, the added debug commands (`hud_reinit`, `s_logstart`).
+- The menu no longer loads a background map.
 - Kept the fixes and the raster flashlight. Patches 01 and 02 deleted; 03 and 04 reduced and renamed.
 - Game DLL source unchanged.
 

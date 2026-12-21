@@ -17,42 +17,6 @@
  	if( !V_PreRender( )) return;
  
  	switch( cls.state )
-@@ -865,6 +868,17 @@
- 	Cvar_SetValue( "viewsize", Q_max( scr_viewsize.value - 10, 30 ));
- }
- 
-+static void SCR_HudReinit_f( void )
-+{
-+	if( clgame.hInstance && ref.initialized )
-+	{
-+		CL_GetScreenInfo( NULL );
-+		CL_ClearSpriteTextures();
-+		clgame.dllFuncs.pfnVidInit();
-+		Con_Printf( "HUD re-initialised for %ix%i (scrinfo %ix%i)\n", refState.width, refState.height, clgame.scrInfo.iWidth, clgame.scrInfo.iHeight );
-+	}
-+}
-+
- /*
- ==================
- SCR_VidInit
-@@ -906,6 +920,9 @@
- 	// restart console size
- 	Con_VidInit ();
- 	Touch_NotifyResize();
-+
-+	// Do not run the client VidInit again a few frames later: Gunman's VGUI HUD treats every VidInit as a new level
-+	// and hides the weapon list. The hud_reinit command does it by hand.
- }
- 
- /*
-@@ -935,6 +952,7 @@
- #endif // NDEBUG
- 
- 	// register our commands
-+	Cmd_AddCommand( "hud_reinit", SCR_HudReinit_f, "re-run the client HUD init for the current resolution" );
- 	Cmd_AddCommand( "skyname", CL_SetSky_f, "set new skybox by basename" );
- 	Cmd_AddCommand( "loadsky", CL_SetSky_f, "set new skybox by basename" );
- 	Cmd_AddCommand( "viewpos", SCR_Viewpos_f, "prints current player origin" );
 --- a/engine/client/dll_int/ref_common.c
 +++ b/engine/client/dll_int/ref_common.c
 @@ -920,6 +920,11 @@
@@ -69,25 +33,21 @@
  	return true;
 --- a/engine/client/sound/s_main.c
 +++ b/engine/client/sound/s_main.c
-@@ -49,6 +49,8 @@
+@@ -49,6 +49,7 @@
  CVAR_DEFINE( s_musicfadetime, "MP3FadeTime", "2.0", FCVAR_ARCHIVE|FCVAR_FILTERABLE, "background music fade out time in seconds for \"cd fadeout\" command" );
  static CVAR_DEFINE( s_mixahead, "_snd_mixahead", "0.12", FCVAR_FILTERABLE, "how much sound to mix ahead of time" );
  static CVAR_DEFINE_AUTO( s_show, "0", FCVAR_ARCHIVE|FCVAR_FILTERABLE, "show playing sounds" );
 +static CVAR_DEFINE_AUTO( s_dedupe_ms, "80", FCVAR_ARCHIVE, "drop the same sound restarted on the same entity/channel within this many ms (0 = off)" );
-+static CVAR_DEFINE_AUTO( s_logstart, "0", 0, "print every started entity sound to the console/log" );
  CVAR_DEFINE_AUTO( s_lerping, "0", FCVAR_ARCHIVE|FCVAR_FILTERABLE, "apply interpolation to sound output" );
  static CVAR_DEFINE( s_ambient_level, "ambient_level", "0.3", FCVAR_ARCHIVE|FCVAR_FILTERABLE, "volume of environment noises (water and wind)" );
  static CVAR_DEFINE( s_ambient_fade, "ambient_fade", "1000", FCVAR_ARCHIVE|FCVAR_FILTERABLE, "rate of volume fading when client is moving" );
-@@ -631,8 +633,35 @@
+@@ -631,8 +632,32 @@
  	qboolean	bIgnore = false;
  
  	if( !snd.initialized ) return;
 +
  	sfx = S_GetSfxByHandle( handle );
  	if( !sfx ) return;
-+
-+	if( s_logstart.value != 0.0f )
-+		Con_Printf( "S_StartSound: ent %i chan %i vol %.2f attn %.2f flags %i %s\n", ent, chan, fvol, attn, flags, sfx->name );
 +
 +	// the game can re-trigger the same sound many times in a row (animation events fired every frame,
 +	// attack loops); restarting it each time sounds like spam, so drop exact repeats of a very recent start
@@ -114,12 +74,11 @@
  
  	vol = bound( 0, fvol * 255, 255 );
  	if( pitch <= 1 ) pitch = PITCH_NORM; // Invasion issues
-@@ -1990,6 +2019,8 @@
+@@ -1990,6 +2015,7 @@
  	Cvar_RegisterVariable( &s_musicfadetime );
  	Cvar_RegisterVariable( &s_mixahead );
  	Cvar_RegisterVariable( &s_show );
 +	Cvar_RegisterVariable( &s_dedupe_ms );
-+	Cvar_RegisterVariable( &s_logstart );
  	Cvar_RegisterVariable( &s_lerping );
  	Cvar_RegisterVariable( &s_ambient_level );
  	Cvar_RegisterVariable( &s_ambient_fade );
