@@ -10,8 +10,8 @@ from decompiled source. You need your own copy of the game; it is only read.
 
 | Version | Branch | What it is |
 |---|---|---|
-| **Original** | [`release`](https://github.com/matieo33/gunman-chronicles-vulkan/tree/release) (you are here) | The base game on Vulkan: stock menu, fixes and a raster flashlight, cheats locked. [Releases](https://github.com/matieo33/gunman-chronicles-vulkan/releases) are made from it |
-| **Remake** | [`main`](https://github.com/matieo33/gunman-chronicles-vulkan/tree/main) | The same base plus custom features: new menu with a 3D background, movable console, subtitles, tank spawning, modern key binds |
+| **Vulkan** | [`vulkan`](https://github.com/matieo33/gunman-chronicles-vulkan/tree/vulkan) (you are here) | The base game on Vulkan: stock menu, fixes and a raster flashlight, cheats locked. [Releases](https://github.com/matieo33/gunman-chronicles-vulkan/releases) are made from it |
+| **Remake** | [`remake`](https://github.com/matieo33/gunman-chronicles-vulkan/tree/remake) | The same base plus custom features: new menu with a 3D background, movable console, subtitles, tank spawning, modern key binds |
 
 ## What differs from the original
 

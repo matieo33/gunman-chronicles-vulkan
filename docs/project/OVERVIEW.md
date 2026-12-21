@@ -17,7 +17,7 @@ You need your own copy of the game. It is only read; saves and settings go to `r
 | 64-bit engine, renderer and menu | Done |
 | 64-bit server and client DLLs | Done; the client includes VGUI through freevgui |
 | Playable in raster mode | Done. Several maps, death and reload, level changes were played |
-| Custom menu, console window, subtitles, tank spawning | Not in this branch; on `main` |
+| Custom menu, console window, subtitles, tank spawning | Not in this branch; on `remake` |
 | Hardware ray tracing | Experimental. Runs, but maps are black because the game has no light data for it |
 | Post-processing effects | Planned |
 | Behaviour comparison with the 32-bit game | Not started |
