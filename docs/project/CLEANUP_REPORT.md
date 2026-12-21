@@ -2,7 +2,7 @@
 
 Restructuring of 2026-12-21. The state before it is the Git tag `baseline-original-layout`.
 
-**No user file was deleted.** `run/` was not touched. Folders that are now unused are still on disk (see below).
+**No user file was deleted.** The restructuring did not touch `run/`. Old build output was removed afterwards (see below).
 
 ## Moved
 
@@ -45,13 +45,7 @@ The four Python scripts are in `docs/archive/legacy-scripts/`. The six PowerShel
 | `external/` | Reproducible | Ignored by Git, pinned |
 | `run/` | User data and generated files | Ignored by Git, untouched |
 
-## Unused files still on disk
+## Deleted after the restructuring
 
-All are ignored by Git and can be deleted by hand. They were kept because deleting them cannot be undone.
-
-| Path | Size | Note |
-|---|---|---|
-| `build/decomp_patched` | 8 MB | Now `src/game` |
-| `build/freevgui_patched` | 0.5 MB | Now patch 07 |
-| `build/game`, `build/tools`, `build/game_build.log` | 97 MB | Replaced by `build/x64`. `build/game` holds the debug symbols of the DLLs currently in `run/` |
-| `logs/` | 1.6 MB | Old transcripts; new ones go to `build/logs` |
+Deleted on 2026-12-21 with the owner's approval, after a successful rebuild was staged. All of it was generated and ignored by Git (107 MB):
+`build/decomp_patched`, `build/freevgui_patched`, `build/game`, `build/tools`, `build/game_build.log`, `logs/`.
