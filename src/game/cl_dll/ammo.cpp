@@ -293,7 +293,7 @@ static int iSpriteUnknown;	// sic: retail has 4 bytes here that nothing reads or
 
 int giBucketHeight, giBucketWidth, giABHeight, giABWidth; // Ammo Bar width and height
 
-HSPRITE ghsprBuckets;					// Sprite for top row of weapons menu
+HSPRITE_GC ghsprBuckets;					// Sprite for top row of weapons menu
 
 
 DECLARE_MESSAGE(m_Ammo, CurWeapon );	// Current weapon and clip
@@ -650,7 +650,7 @@ void CHudAmmo::Think(void)
 // Helper function to return a Ammo pointer from id
 //
 
-HSPRITE* WeaponsResource :: GetAmmoPicFromWeapon( int iAmmoId, wrect_t& rect )
+HSPRITE_GC* WeaponsResource :: GetAmmoPicFromWeapon( int iAmmoId, wrect_t& rect )
 {
 	for ( int i = 0; i < MAX_WEAPONS; i++ )
 	{

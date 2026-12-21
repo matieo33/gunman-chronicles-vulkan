@@ -162,7 +162,7 @@ void CCrowbar::PrimaryAttack()
 {
 	if (! Swing( 1 ))
 	{
-		SetThink( SwingAgain );
+		SetThink(&CCrowbar::SwingAgain);
 		pev->nextthink = gpGlobals->time + 0.1;
 	}
 }
@@ -322,7 +322,7 @@ int CCrowbar::Swing( int fFirst )
 
 		// delay the decal a bit
 		m_trHit = tr;
-		SetThink( Smack );
+		SetThink(&CCrowbar::Smack);
 		pev->nextthink = gpGlobals->time + 0.2;
 
 		m_pPlayer->m_iWeaponVolume = flVol * CROWBAR_WALLHIT_VOLUME;

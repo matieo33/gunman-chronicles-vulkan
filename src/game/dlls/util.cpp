@@ -2045,7 +2045,7 @@ void CSave :: WritePositionVector( const char *pname, const float *value, int co
 }
 
 
-void CSave :: WriteFunction( const char *pname, const int *data, int count )
+void CSave :: WriteFunction( const char *pname, void * const *data, int count )
 {
 	const char *functionName;
 
@@ -2107,6 +2107,20 @@ void EntvarsKeyvalue( entvars_t *pev, KeyValueData *pkvd )
 
 
 
+// gc: in-memory element size/stride of a saved field (the file stores 4-byte entity indices, memory holds real pointers)
+static int gcMemSize( int type )
+{
+	switch( type )
+	{
+	case FIELD_CLASSPTR: return sizeof( CBaseEntity * );
+	case FIELD_EVARS: return sizeof( entvars_t * );
+	case FIELD_EDICT: return sizeof( edict_t * );
+	case FIELD_EHANDLE: return sizeof( EHANDLE );
+	default: return gSizes[type];
+	}
+}
+static int gcMemStride( int type ) { return ( type == FIELD_EHANDLE ) ? gSizes[type] : gcMemSize( type ); } // EHANDLE: restore adds the difference itself
+
 int CSave :: WriteEntVars( const char *pname, entvars_t *pev )
 {
 	return WriteFields( pname, pev, gEntvarsDescription, ENTVARS_COUNT );
@@ -2126,7 +2140,7 @@ int CSave :: WriteFields( const char *pname, void *pBaseData, TYPEDESCRIPTION *p
 	{
 		void *pOutputData;
 		pOutputData = ((char *)pBaseData + pFields[i].fieldOffset );
-		if ( DataEmpty( (const char *)pOutputData, pFields[i].fieldSize * gSizes[pFields[i].fieldType] ) )
+		if ( DataEmpty( (const char *)pOutputData, pFields[i].fieldSize * gcMemSize( pFields[i].fieldType ) ) )
 			emptyCount++;
 	}
 
@@ -2141,7 +2155,7 @@ int CSave :: WriteFields( const char *pname, void *pBaseData, TYPEDESCRIPTION *p
 		pOutputData = ((char *)pBaseData + pTest->fieldOffset );
 
 		// UNDONE: Must we do this twice?
-		if ( DataEmpty( (const char *)pOutputData, pTest->fieldSize * gSizes[pTest->fieldType] ) )
+		if ( DataEmpty( (const char *)pOutputData, pTest->fieldSize * gcMemSize( pTest->fieldType ) ) )
 			continue;
 
 		switch( pTest->fieldType )
@@ -2213,7 +2227,7 @@ int CSave :: WriteFields( const char *pname, void *pBaseData, TYPEDESCRIPTION *p
 		break;
 
 		case FIELD_FUNCTION:
-			WriteFunction( pTest->fieldName, (int *)(char *)pOutputData, pTest->fieldSize );
+			WriteFunction( pTest->fieldName, (void **)(char *)pOutputData, pTest->fieldSize );
 		break;
 		default:
 			ALERT( at_error, "Bad field type\n" );
@@ -2315,7 +2329,7 @@ int CRestore::ReadField( void *pBaseData, TYPEDESCRIPTION *pFields, int fieldCou
 			{
 				for ( j = 0; j < pTest->fieldSize; j++ )
 				{
-					void *pOutputData = ((char *)pBaseData + pTest->fieldOffset + (j*gSizes[pTest->fieldType]) );
+					void *pOutputData = ((char *)pBaseData + pTest->fieldOffset + (j*gcMemStride( pTest->fieldType )) );
 					void *pInputData = (char *)pData + j * gSizes[pTest->fieldType];
 
 					switch( pTest->fieldType )
@@ -2428,9 +2442,9 @@ int CRestore::ReadField( void *pBaseData, TYPEDESCRIPTION *pFields, int fieldCou
 					break;
 					case FIELD_FUNCTION:
 						if ( strlen( (char *)pInputData ) == 0 )
-							*((int *)pOutputData) = 0;
+							*((void **)pOutputData) = NULL;
 						else
-							*((int *)pOutputData) = FUNCTION_FROM_NAME( (char *)pInputData );
+							*((void **)pOutputData) = FUNCTION_FROM_NAME( (char *)pInputData );
 					break;
 
 					default:
@@ -2487,7 +2501,7 @@ int CRestore::ReadFields( const char *pname, void *pBaseData, TYPEDESCRIPTION *p
 	{
 		// Don't clear global fields
 		if ( !m_global || !(pFields[i].flags & FTYPEDESC_GLOBAL) )
-			memset( ((char *)pBaseData + pFields[i].fieldOffset), 0, pFields[i].fieldSize * gSizes[pFields[i].fieldType] );
+			memset( ((char *)pBaseData + pFields[i].fieldOffset), 0, pFields[i].fieldSize * gcMemSize( pFields[i].fieldType ) );
 	}
 
 	for ( i = 0; i < fileCount; i++ )
@@ -2619,4 +2633,15 @@ int	CRestore::BufferCheckZString( const char *string )
 			return 1;
 	}
 	return 0;
+}
+
+
+// ---- 64-bit port (patch_decomp.py): pointer-safe MAKE_STRING ----
+#include <limits.h>
+int gc_MakeString(const char *s)
+{
+	long long d = (long long)(s - STRING(0));
+	if (d > INT_MAX || d < INT_MIN)
+		return ALLOC_STRING(s);   // engine copies it into its string pool and returns a valid offset
+	return (int)d;
 }

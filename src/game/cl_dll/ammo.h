@@ -44,21 +44,21 @@ struct WEAPON
 	int		iCustomSettings;	// how many settings it has
 	int		iCustomSetting;		// the current one, from 1
 
-	HSPRITE hActive;
+	HSPRITE_GC hActive;
 	wrect_t rcActive;
-	HSPRITE hInactive;
+	HSPRITE_GC hInactive;
 	wrect_t rcInactive;
-	HSPRITE	hAmmo;
+	HSPRITE_GC	hAmmo;
 	wrect_t rcAmmo;
-	HSPRITE hAmmo2;
+	HSPRITE_GC hAmmo2;
 	wrect_t rcAmmo2;
-	HSPRITE hCrosshair;
+	HSPRITE_GC hCrosshair;
 	wrect_t rcCrosshair;
-	HSPRITE hAutoaim;
+	HSPRITE_GC hAutoaim;
 	wrect_t rcAutoaim;
-	HSPRITE hZoomedCrosshair;
+	HSPRITE_GC hZoomedCrosshair;
 	wrect_t rcZoomedCrosshair;
-	HSPRITE hZoomedAutoaim;
+	HSPRITE_GC hZoomedAutoaim;
 	wrect_t rcZoomedAutoaim;
 };
 

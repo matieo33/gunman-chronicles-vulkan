@@ -293,9 +293,9 @@ void CSoundEnt :: InsertSound ( int iType, const Vector &vecOrigin, int iVolume,
 void RadiusDamage( Vector vecSrc, entvars_t *pevInflictor, entvars_t *pevAttacker, float flDamage, float flRadius, int iClassIgnore, int bitsDamageType ) { }
 Vector CBaseMonster :: GetGunPosition( void ) { return g_vecZero; }
 void CBaseMonster :: Precache( void ) { }
-EHANDLE :: operator int ( ) { }	// sic: no return value (retail's is a bare ret)
+EHANDLE :: operator int ( ) { return 0; }	// sic: no return value (retail's is a bare ret)
 float	CBaseMonster::VecToYaw ( Vector vecDir ) { return 0.0; }
-EHANDLE :: operator CBaseEntity *() { }	// sic: no return value either (retail calls a bare ret)
+EHANDLE :: operator CBaseEntity *() { return 0; }	// sic: no return value either (retail calls a bare ret)
 void CSprite::AnimateUntilDead( void ) { }
 void CBeam::RelinkBeam( void ) { }
 void CGrenade::Explode( Vector, Vector ) { }

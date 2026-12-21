@@ -551,7 +551,7 @@ void CScientist :: Spawn( void )
 	MonsterInit();
 
 	m_afCapability |= bits_CAP_TURN_HEAD;
-	SetUse( ToggleUse );
+	SetUse(&CScientist::ToggleUse);
 	pev->view_ofs = Vector ( 0, 0, 50 );// position of the eyes relative to monster's origin.
 }
 
@@ -1602,7 +1602,7 @@ void CSittingScientist :: Spawn( )
 	pev->sequence = m_baseSequence + RANDOM_LONG(0,4);
 	ResetSequenceInfo( );
 
-	SetThink (SittingThink);
+	SetThink(&CSittingScientist::SittingThink);
 	pev->nextthink = gpGlobals->time + 0.1;
 
 	DROP_TO_FLOOR ( ENT(pev) );

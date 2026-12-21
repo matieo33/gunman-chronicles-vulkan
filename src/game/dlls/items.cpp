@@ -113,7 +113,7 @@ void CItem::Spawn( void )
 	pev->solid = SOLID_TRIGGER;
 	UTIL_SetOrigin( pev, pev->origin );
 	UTIL_SetSize(pev, Vector(-16, -16, 0), Vector(16, 16, 16));
-	SetTouch(ItemTouch);
+	SetTouch(&CItem::ItemTouch);
 
 	if (DROP_TO_FLOOR(ENT(pev)) == 0)
 	{
@@ -122,7 +122,7 @@ void CItem::Spawn( void )
 		return;
 	}
 
-	SetThink( GlowThink );
+	SetThink(&CItem::GlowThink);
 	pev->nextthink = gpGlobals->time;
 }
 
@@ -202,7 +202,7 @@ CBaseEntity* CItem::Respawn( void )
 
 	UTIL_SetOrigin( pev, g_pGameRules->VecItemRespawnSpot( this ) );// blip to whereever you should respawn.
 
-	SetThink ( Materialize );
+	SetThink(&CItem::Materialize);
 	pev->nextthink = g_pGameRules->FlItemRespawnTime( this ); 
 	return this;
 }
@@ -215,11 +215,11 @@ void CItem::Materialize( void )
 		EMIT_SOUND_DYN( ENT(pev), CHAN_WEAPON, "items/suitchargeok1.wav", 1, ATTN_NORM, 0, 150 );
 		pev->effects &= ~EF_NODRAW;
 		pev->effects |= EF_MUZZLEFLASH;
-		SetThink( GlowThink );
+		SetThink(&CItem::GlowThink);
 		pev->nextthink = gpGlobals->time;
 	}
 
-	SetTouch( ItemTouch );
+	SetTouch(&CItem::ItemTouch);
 }
 
 class CItemBattery : public CItem

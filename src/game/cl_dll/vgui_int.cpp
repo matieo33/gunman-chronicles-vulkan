@@ -76,6 +76,8 @@ void* VGui_GetPanel()
 	return (Panel*)gEngfuncs.VGui_GetPanel();
 }
 
+static int gcViewW = 0, gcViewH = 0;
+
 void VGui_Startup()
 {
 	Panel* root=(Panel*)VGui_GetPanel();
@@ -95,12 +97,25 @@ void VGui_Startup()
 //		delete gViewPort;
 //		gViewPort = NULL;
 
-		gViewPort->Initialize();
+		if (gcViewW != ScreenWidth || gcViewH != ScreenHeight)
+		{
+			// video mode changed: detach the old viewport (not deleted on purpose, nothing may still touch it while we are inside a VidInit) and build a new one for the new size
+			root->removeChild(gViewPort);
+			gViewPort->setVisible(false);
+			gViewPort = new TeamFortressViewport(0,0,root->getWide(),root->getTall());
+			gViewPort->setParent(root);
+			gcViewW = ScreenWidth;
+			gcViewH = ScreenHeight;
+		}
+		else
+			gViewPort->Initialize();
 	}
 	else
 	{
 		gViewPort = new TeamFortressViewport(0,0,root->getWide(),root->getTall());
 		gViewPort->setParent(root);
+		gcViewW = ScreenWidth;
+		gcViewH = ScreenHeight;
 	}
 
 	/*
