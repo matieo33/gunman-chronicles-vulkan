@@ -1,0 +1,76 @@
+# Building
+
+Windows x64 only. First time: [Windows setup](WINDOWS_SETUP.md).
+
+## Quick way
+
+Double-click in the project folder:
+
+| File | Does |
+|---|---|
+| `RUN_ME_bootstrap.bat` | First time: installs missing tools (asks for administrator rights), fetches, builds, stages |
+| `RUN_ME_rebuild_all.bat` | Engine + game DLLs + stage |
+| `RUN_ME_rebuild_engine.bat` | Engine, renderer, menu + stage |
+| `RUN_ME_rebuild_game.bat` | Game DLLs + stage |
+
+Then start `run\play_vulkan_raster.bat`.
+
+> Staging a changed `gunman.dll` makes existing saves unusable. Copy `run\rewolf\save` first, or build without staging.
+
+## From a shell
+
+Any PowerShell works; the scripts find Visual Studio themselves.
+
+```powershell
+scripts\fetch_deps.ps1                  # external\ and patches; needed once and after changing a pin
+scripts\build.ps1 -Target all -NoStage  # build only; run\ is not touched
+scripts\test.ps1                        # automated checks
+scripts\stage.ps1                       # copy the result into run\
+```
+
+If scripts are blocked: `powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Target all`.
+
+| Script | Notes |
+|---|---|
+| `build.ps1 -Target all\|engine\|game [-NoStage]` | Writes `build\logs\build_<target>.log`. Stops at the first failure and then does not stage |
+| `build_engine.ps1 [-Type debug]` | waf. Output in `build\engine` |
+| `build_game.ps1` | CMake preset `x64`. Output in `build\x64\bin\Release`. Also runs the DLL load tests |
+| `stage.ps1 [-GameDir ...] [-RunDir ...]` | Use another `-RunDir` to try a build without touching your saves |
+| `patches.py apply\|check\|refresh <engine dir>` | See [Changing the engine](../architecture/ENGINE_INTEGRATION.md#changing-the-engine) |
+
+On the development PC a clean engine build takes about 50 seconds and the game DLLs about the same.
+
+## CMake directly
+
+From an "x64 Native Tools" prompt or in Visual Studio (open the folder), after `fetch_deps.ps1`:
+
+```powershell
+cmake --preset x64
+cmake --build --preset release --parallel
+ctest --preset release
+```
+
+Targets: `gunman_server`, `gunman_client`, `freevgui_obj`, `dllprobe`. A Debug configuration builds and loads too:
+`cmake --build build/x64 --config Debug`.
+
+The engine is not a CMake target, because it has its own upstream build system
+([ADR 0002](../decisions/0002-engine-dependency-management.md)).
+
+## Machine-specific paths
+
+Copy `scripts\config.local.example.ps1` to `scripts\config.local.ps1` (ignored by Git) and set what differs, usually `$GameDir`.
+
+## Clean build
+
+Delete `build\` and `external\xash3d-fwgs\build\`. Never delete `run\`: it holds saves and settings.
+
+## Problems
+
+| Message | Cause |
+|---|---|
+| `PATCHES FAILED: edited by hand` | You changed engine files. Run `patches.py refresh` to keep the changes |
+| `hunk ... does not match` | The engine is at another commit than the patches expect, or a patch was edited wrongly |
+| waf cannot find MSVC | The variable `NoDefaultCurrentDirectoryInExePath` is set (common in agent shells) and breaks `vcvars64.bat`. The project scripts clear it; do so yourself if you call waf directly |
+| `VULKAN_SDK is not set` | Install the SDK, then open a new shell |
+| `freevgui is not patched` | Run `patches.py apply external\xash3d-fwgs` |
+| Warnings D9035, LNK4070, C4005, C4091, C4251 | Known and harmless |

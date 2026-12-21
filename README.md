@@ -1,31 +1,37 @@
 # Gunman Chronicles Vulkan (64-bit)
 
-Goal: run Gunman Chronicles on a 64-bit Xash3D FWGS engine with the experimental Vulkan renderer (`ref_vk`), using the
-decompiled `gunman.dll` / `client.dll` sources from `..\sdk-decomps-gunman-chronicles` rebuilt as 64-bit game DLLs.
+Runs Gunman Chronicles (2000) on a 64-bit Xash3D FWGS engine with the experimental Vulkan renderer `ref_vk`, using game DLLs rebuilt for x64
+from decompiled source. You need your own copy of the game; it is only read.
 
-The existing 32-bit OpenGL work in `..\Gunman Chronicles Remake` is untouched and stays the fallback.
+**Status:** playable in raster mode on Windows. Ray tracing starts but maps are black. Details: [overview](docs/project/OVERVIEW.md),
+[known issues](docs/project/KNOWN_ISSUES.md).
 
-## Why this needs two halves
-1. **Engine**: 64-bit `xash.dll` + `ref_vk.dll`. Source: w23's `vulkan` branch of xash3d-fwgs (pinned in `scripts\config.ps1`).
-2. **Game logic**: the original `gunman.dll` / `client.dll` are 32-bit, and a 64-bit engine cannot load them.
-   They must be rebuilt from the decomp sources as 64-bit DLLs. This is the hard part (see `docs\PORTING_64BIT.md`).
+## Build and play
+
+Double-click:
+
+1. `RUN_ME_bootstrap.bat`, first time only: installs tools, fetches the engine, builds everything.
+2. `run\play_vulkan_raster.bat` to play.
+3. After changes: `RUN_ME_rebuild_all.bat`, `RUN_ME_rebuild_engine.bat` or `RUN_ME_rebuild_game.bat`.
+
+If the game is not in `C:\MagiPacks\Gunman Chronicles`, set the path in `scripts\config.local.ps1`
+([setup](docs/development/WINDOWS_SETUP.md)). Rebuilding changed server code makes old saves unusable
+([building](docs/development/BUILDING.md)).
 
 ## Layout
-- `scripts\`    PowerShell + Python patch scripts: check tools, fetch/patch/build engine, build game DLLs, stage a runnable folder.
-- `game\`       CMake project that builds the 64-bit server and client DLLs from the decomp tree.
-- `docs\PLAN.md`           milestones, risks, what is verified vs. not.
-- `docs\PORTING_64BIT.md`  what was needed to get the decomp running as 64-bit DLLs.
-- `tools\dllprobe.c`  loads a DLL outside the engine and reports crashes.
-- `src\` (created by script)   engine checkout.  `build\` (created)  outputs.  `run\` (created)  runnable game folder.
 
-## Status
-The game runs on the 64-bit Vulkan engine (see `docs\PLAN.md` for the state of each milestone and the known issues).
+| Path | Contents |
+|---|---|
+| `src/` | Game source and compatibility layer |
+| `patches/` | Changes to the engine, renderer and menu |
+| `scripts/`, `tools/` | Build, test and diagnostic tools |
+| `docs/` | [Documentation](docs/README.md) |
+| `external/`, `build/` | Fetched and generated; not in Git |
+| `run/` | The runnable game with **your saves and settings**; not in Git |
 
-## Use (double-click, in the project folder)
-- `RUN_ME_bootstrap.bat`: first-time install and full build (asks for admin).
-- `RUN_ME_rebuild_game.bat`: rebuild the 64-bit `gunman.dll`/`client.dll` and re-stage.
-- `RUN_ME_rebuild_engine.bat`: rebuild the engine (applies `scripts\patch_engine.py`) and re-stage.
-- `run\play_vulkan_raster.bat`: play in plain raster mode (recommended; ray tracing needs per-map light files Gunman lacks).
-- `run\play_vulkan.bat`: play with ray tracing on. Engine log: `run\engine.log`.
+Working on the code: [contributing](docs/development/CONTRIBUTING.md). AI agents: [AGENTS.md](AGENTS.md).
 
-The original game folder (`C:\MagiPacks\Gunman Chronicles`) is only read (`-rodir`); configs and saves go to `run\rewolf`.
+## Rights
+
+Private project. It contains decompiled game code and Valve SDK code and has no licence of its own. **Do not redistribute**
+([details](docs/project/DEPENDENCIES.md)).

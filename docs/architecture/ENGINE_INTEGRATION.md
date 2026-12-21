@@ -1,0 +1,50 @@
+# Engine integration
+
+## Interfaces
+
+| Boundary | Entry point | Version | Engine side | Game side |
+|---|---|---|---|---|
+| Server DLL | `GiveFnptrsToDll`, `GetEntityAPI` | 140 | `engine/server/sv_game.c` | `src/game/dlls/h_export.cpp`, `cbase.cpp:34` (function table) |
+| Server entities | One export per entity class (`LINK_ENTITY_TO_CLASS`) | n/a | `sv_game.c` | 440 uses across `dlls/` |
+| Client DLL | `Initialize`, `HUD_*`, `CL_*`, `CAM_*`, `IN_*` exports | 7 | `engine/client/dll_int/cl_game.c` | `cl_dll/cdll_int.cpp`, `entity.cpp`, `input.cpp`, `view.cpp`, `hl/hl_weapons.cpp` |
+| VGUI | `GetVGUISupportAPI` | 1 | client module probe | freevgui inside `client.dll` |
+| Renderer | `GetRefAPI` | 20 | `engine/client/dll_int/ref_common.c` | `ref/vk/vk_rmain.c:676` |
+| Menu | menu API | n/a | `engine/client/dll_int/cl_gameui.c` | `3rdparty/mainui` |
+
+Paths without a prefix are in `external/xash3d-fwgs` for the engine and `src/game` for the game. The server exports use a `.def`
+file (`dlls/hl.def`). Shared struct layouts are checked by `scripts/check_abi.py`.
+
+## Loading and folders
+
+- 64-bit game libraries carry the suffix `_amd64`.
+- `-rodir <game folder>` makes the retail install a read-only search path; everything written goes to `run/rewolf`.
+- `ref_vk` opens shaders by bare file name, so `*.spv` and `rt.meat` sit in the root of `run/`.
+- `rt_force_disable` is read before `+` commands from the command line run. It only works from `run/rewolf/vk.cfg`, where the
+  launchers write it.
+
+## Engine changes
+
+| Patch | Contents |
+|---|---|
+| `engine/01_tank_spawning` | `spawn_tank`, `spawn_block`, menu background camera on the server |
+| `engine/02_console_window` | Movable, resizable console: `con_window`, `con_winrect`, `con_winalpha`, `con_winreset`, `bgcam_save` |
+| `engine/03_menu_subtitles_engine` | `subtitles.c` (`sub_*`), background map behaviour, video mode and window state, sound de-duplication (`s_dedupe_ms`, `s_logstart`), `hud_reinit` |
+| `engine/05_ref_vk_fixes` | Renderer: loading screens, late-loaded models, view model depth range, raster flashlight, light pool, sky names, studio events |
+| `engine/06_engine_64bit_fixes` | Function names in saves, `-quietlog`, staging ring size and diagnostics, ring allocator fix |
+| `ui/04_mainui_modern` | Modern menu |
+| `ui/07_freevgui_fixes` | freevgui load crash, image loading, seek results |
+
+## Changing the engine
+
+The checkout in `external/xash3d-fwgs` is not versioned by this repository. **The patch files are the source of truth.**
+
+1. Edit files in `external/xash3d-fwgs` and test.
+2. Write the edits back: `python -I scripts/patches.py refresh external/xash3d-fwgs`. Each file goes back to the patch that already
+   owns it. For files no patch owns yet, add `--new patches/engine/08_short_name.patch`.
+3. Check and commit: `python -I scripts/patches.py check external/xash3d-fwgs`, then commit the patch files.
+
+Rules the tool enforces: a file belongs to one patch only, and applying never overwrites an edit made by hand. If a build stops
+with "edited by hand since the last apply", do step 2, or discard the edit with `apply --force`.
+
+`check` and `refresh` look for edits in the engine and in submodules that already have a patch. The first change to any other
+submodule is not detected.

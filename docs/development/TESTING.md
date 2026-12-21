@@ -1,0 +1,59 @@
+# Testing
+
+## Automated
+
+```powershell
+scripts\build.ps1 -Target all -NoStage
+scripts\test.ps1
+```
+
+`test.ps1` takes a few seconds and exits with 1 if anything fails.
+
+| Check | Finds |
+|---|---|
+| Engine matches patches | Engine edits that would be lost because no patch contains them |
+| Documentation links | Broken relative links and anchors |
+| Engine/game ABI | A shared struct whose fields moved on one side |
+| Game DLLs load | Crashes while loading, missing exports (`dllprobe`, through CTest) |
+| SPIR-V validation | Invalid shaders |
+
+There are **no automated gameplay or rendering tests**. A passing run does not mean the game works.
+
+## What to test after a change
+
+| Changed | At least |
+|---|---|
+| `src/game/dlls` | `test.ps1`; new game, save, load, die, change level. Old saves will not load |
+| `src/game/cl_dll` | `test.ps1`; HUD, resolution change, weapon switching |
+| `src/game/pm_shared` or a weapon file | Both rows above: this code is in both DLLs |
+| Headers in `src/game/{engine,common,pm_shared}` | The ABI check must pass; rebuild both DLLs |
+| `ref/vk` | `test.ps1`; one indoor and one outdoor map in raster mode; also `-vkvalidate` |
+| Shaders | SPIR-V validation, then as above |
+| `3rdparty/mainui` | Every menu page, change and reload settings |
+| `engine/` | Start, new game, save and load, console, clean exit |
+| `scripts/`, CMake | Build from a clean clone; stage into a scratch folder with `-RunDir` |
+
+## Manual play test
+
+Use `run\play_vulkan_raster.bat`.
+
+1. Menu appears with its background map; settings survive a restart.
+2. New game: HUD visible, weapon panel opens, text and subtitles readable (`sub_test`).
+3. Fire each weapon; flashlight lights walls.
+4. Save, load, die and reload, change level twice.
+5. Change the resolution and the window mode; the HUD stays in place.
+6. Maps that failed before: `city1a`, `rebar2a`, `rebar2b`, `west3a`, `rust7c` to `rust7d`.
+7. Quit. Check `run\engine_verbose.log` for `Error`, `staging exhausted`, `Invalid function pointer`.
+
+## Engine unit tests
+
+Upstream has tests for the renderer's allocator and hash map. The allocator is changed by patch 06, so run them after touching `ref/vk/std`.
+**Use a copy of the engine folder**, because this reconfigures its build. In an x64 prompt:
+
+```powershell
+python .\waf configure -T release --64bits --enable-tests --sdl2=<path to external\SDL2>
+python .\waf build --targets=test_alolcator,test_unordered_roadmap
+```
+
+Then run `build\ref\vk\test_alolcator.exe` and `build\ref\vk\test_unordered_roadmap.exe`; exit code 0 means passed. Both passed on
+2026-12-21.

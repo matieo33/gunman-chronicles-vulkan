@@ -1,3 +1,6 @@
+> **Archived 2026-12-21.** Kept unchanged below for its investigation detail. Paths and script names are the old ones.
+> Current information: [documentation index](../README.md).
+
 # Plan: Gunman Chronicles on 64-bit Xash3D + Vulkan
 
 Status date: 2026-12-21. "Done" means it was built and run on the target PC. Everything else is a plan.

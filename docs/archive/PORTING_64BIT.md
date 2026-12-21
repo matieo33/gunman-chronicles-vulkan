@@ -1,3 +1,6 @@
+> **Archived 2026-12-21.** Kept unchanged below for its investigation detail. Paths and script names are the old ones.
+> Current information: [documentation index](../README.md).
+
 # 64-bit porting notes (decomp -> 64-bit game DLLs)
 
 Both DLLs now build and load. All fixes are applied to patched copies in `build\`; the decomp tree is never modified.

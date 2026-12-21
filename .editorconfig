@@ -1,0 +1,24 @@
+root = true
+
+[*]
+insert_final_newline = true
+
+[*.{py,ps1,md,json,cmake}]
+indent_style = space
+charset = utf-8
+
+[*.py]
+indent_size = 4
+
+[*.{ps1,json,cmake}]
+indent_size = 2
+
+# Imported source: never let an editor rewrite it.
+[src/game/**]
+indent_style = tab
+insert_final_newline = unset
+trim_trailing_whitespace = false
+
+[*.patch]
+insert_final_newline = unset
+trim_trailing_whitespace = false
