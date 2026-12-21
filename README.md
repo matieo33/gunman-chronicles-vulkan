@@ -13,9 +13,11 @@ This branch keeps the base game. On top of upstream Xash3D and `ref_vk` it only 
 - **64-bit:** saving and loading, renderer memory handling.
 - **Renderer:** flashlight in raster mode, loading screens that keep the last frame, a first-person weapon that no longer clips into walls.
 - **Window and sound:** resolution and maximise handling, HUD layout after resizing, repeated sounds dropped.
-- **Menu:** the stock Xash3D menu, with OpenGL-only video options hidden.
+- **Menu:** the stock Xash3D menu without a background map, with OpenGL-only video options hidden.
+- **Defaults:** the game's own default keys, with mouse look on.
+- **Locked:** `sv_cheats` cannot be turned on, and the launchers do not enable the console.
 
-It will not look or behave exactly like the original game. Every change is a patch in `patches/`; the
+The aim is to stay close to the original game, but it will not look or behave exactly like it. Every change is a patch in `patches/`; the
 [patch list](docs/architecture/ENGINE_INTEGRATION.md#engine-changes) says what each one does. The `main` branch also has a custom menu,
 console window, subtitles and tank spawning.
 

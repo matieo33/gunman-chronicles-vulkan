@@ -28,5 +28,7 @@ It loads the DLL without the engine and prints exceptions with module and offset
 
 ## Useful console commands
 
+The console is off by default: add `-console` to the launcher. Cheat commands stay blocked.
+
 `developer 2`, `s_show 1` (playing sounds),
 `r_speeds 1`. Renderer options: [rendering/DEBUGGING.md](../rendering/DEBUGGING.md).

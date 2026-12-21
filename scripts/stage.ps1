@@ -30,10 +30,24 @@ foreach ($f in "gameinfo.txt","liblist.gam") {
 Copy-Item "$BuildDir\x64\bin\Release\gunman.dll" "$rw\dlls\${base}_amd64.dll" -Force
 Copy-Item "$BuildDir\x64\bin\Release\client.dll" "$rw\cl_dlls\client_amd64.dll" -Force
 
+# Labels for the engine menu. It expects a Half-Life localisation file, which this game does not ship.
+New-Item -ItemType Directory -Force "$rw\resource" | Out-Null
+Copy-Item "$Root\src\compat\menu_strings_english.txt" "$rw\resource\rewolf_english.txt" -Force
+
+# The game's own default keys. The engine would otherwise use its built-in ones, which lack WASD, use, reload and flashlight.
+# Left to the engine: ESCAPE and F10 (the original commands do not exist there) and the console keys.
+$defaults = Join-Path "$GameDir\rewolf" "gfx\shell\kb_def.lst"
+if (-not (Test-Path $defaults)) { throw "Default key list not found: $defaults" }
+$binds = Get-Content $defaults | ForEach-Object {
+  if ($_ -match '^\s*"([^"]+)"\s+"([^"]+)"' -and $Matches[1] -notin 'ESCAPE', 'F10', '~', '`') { 'bind "{0}" "{1}"' -f $Matches[1], $Matches[2] }
+}
+# Mouse look (+mlook) is on by default in the original; the engine saves it with the other controls.
+Set-Content "$rw\original_binds.cfg" (@($binds) + '+mlook') -Encoding ASCII
+
 # ref_vk reads rt_force_disable early in R_VkInit(), BEFORE command-line +commands run. The renderer's own cvars live in vk.cfg
 # (exec'd by R_Init_Video_ just before the device is created); video.cfg is exec'd before the cvar exists ("Unknown command"), so it must NOT be used.
 # The launcher only replaces that ONE line of vk.cfg (everything else the engine saved there is kept).
-# First launch only: window size. Afterwards video and control changes made in the menus are saved and kept.
+# First launch only: window size and default keys. Afterwards video and control changes made in the menus are saved and kept.
 function New-Launcher([string]$rt, [string]$title) {
 @"
 @echo off
@@ -41,13 +55,13 @@ cd /d "%~dp0"
 rem $title. Original game folder is read-only (-rodir); engine log -> engine.log.
 if not exist rewolf mkdir rewolf
 set FIRSTARGS=
-if not exist rewolf\.first_run set FIRSTARGS=-windowed -width 1280 -height 720
+if not exist rewolf\.first_run set FIRSTARGS=-windowed -width 1280 -height 720 +exec original_binds.cfg
 if not exist rewolf\.first_run echo done> rewolf\.first_run
 if exist rewolf\vk.cfg findstr /v /b /c:"rt_force_disable" rewolf\vk.cfg > rewolf\vk.cfg.tmp
 if not exist rewolf\vk.cfg.tmp echo // vk.cfg> rewolf\vk.cfg.tmp
 >> rewolf\vk.cfg.tmp echo rt_force_disable "$rt"
 move /y rewolf\vk.cfg.tmp rewolf\vk.cfg > nul
-xash3d.exe -rodir "$GameDir" -game rewolf -ref vk %FIRSTARGS% -console -log %*
+xash3d.exe -rodir "$GameDir" -game rewolf -ref vk %FIRSTARGS% -log %*
 set RC=%errorlevel%
 if "%RC%"=="0" exit /b 0
 echo.

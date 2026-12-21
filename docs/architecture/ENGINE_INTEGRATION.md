@@ -32,6 +32,7 @@ file (`dlls/hl.def`). Shared struct layouts are checked by `scripts/check_abi.py
 | `ui/04_mainui_video_options` | Hides OpenGL-only video options |
 | `ui/07_freevgui_fixes` | freevgui load crash, image loading, seek results |
 | `ui/08_mainui_no_background_map` | The menu never loads a map behind itself, even if the game folder lists one |
+| `engine/09_no_cheats` | `sv_cheats` is read-only and stays 0, also in developer mode |
 
 ## Changing the engine
 

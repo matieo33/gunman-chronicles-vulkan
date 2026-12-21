@@ -19,4 +19,5 @@ Four separate systems draw 2D. All of them end in the renderer's 2D path (`ref/v
 ## Settings
 
 - Menu changes are saved in `run/rewolf/*.cfg` (`config.cfg`, `video.cfg`, `vk.cfg`).
-- The launcher applies the window size on the first start only. Delete `run/rewolf/.first_run` to repeat that.
+- The launcher applies the window size and the game's default keys (`gfx/shell/kb_def.lst`) on the first start only. Delete `run/rewolf/.first_run` to repeat that.
+- The engine menu expects a Half-Life localisation file. `stage.ps1` installs `src/compat/menu_strings_english.txt` for it.
