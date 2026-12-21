@@ -33,5 +33,6 @@ Working on the code: [contributing](docs/development/CONTRIBUTING.md). AI agents
 
 ## Rights
 
-Private project. It contains decompiled game code and Valve SDK code and has no licence of its own. **Do not redistribute**
+Non-commercial fan project. It contains decompiled game code and Valve SDK code, whose rights belong to their owners, and has no licence of its
+own. No game data is included.
 ([details](docs/project/DEPENDENCIES.md)).

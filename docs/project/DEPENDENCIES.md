@@ -1,7 +1,7 @@
 # Dependencies and licences
 
-> **Keep this repository private.** It contains game source derived from a proprietary game and Valve SDK code under a
-> non-commercial licence. No redistribution rights have been established and the project itself has no licence.
+> This repository contains game source derived from a proprietary game and Valve SDK code under a non-commercial licence. The project owner
+> decided on 2026-12-21 to publish it. No written permission is on file here, and the project itself has no licence.
 
 ## Source in this repository
 

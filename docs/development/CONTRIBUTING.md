@@ -12,5 +12,5 @@ For people and AI agents alike. Agents also follow [AGENTS.md](../../AGENTS.md).
 
 A decision that is hard to reverse or that others will question gets a [decision record](../decisions/README.md).
 
-**Never commit**: game data, retail or Valve binaries, saves, `config.local.ps1`, anything from `build/`, `run/` or `external/`. **Do not
-publish the repository**; see [licences](../project/DEPENDENCIES.md).
+**Never commit**: game data, retail or Valve binaries, saves, `config.local.ps1`, anything from `build/`, `run/` or `external/`. The
+repository is public, so everything pushed can be copied by anyone; see [licences](../project/DEPENDENCIES.md).

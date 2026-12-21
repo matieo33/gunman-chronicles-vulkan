@@ -30,7 +30,7 @@ patched, and the game's own DLLs built from decompiled source. Windows x64, C/C+
 4. **Do not change the layout of structs** in `src/game/engine`, `src/game/common` or `src/game/pm_shared` headers. The engine has its own copy.
 5. **Never put a pointer in `int` or `long`.** Both are 32-bit here.
 6. **Never write to** the retail game folder, `..\Gunman Chronicles Remake` or `..\sdk-decomps-gunman-chronicles`.
-7. **Do not publish, push or add a licence.** The source has unclear rights ([details](docs/project/DEPENDENCIES.md)). Never commit game data
+7. **Do not push or add a licence unless the user asks.** The repository is public and has no licence ([details](docs/project/DEPENDENCIES.md)). Never commit game data
    or binaries.
 8. **Do not work around a failure** by disabling a target, removing a source file or loosening a check. Report it.
 9. Do not claim something works because it compiles. There are no automated gameplay or rendering tests; say what you did not test.
