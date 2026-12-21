@@ -3,7 +3,7 @@
 For people and AI agents alike. Agents also follow [AGENTS.md](../../AGENTS.md).
 
 1. Read the [known issues](../project/KNOWN_ISSUES.md) and the document for the area you will change.
-2. Branch from `main`: `fix/hud-resize`, `feature/vk-bloom`.
+2. Branch from `remake`: `fix/hud-resize`, `feature/vk-bloom`.
 3. Make one kind of change per commit. Moves and formatting are separate from behaviour.
 4. Engine changes: `patches.py refresh`, and commit the patch.
 5. Build, run `scripts\test.ps1`, and do the play test for your area ([testing](TESTING.md#what-to-test-after-a-change)).

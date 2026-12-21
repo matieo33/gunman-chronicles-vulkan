@@ -10,8 +10,8 @@ from decompiled source. You need your own copy of the game; it is only read.
 
 | Version | Branch | What it is |
 |---|---|---|
-| **Original** | [`release`](https://github.com/matieo33/gunman-chronicles-vulkan/tree/release) | The base game on Vulkan: stock menu, fixes and a raster flashlight, cheats locked. [Releases](https://github.com/matieo33/gunman-chronicles-vulkan/releases) are made from it |
-| **Remake** | [`main`](https://github.com/matieo33/gunman-chronicles-vulkan/tree/main) (you are here) | The same base plus custom features: new menu with a 3D background, movable console, subtitles, tank spawning, modern key binds |
+| **Vulkan** | [`vulkan`](https://github.com/matieo33/gunman-chronicles-vulkan/tree/vulkan) | The base game on Vulkan: stock menu, fixes and a raster flashlight, cheats locked. [Releases](https://github.com/matieo33/gunman-chronicles-vulkan/releases) are made from it |
+| **Remake** | [`remake`](https://github.com/matieo33/gunman-chronicles-vulkan/tree/remake) (you are here) | The same base plus custom features: new menu with a 3D background, movable console, subtitles, tank spawning, modern key binds |
 
 ## What the Remake version changes
 
@@ -27,7 +27,7 @@ customisation:
 
 **Extra files needed:** several features read files that are not in this repository and are not part of the retail game, among them
 `subtitles.txt`, the tank models and `controls_modern.cfg`. With a plain retail install those features are missing, the launcher's modern
-key binds are not applied, and some menu labels show raw names. Use the `release` branch for a plain install.
+key binds are not applied, and some menu labels show raw names. Use the `vulkan` branch for a plain install.
 
 So it will not look or behave exactly like the original game or stock Xash3D. Every engine, renderer and menu change is a patch in
 `patches/`; the [patch list](docs/architecture/ENGINE_INTEGRATION.md#engine-changes) says what each one does.
