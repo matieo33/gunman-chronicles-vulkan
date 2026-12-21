@@ -6,9 +6,16 @@ from decompiled source. You need your own copy of the game; it is only read.
 **Status:** playable in raster mode on Windows. Ray tracing starts but maps are black. Details: [overview](docs/project/OVERVIEW.md),
 [known issues](docs/project/KNOWN_ISSUES.md).
 
-## Not a stock version
+## Two versions
 
-This is a slightly modified build, not a plain port. On top of upstream Xash3D and `ref_vk` it has custom UI patches and personal
+| Version | Branch | What it is |
+|---|---|---|
+| **Original** | [`release`](https://github.com/matieo33/gunman-chronicles-vulkan/tree/release) | The base game on Vulkan: stock menu, fixes and a raster flashlight, cheats locked. [Releases](https://github.com/matieo33/gunman-chronicles-vulkan/releases) are made from it |
+| **Remake** | [`main`](https://github.com/matieo33/gunman-chronicles-vulkan/tree/main) (you are here) | The same base plus custom features: new menu with a 3D background, movable console, subtitles, tank spawning, modern key binds |
+
+## What the Remake version changes
+
+This branch is a modified build, not a plain port. On top of upstream Xash3D and `ref_vk` it has custom UI patches and personal
 customisation:
 
 - **Menu:** reworked main menu with a live 3D map in the background.
@@ -17,6 +24,10 @@ customisation:
 - **Vulkan renderer:** flashlight in raster mode, loading screens that keep the last frame, a first-person weapon that no longer clips into
   walls, and other fixes.
 - **Extras:** tank spawning from the console, modern key binds on first launch, quieter logs.
+
+**Extra files needed:** several features read files that are not in this repository and are not part of the retail game, among them
+`subtitles.txt`, the tank models and `controls_modern.cfg`. With a plain retail install those features are missing, the launcher's modern
+key binds are not applied, and some menu labels show raw names. Use the `release` branch for a plain install.
 
 So it will not look or behave exactly like the original game or stock Xash3D. Every engine, renderer and menu change is a patch in
 `patches/`; the [patch list](docs/architecture/ENGINE_INTEGRATION.md#engine-changes) says what each one does.

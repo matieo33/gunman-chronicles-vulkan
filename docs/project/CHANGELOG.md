@@ -3,6 +3,10 @@
 Work before 2026-12-21 (Git history starts that day) is summarised from the archived
 [PLAN.md](../archive/PLAN.md), which has the full reasoning for each fix.
 
+## 2026-12-22: two versions
+
+- The README describes the two versions: `main` (Remake) and `release` (original).
+
 ## 2026-12-21: repository published
 
 - The project owner decided to make the repository public. Documentation adjusted; no licence added.
