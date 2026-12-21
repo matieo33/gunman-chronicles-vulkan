@@ -58,7 +58,10 @@ The engine is not a CMake target, because it has its own upstream build system
 
 ## Machine-specific paths
 
-Copy `scripts\config.local.example.ps1` to `scripts\config.local.ps1` (ignored by Git) and set what differs, usually `$GameDir`.
+Copy `scripts\config.local.example.ps1` to `scripts\config.local.ps1` (ignored by Git) and set what differs.
+
+`$GameDir` has no default. If it is not set, `stage.ps1` asks for the game folder and writes it to that file. In a non-interactive shell it
+stops instead; set the variable or pass `-GameDir`.
 
 ## Clean build
 
