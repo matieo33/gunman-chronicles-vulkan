@@ -1,0 +1,300 @@
+--- a/engine/client/cl_scrn.c
++++ b/engine/client/cl_scrn.c
+@@ -15,6 +15,7 @@
+ 
+ #include "common.h"
+ #include "client.h"
++#include "vid_common.h"
+ #include "vgui_draw.h"
+ #include "qfont.h"
+ #include "input.h"
+@@ -673,6 +674,8 @@
+ {
+ 	qboolean screen_redraw = true; // assume screen has been redrawn
+ 
++	VID_FlushDeferredVidInit(); // window was resized: relayout the UI once the size settled
++
+ 	if( !V_PreRender( )) return;
+ 
+ 	switch( cls.state )
+@@ -865,6 +868,17 @@
+ 	Cvar_SetValue( "viewsize", Q_max( scr_viewsize.value - 10, 30 ));
+ }
+ 
++static void SCR_HudReinit_f( void )
++{
++	if( clgame.hInstance && ref.initialized )
++	{
++		CL_GetScreenInfo( NULL );
++		CL_ClearSpriteTextures();
++		clgame.dllFuncs.pfnVidInit();
++		Con_Printf( "HUD re-initialised for %ix%i (scrinfo %ix%i)\n", refState.width, refState.height, clgame.scrInfo.iWidth, clgame.scrInfo.iHeight );
++	}
++}
++
+ /*
+ ==================
+ SCR_VidInit
+@@ -906,6 +920,9 @@
+ 	// restart console size
+ 	Con_VidInit ();
+ 	Touch_NotifyResize();
++
++	// Do not run the client VidInit again a few frames later: Gunman's VGUI HUD treats every VidInit as a new level
++	// and hides the weapon list. The hud_reinit command does it by hand.
+ }
+ 
+ /*
+@@ -935,6 +952,7 @@
+ #endif // NDEBUG
+ 
+ 	// register our commands
++	Cmd_AddCommand( "hud_reinit", SCR_HudReinit_f, "re-run the client HUD init for the current resolution" );
+ 	Cmd_AddCommand( "skyname", CL_SetSky_f, "set new skybox by basename" );
+ 	Cmd_AddCommand( "loadsky", CL_SetSky_f, "set new skybox by basename" );
+ 	Cmd_AddCommand( "viewpos", SCR_Viewpos_f, "prints current player origin" );
+--- a/engine/client/dll_int/ref_common.c
++++ b/engine/client/dll_int/ref_common.c
+@@ -920,6 +920,11 @@
+ 		return false;
+ 	}
+ 
++	// keep the saved renderer in step with the one actually running (the launcher passes -ref vk, while a
++	// config from an older run may still say "gl", which made the video menu show OpenGL)
++	if( !COM_StringEmptyOrNULL( r_refdll_loaded.string ) && Q_stricmp( r_refdll.string, r_refdll_loaded.string ))
++		Cvar_DirectSet( &r_refdll, r_refdll_loaded.string );
++
+ 	SCR_Init();
+ 
+ 	return true;
+--- a/engine/client/sound/s_main.c
++++ b/engine/client/sound/s_main.c
+@@ -49,6 +49,8 @@
+ CVAR_DEFINE( s_musicfadetime, "MP3FadeTime", "2.0", FCVAR_ARCHIVE|FCVAR_FILTERABLE, "background music fade out time in seconds for \"cd fadeout\" command" );
+ static CVAR_DEFINE( s_mixahead, "_snd_mixahead", "0.12", FCVAR_FILTERABLE, "how much sound to mix ahead of time" );
+ static CVAR_DEFINE_AUTO( s_show, "0", FCVAR_ARCHIVE|FCVAR_FILTERABLE, "show playing sounds" );
++static CVAR_DEFINE_AUTO( s_dedupe_ms, "80", FCVAR_ARCHIVE, "drop the same sound restarted on the same entity/channel within this many ms (0 = off)" );
++static CVAR_DEFINE_AUTO( s_logstart, "0", 0, "print every started entity sound to the console/log" );
+ CVAR_DEFINE_AUTO( s_lerping, "0", FCVAR_ARCHIVE|FCVAR_FILTERABLE, "apply interpolation to sound output" );
+ static CVAR_DEFINE( s_ambient_level, "ambient_level", "0.3", FCVAR_ARCHIVE|FCVAR_FILTERABLE, "volume of environment noises (water and wind)" );
+ static CVAR_DEFINE( s_ambient_fade, "ambient_fade", "1000", FCVAR_ARCHIVE|FCVAR_FILTERABLE, "rate of volume fading when client is moving" );
+@@ -631,8 +633,35 @@
+ 	qboolean	bIgnore = false;
+ 
+ 	if( !snd.initialized ) return;
++
+ 	sfx = S_GetSfxByHandle( handle );
+ 	if( !sfx ) return;
++
++	if( s_logstart.value != 0.0f )
++		Con_Printf( "S_StartSound: ent %i chan %i vol %.2f attn %.2f flags %i %s\n", ent, chan, fvol, attn, flags, sfx->name );
++
++	// the game can re-trigger the same sound many times in a row (animation events fired every frame,
++	// attack loops); restarting it each time sounds like spam, so drop exact repeats of a very recent start
++	if( s_dedupe_ms.value > 0.0f && chan != CHAN_STATIC && !FBitSet( flags, SND_STOP|SND_CHANGE_VOL|SND_CHANGE_PITCH ))
++	{
++		static struct { int ent, chan; sfx_t *sfx; double time; } recent[64];
++		static int recent_pos;
++		const double now = Platform_DoubleTime();
++		const double window = s_dedupe_ms.value * 0.001;
++		int i;
++
++		for( i = 0; i < ARRAYSIZE( recent ); i++ )
++		{
++			if( recent[i].sfx == sfx && recent[i].ent == ent && recent[i].chan == chan && ( now - recent[i].time ) < window )
++				return;
++		}
++
++		recent[recent_pos].ent = ent;
++		recent[recent_pos].chan = chan;
++		recent[recent_pos].sfx = sfx;
++		recent[recent_pos].time = now;
++		recent_pos = ( recent_pos + 1 ) % ARRAYSIZE( recent );
++	}
+ 
+ 	vol = bound( 0, fvol * 255, 255 );
+ 	if( pitch <= 1 ) pitch = PITCH_NORM; // Invasion issues
+@@ -1990,6 +2019,8 @@
+ 	Cvar_RegisterVariable( &s_musicfadetime );
+ 	Cvar_RegisterVariable( &s_mixahead );
+ 	Cvar_RegisterVariable( &s_show );
++	Cvar_RegisterVariable( &s_dedupe_ms );
++	Cvar_RegisterVariable( &s_logstart );
+ 	Cvar_RegisterVariable( &s_lerping );
+ 	Cvar_RegisterVariable( &s_ambient_level );
+ 	Cvar_RegisterVariable( &s_ambient_fade );
+--- a/engine/client/vgui/vgui_draw.c
++++ b/engine/client/vgui/vgui_draw.c
+@@ -488,14 +488,10 @@
+ 	if( !vgui.initialized )
+ 		return;
+ 
++	// the VGUI root panel must match the real screen size: the old width "buckets" (a 1366 wide screen got a
++	// 1600 wide root panel) put the right/bottom HUD panels off screen
+ 	height = Q_max( 480, height );
+-
+-	if( width <= 640 ) width = 640;
+-	else if( width <= 800 ) width = 800;
+-	else if( width <= 1024 ) width = 1024;
+-	else if( width <= 1152 ) width = 1152;
+-	else if( width <= 1280 ) width = 1280;
+-	else if( width <= 1600 ) width = 1600;
++	width = Q_max( 640, width );
+ 
+ 	if( clientInstance )
+ 	{
+--- a/engine/client/vid_common.c
++++ b/engine/client/vid_common.c
+@@ -33,6 +33,10 @@
+ 
+ glwstate_t	glw_state;
+ 
++qboolean vid_defer_vidinit = false; // set by the window resize event handler
++static qboolean vid_vidinit_pending = false;
++static double vid_vidinit_due = 0.0;
++
+ /*
+ =================
+ R_SaveVideoMode
+@@ -51,11 +55,16 @@
+ 	host.window_center_x = w / 2;
+ 	host.window_center_y = h / 2;
+ 
+-	Q_snprintf( temp, sizeof( temp ), "%d", w );
+-	Cvar_DirectSet( &window_width, temp );
+-
+-	Q_snprintf( temp, sizeof( temp ), "%d", h );
+-	Cvar_DirectSet( &window_height, temp );
++	// while maximized keep the last normal window size in the saved settings, so un-maximizing (or the next
++	// start) goes back to it instead of staying at the full-desktop size
++	if( !maximized )
++	{
++		Q_snprintf( temp, sizeof( temp ), "%d", w );
++		Cvar_DirectSet( &window_width, temp );
++
++		Q_snprintf( temp, sizeof( temp ), "%d", h );
++		Cvar_DirectSet( &window_height, temp );
++	}
+ 
+ 	Q_snprintf( temp, sizeof( temp ), "%d", render_w );
+ 	Cvar_FullSet( "vid_width", temp, vid_width.flags );
+@@ -81,7 +90,30 @@
+ 	// check for 4:3 or 5:4
+ 	refState.wideScreen = render_w * 3 != render_h * 4 && render_w * 4 != render_h * 5;
+ 
++	// while the user drags a window edge there is a resize event per pixel: tell client.dll once, when it settles
++	if( vid_defer_vidinit )
++	{
++		vid_vidinit_pending = true;
++		vid_vidinit_due = host.realtime + 0.25;
++		return;
++	}
++
++	vid_vidinit_pending = false;
+ 	SCR_VidInit(); // tell client.dll that vid_mode has changed
++}
++
++/*
++=================
++VID_FlushDeferredVidInit
++=================
++*/
++void VID_FlushDeferredVidInit( void )
++{
++	if( !vid_vidinit_pending || host.realtime < vid_vidinit_due )
++		return;
++
++	vid_vidinit_pending = false;
++	SCR_VidInit();
+ }
+ 
+ /*
+--- a/engine/client/vid_common.h
++++ b/engine/client/vid_common.h
+@@ -44,6 +44,8 @@
+ extern convar_t gl_msaa_samples;
+ 
+ void R_SaveVideoMode( int w, int h, int render_w, int render_h, qboolean maximized );
++extern qboolean vid_defer_vidinit;
++void VID_FlushDeferredVidInit( void );
+ void VID_SetDisplayTransform( int *render_w, int *render_h );
+ void VID_CheckChanges( void );
+ const char *VID_GetModeString( int vid_mode );
+--- a/engine/platform/sdl2/host_sdl2.c
++++ b/engine/platform/sdl2/host_sdl2.c
+@@ -237,6 +237,15 @@
+ 	}
+ }
+ 
++// vid_maximized follows the real window state (only meaningful in windowed mode)
++static void SDLash_SyncMaximized( void )
++{
++	const qboolean maximized = host.hWnd && vid_fullscreen.value == WINDOW_MODE_WINDOWED &&
++		FBitSet( SDL_GetWindowFlags( host.hWnd ), SDL_WINDOW_MAXIMIZED );
++
++	Cvar_DirectSet( &vid_maximized, maximized ? "1" : "0" );
++}
++
+ static void SDLash_ActiveEvent( int gain )
+ {
+ #if XASH_SAILFISH
+@@ -395,18 +404,19 @@
+ 		switch( event->window.event )
+ 		{
+ 		case SDL_WINDOWEVENT_MOVED:
++			// maximizing also moves the window: take the real state instead of assuming "not maximized"
+ 			if( vid_fullscreen.value == WINDOW_MODE_WINDOWED )
+-				Cvar_DirectSet( &vid_maximized, "0" );
++				SDLash_SyncMaximized();
+ 			break;
+ 		case SDL_WINDOWEVENT_MINIMIZED:
++			// keep vid_maximized: a window minimized from the maximized state comes back maximized
+ 			host.status = HOST_SLEEP;
+-			Cvar_DirectSet( &vid_maximized, "0" );
+ 			VID_RestoreScreenResolution( (window_mode_t)vid_fullscreen.value );
+ 			break;
+ 		case SDL_WINDOWEVENT_RESTORED:
+ 			host.status = HOST_FRAME;
+ 			host.force_draw_version_time = host.realtime + FORCE_DRAW_VERSION_TIME;
+-			Cvar_DirectSet( &vid_maximized, "0" );
++			SDLash_SyncMaximized();
+ 			if( vid_fullscreen.value == WINDOW_MODE_FULLSCREEN )
+ 				VID_SetMode();
+ 			break;
+@@ -417,10 +427,13 @@
+ 			SDLash_ActiveEvent( false );
+ 			break;
+ 		case SDL_WINDOWEVENT_RESIZED:
++			vid_defer_vidinit = true;
+ 			VID_SaveWindowSize( event->window.data1, event->window.data2 );
++			vid_defer_vidinit = false;
+ 			break;
+ 		case SDL_WINDOWEVENT_MAXIMIZED:
+-			Cvar_DirectSet( &vid_maximized, "1" );
++			if( vid_fullscreen.value == WINDOW_MODE_WINDOWED )
++				Cvar_DirectSet( &vid_maximized, "1" );
+ 			break;
+ 		default:
+ 			break;
+--- a/engine/platform/sdl2/vid_sdl2.c
++++ b/engine/platform/sdl2/vid_sdl2.c
+@@ -1043,7 +1043,19 @@
+ 	if( !host.hWnd )
+ 		err = VID_CreateWindow( width, height, window_mode );
+ 	else
++	{
++		// a maximized window ignores SDL_SetWindowSize, so a resolution picked in the menu
++		// would silently do nothing (and the old size would be saved): un-maximize first
++		if( window_mode == WINDOW_MODE_WINDOWED && FBitSet( SDL_GetWindowFlags( host.hWnd ), SDL_WINDOW_MAXIMIZED ))
++		{
++			int cw = 0, ch = 0;
++			SDL_GetWindowSize( host.hWnd, &cw, &ch );
++			if( cw != width || ch != height )
++				SDL_RestoreWindow( host.hWnd );
++		}
++
+ 		err = VID_SetScreenResolution( width, height, window_mode, refState.window_mode );
++	}
+ 
+ 	if( err != rserr_ok )
+ 		return err;

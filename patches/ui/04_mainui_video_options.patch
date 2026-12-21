@@ -1,0 +1,19 @@
+--- a/3rdparty/mainui/menus/VideoOptions.cpp
++++ b/3rdparty/mainui/menus/VideoOptions.cpp
+@@ -380,6 +380,16 @@
+ 		filtering.SetInactive( true );
+ 	}
+ 
++	// the options above only exist in ref_gl / ref_soft; ref_vk has none of these cvars, so don't show dead switches
++	if( !gl_active && !soft_active )
++	{
++		detailtex.Hide();
++		vbo.Hide();
++		swwater.Hide();
++		overbright.Hide();
++		filtering.Hide();
++	}
++
+ 	CMenuFramework::Reload();
+ }
+ 
