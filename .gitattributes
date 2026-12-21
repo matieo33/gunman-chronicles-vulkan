@@ -10,3 +10,8 @@
 # Patches must stay byte-exact: they carry the CRLF line endings of the
 # sources they apply to.
 *.patch -text whitespace=cr-at-eol
+
+# Imported game source keeps its original bytes (CRLF, a few mixed files) so it
+# can be compared with the decompilation it came from.
+/src/game/** -text whitespace=cr-at-eol
+/src/game/**/CMakeLists.txt text -whitespace
