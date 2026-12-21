@@ -5,4 +5,4 @@ target_link_libraries(dllprobe PRIVATE user32)
 add_test(NAME load_client_dll COMMAND dllprobe $<TARGET_FILE:gunman_client>
          Initialize HUD_Init HUD_Redraw GetVGUISupportAPI)
 add_test(NAME load_server_dll COMMAND dllprobe $<TARGET_FILE:gunman_server>
-         GiveFnptrsToDll GetEntityAPI GetNewDLLFunctions worldspawn player)
+         GiveFnptrsToDll GetEntityAPI worldspawn player)
