@@ -3,6 +3,12 @@
 Work before 2026-12-21 (Git history starts that day) is summarised from the archived
 [PLAN.md](../archive/PLAN.md), which has the full reasoning for each fix.
 
+## 2026-12-21: `release` branch
+
+- Removed the custom features: modern menu, background map, console window, subtitles, `spawn_tank`, `-quietlog`, modern key binds.
+- Kept the fixes and the raster flashlight. Patches 01 and 02 deleted; 03 and 04 reduced and renamed.
+- Game DLL source unchanged.
+
 ## 2026-12-21: repository published
 
 - The project owner decided to make the repository public. Documentation adjusted; no licence added.

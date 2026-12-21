@@ -18,7 +18,7 @@ Pinned in `scripts/config.ps1`, fetched by `scripts/fetch_deps.ps1`.
 
 | Component | Upstream | Version | Licence | Local changes |
 |---|---|---|---|---|
-| xash3d-fwgs | github.com/w23/xash3d-fwgs, branch `vulkan` | `c3c8dad5dbc6` | Source headers say GPL-3.0-or-later; no licence file in the tree root | Patches 01, 02, 03, 05, 06 |
+| xash3d-fwgs | github.com/w23/xash3d-fwgs, branch `vulkan` | `c3c8dad5dbc6` | Source headers say GPL-3.0-or-later; no licence file in the tree root | Patches 03, 05, 06 |
 | SDL2 | github.com/libsdl-org/SDL | 2.32.10 (VC package, SHA-256 checked) | zlib | None |
 
 Engine submodules, pinned by the engine commit. Folder names are inside `external/xash3d-fwgs/3rdparty/`.

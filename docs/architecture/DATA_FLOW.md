@@ -36,7 +36,7 @@ Why saves depend on the DLL build: [64-bit porting](../porting/64BIT_PORTING.md#
 | Maps, models, sounds, sprites | Retail folder (`-rodir`) | Never |
 | Settings, saves, node graphs | `run/rewolf`, then the retail folder | `run/rewolf` |
 | Shaders | `run/` | Copied by `stage.ps1` |
-| Logs | n/a | `run/engine.log` (filtered), `run/engine_verbose.log` (complete) |
+| Logs | n/a | `run/engine.log` |
 
 ## Build
 

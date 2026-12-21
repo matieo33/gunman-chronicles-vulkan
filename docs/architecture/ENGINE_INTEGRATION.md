@@ -26,12 +26,10 @@ file (`dlls/hl.def`). Shared struct layouts are checked by `scripts/check_abi.py
 
 | Patch | Contents |
 |---|---|
-| `engine/01_tank_spawning` | `spawn_tank`, `spawn_block`, menu background camera on the server |
-| `engine/02_console_window` | Movable, resizable console: `con_window`, `con_winrect`, `con_winalpha`, `con_winreset`, `bgcam_save` |
-| `engine/03_menu_subtitles_engine` | `subtitles.c` (`sub_*`), background map behaviour, video mode and window state, sound de-duplication (`s_dedupe_ms`, `s_logstart`), `hud_reinit` |
+| `engine/03_video_sound_fixes` | Video mode and window state, HUD layout after resizing (`hud_reinit`), saved renderer name, sound de-duplication (`s_dedupe_ms`, `s_logstart`) |
 | `engine/05_ref_vk_fixes` | Renderer: loading screens, late-loaded models, view model depth range, raster flashlight, light pool, sky names, studio events |
-| `engine/06_engine_64bit_fixes` | Function names in saves, `-quietlog`, staging ring size and diagnostics, ring allocator fix |
-| `ui/04_mainui_modern` | Modern menu |
+| `engine/06_engine_64bit_fixes` | Function names in saves, staging ring size and diagnostics, ring allocator fix |
+| `ui/04_mainui_video_options` | Hides OpenGL-only video options |
 | `ui/07_freevgui_fixes` | freevgui load crash, image loading, seek results |
 
 ## Changing the engine

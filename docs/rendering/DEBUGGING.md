@@ -32,4 +32,4 @@ Add options at the end of the launcher, for example `run\play_vulkan_raster.bat 
 | Renderer does not start after a shader change | Were `*.spv` and `rt.meat` staged? Does `spirv-val` accept them? |
 | `NOT_IMPLEMENTED` lines | Known gaps; see [status](OVERVIEW.md#status) |
 
-Send `run/engine_verbose.log` with a report. `engine.log` hides repeated lines.
+Send `run/engine.log` with a report.

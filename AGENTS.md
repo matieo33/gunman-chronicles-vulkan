@@ -13,7 +13,7 @@ patched, and the game's own DLLs built from decompiled source. Windows x64, C/C+
 | Client code (HUD, input, prediction) | `src/game/cl_dll` · [guide](docs/architecture/GAME_CLIENT.md) |
 | Player movement, in both DLLs | `src/game/pm_shared` · [guide](docs/architecture/SHARED_CODE.md) |
 | Vulkan renderer | `external/xash3d-fwgs/ref/vk` · [guide](docs/rendering/OVERVIEW.md) |
-| Engine, console, subtitles | `external/xash3d-fwgs/engine` · [guide](docs/architecture/ENGINE_INTEGRATION.md) |
+| Engine, console | `external/xash3d-fwgs/engine` · [guide](docs/architecture/ENGINE_INTEGRATION.md) |
 | Main menu | `external/xash3d-fwgs/3rdparty/mainui` · [guide](docs/architecture/UI_INTEGRATION.md) |
 | Why it is built this way | [docs/decisions](docs/decisions/README.md) |
 

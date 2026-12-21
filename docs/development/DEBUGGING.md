@@ -4,8 +4,7 @@
 
 | File | Contents |
 |---|---|
-| `run\engine.log` | Filtered by `-quietlog`: known chatter hidden, other lines at most 3 times. Crash reports are never filtered |
-| `run\engine_verbose.log` | Everything |
+| `run\engine.log` | Engine log. Add `-dev 2` to the launcher for developer messages |
 | `build\logs\build_*.log` | Build output |
 
 Compiler messages appear in the language of the Visual Studio installation. Search for the code (`C2065`, `LNK2019`).
@@ -29,5 +28,5 @@ It loads the DLL without the engine and prints exceptions with module and offset
 
 ## Useful console commands
 
-`developer 2`, `s_show 1` (playing sounds), `s_logstart 1` (log every sound start), `hud_reinit`, `sub_test`, `spawn_tank`,
+`developer 2`, `s_show 1` (playing sounds), `s_logstart 1` (log every sound start), `hud_reinit`,
 `r_speeds 1`. Renderer options: [rendering/DEBUGGING.md](../rendering/DEBUGGING.md).

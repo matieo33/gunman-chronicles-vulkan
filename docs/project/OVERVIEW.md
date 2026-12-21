@@ -17,7 +17,7 @@ You need your own copy of the game. It is only read; saves and settings go to `r
 | 64-bit engine, renderer and menu | Done |
 | 64-bit server and client DLLs | Done; the client includes VGUI through freevgui |
 | Playable in raster mode | Done. Several maps, death and reload, level changes were played |
-| Menu, console window, subtitles, tank spawning from the 32-bit Remake | Done, built; no systematic play test recorded |
+| Custom menu, console window, subtitles, tank spawning | Not in this branch; on `main` |
 | Hardware ray tracing | Experimental. Runs, but maps are black because the game has no light data for it |
 | Post-processing effects | Planned |
 | Behaviour comparison with the 32-bit game | Not started |
@@ -42,5 +42,5 @@ You need your own copy of the game. It is only read; saves and settings go to `r
 ## Related folders outside the repository
 
 - `sdk-decomps-gunman-chronicles`: the decompilation `src/game` was imported from. Not needed to build.
-- `Gunman Chronicles Remake`: the 32-bit OpenGL project that patches 01-04 come from. Never modified from here.
+- `Gunman Chronicles Remake`: the 32-bit OpenGL project that some patches come from. Never modified from here.
 - `Gunman Chronicles Reverse Engineering project`: annotated Ghidra output, for reference only.

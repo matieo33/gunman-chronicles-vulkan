@@ -6,20 +6,18 @@ from decompiled source. You need your own copy of the game; it is only read.
 **Status:** playable in raster mode on Windows. Ray tracing starts but maps are black. Details: [overview](docs/project/OVERVIEW.md),
 [known issues](docs/project/KNOWN_ISSUES.md).
 
-## Not a stock version
+## What differs from the original
 
-This is a slightly modified build, not a plain port. On top of upstream Xash3D and `ref_vk` it has custom UI patches and personal
-customisation:
+This branch keeps the base game. On top of upstream Xash3D and `ref_vk` it only adds fixes:
 
-- **Menu:** reworked main menu with a live 3D map in the background.
-- **Console:** movable, resizable console window.
-- **Subtitles:** built into the engine, with adjustable size and opacity.
-- **Vulkan renderer:** flashlight in raster mode, loading screens that keep the last frame, a first-person weapon that no longer clips into
-  walls, and other fixes.
-- **Extras:** tank spawning from the console, modern key binds on first launch, quieter logs.
+- **64-bit:** saving and loading, renderer memory handling.
+- **Renderer:** flashlight in raster mode, loading screens that keep the last frame, a first-person weapon that no longer clips into walls.
+- **Window and sound:** resolution and maximise handling, HUD layout after resizing, repeated sounds dropped.
+- **Menu:** the stock Xash3D menu, with OpenGL-only video options hidden.
 
-So it will not look or behave exactly like the original game or stock Xash3D. Every engine, renderer and menu change is a patch in
-`patches/`; the [patch list](docs/architecture/ENGINE_INTEGRATION.md#engine-changes) says what each one does.
+It will not look or behave exactly like the original game. Every change is a patch in `patches/`; the
+[patch list](docs/architecture/ENGINE_INTEGRATION.md#engine-changes) says what each one does. The `main` branch also has a custom menu,
+console window, subtitles and tank spawning.
 
 ## Build and play
 

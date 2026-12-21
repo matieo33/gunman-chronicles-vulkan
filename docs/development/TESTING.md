@@ -41,20 +41,20 @@ Set-Content D:\Temp\gunman-smoke\rewolf\vk.cfg 'rt_force_disable "1"'
 ```
 
 Then, in that folder:
-`xash3d.exe -rodir "C:\MagiPacks\Gunman Chronicles" -game rewolf -ref vk -windowed -width 640 -height 480 -dev 2 -log -quietlog +map city1a`.
+`xash3d.exe -rodir "C:\MagiPacks\Gunman Chronicles" -game rewolf -ref vk -windowed -width 640 -height 480 -dev 2 -log +map city1a`.
 The log must reach `Game started` and contain only messages listed in [known issues](../project/KNOWN_ISSUES.md#not-bugs).
 
 ## Manual play test
 
 Use `run\play_vulkan_raster.bat`.
 
-1. Menu appears with its background map; settings survive a restart.
-2. New game: HUD visible, weapon panel opens, text and subtitles readable (`sub_test`).
+1. Menu appears; settings survive a restart.
+2. New game: HUD visible, weapon panel opens, text readable.
 3. Fire each weapon; flashlight lights walls.
 4. Save, load, die and reload, change level twice.
 5. Change the resolution and the window mode; the HUD stays in place.
 6. Maps that failed before: `city1a`, `rebar2a`, `rebar2b`, `west3a`, `rust7c` to `rust7d`.
-7. Quit. Check `run\engine_verbose.log` for `Error`, `staging exhausted`, `Invalid function pointer`.
+7. Quit. Check `run\engine.log` for `Error`, `staging exhausted`, `Invalid function pointer`.
 
 ## Engine unit tests
 
