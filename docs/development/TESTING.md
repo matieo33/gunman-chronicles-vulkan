@@ -33,6 +33,17 @@ There are **no automated gameplay or rendering tests**. A passing run does not m
 | `engine/` | Start, new game, save and load, console, clean exit |
 | `scripts/`, CMake | Build from a clean clone; stage into a scratch folder with `-RunDir` |
 
+## Smoke test without touching `run/`
+
+```powershell
+scripts\stage.ps1 -RunDir D:\Temp\gunman-smoke
+Set-Content D:\Temp\gunman-smoke\rewolf\vk.cfg 'rt_force_disable "1"'
+```
+
+Then, in that folder:
+`xash3d.exe -rodir "C:\MagiPacks\Gunman Chronicles" -game rewolf -ref vk -windowed -width 640 -height 480 -dev 2 -log -quietlog +map city1a`.
+The log must reach `Game started` and contain only messages listed in [known issues](../project/KNOWN_ISSUES.md#not-bugs).
+
 ## Manual play test
 
 Use `run\play_vulkan_raster.bat`.

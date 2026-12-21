@@ -33,4 +33,4 @@ Harmless in the log:
 - `vgui_support.dll ... not a valid Win32 application`: a 32-bit file in the game folder is probed and skipped.
 - `Graph version is 16, expected 25616`: the shipped node graph is rejected on purpose.
 - `Error opening .NOD file`, `Couldn't open save data file`: normal on the first visit to a map.
-- `Unknown command s_refgain`, `hud_classautokill`, duplicate cvar warnings, missing `bluenoise/LDR_RGBA_0.png`.
+- `Unknown command s_refgain`, `hud_classautokill`, `can't register variable ... already defined`, missing `bluenoise/LDR_RGBA_0.png`.

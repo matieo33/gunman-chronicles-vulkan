@@ -13,6 +13,8 @@ Work before 2026-12-21 (Git history starts that day) is summarised from the arch
 - Automated checks in `scripts/test.ps1`: patches, documentation links, engine/game ABI, DLL loading, SPIR-V.
 - Documentation rewritten and split by topic; decision records added.
 - No change to game or renderer behaviour. `gunman.dll` has the same code addresses as before, so saves stay valid.
+- Smoke test: staged to a scratch folder, `city1a` loaded in raster mode and ran for 35 seconds with only known log messages. No play
+  test.
 
 ## 2026-12-21: before the restructuring
 
