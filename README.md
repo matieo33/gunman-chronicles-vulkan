@@ -6,6 +6,21 @@ from decompiled source. You need your own copy of the game; it is only read.
 **Status:** playable in raster mode on Windows. Ray tracing starts but maps are black. Details: [overview](docs/project/OVERVIEW.md),
 [known issues](docs/project/KNOWN_ISSUES.md).
 
+## Not a stock version
+
+This is a slightly modified build, not a plain port. On top of upstream Xash3D and `ref_vk` it has custom UI patches and personal
+customisation:
+
+- **Menu:** reworked main menu with a live 3D map in the background.
+- **Console:** movable, resizable console window.
+- **Subtitles:** built into the engine, with adjustable size and opacity.
+- **Vulkan renderer:** flashlight in raster mode, loading screens that keep the last frame, a first-person weapon that no longer clips into
+  walls, and other fixes.
+- **Extras:** tank spawning from the console, modern key binds on first launch, quieter logs.
+
+So it will not look or behave exactly like the original game or stock Xash3D. Every engine, renderer and menu change is a patch in
+`patches/`; the [patch list](docs/architecture/ENGINE_INTEGRATION.md#engine-changes) says what each one does.
+
 ## Build and play
 
 Double-click:
