@@ -2,6 +2,7 @@
 /build/
 /out/
 /logs/
+scripts/config.local.ps1
 [Dd]ebug/
 [Rr]elease/
 RelWithDebInfo/
@@ -32,8 +33,8 @@ compile_commands.json
 /run/
 
 # --- Fetched dependencies (scripts/ recreate them at the pinned version) ---
-/src/xash3d-fwgs-vk/
-/third_party/
+/external/*
+!/external/README.md
 
 # --- IDE / OS / Python ---
 .vs/

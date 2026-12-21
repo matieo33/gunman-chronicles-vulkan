@@ -1,5 +1,5 @@
-// Force-included into every decomp source file by game\CMakeLists.txt (/FI).
-// Keeps edits to the decomp tree itself at zero: all 64-bit shims live here.
+// Force-included (/FI) into every game source file by the root CMakeLists.txt.
+// Holds shims for differences between the VC6 runtime and a current one.
 #pragma once
 #include <stdint.h>
 #include <stddef.h>

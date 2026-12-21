@@ -1,13 +1,23 @@
-# Shared settings. Dot-source from the other scripts.
-$Root        = Split-Path -Parent $PSScriptRoot
-$DecompRoot  = "D:\Projects\sdk-decomps-gunman-chronicles"
-$EngineRepo  = "https://github.com/w23/xash3d-fwgs.git"
-$EngineBranch= "vulkan"
-# Commit the plan was written against (branch tip on 2026-12-20). Change to track newer work.
-$EngineCommit= "c3c8dad5dbc6e5942636ef1e25ba92fdd6a1b590"
-$EngineDir   = Join-Path $Root "src\xash3d-fwgs-vk"
-$BuildDir    = Join-Path $Root "build"
-$RunDir      = Join-Path $Root "run"
-function Need($cmd) { if (-not (Get-Command $cmd -ErrorAction SilentlyContinue)) { throw "Missing tool: $cmd" } }
+# Project settings: pinned dependencies and paths. Machine-specific values go in config.local.ps1 (ignored by Git),
+# which is read last and can override anything below.
 
-if ($env:VULKAN_SDK) { $env:VULKAN_SDK = $env:VULKAN_SDK.Trim() }
+# Engine. Read docs/project/DEPENDENCIES.md before changing the commit: the patches must still apply.
+$EngineRepo   = "https://github.com/w23/xash3d-fwgs.git"
+$EngineBranch = "vulkan"
+$EngineCommit = "c3c8dad5dbc6e5942636ef1e25ba92fdd6a1b590"
+
+# SDL2 development package for Visual C++
+$SdlVersion   = "2.32.10"
+$SdlSha256    = "af347939395a58b365846aaea27391e69f9ec9d4dd650d6ac40802159b418a6e"
+
+$Root      = Split-Path -Parent $PSScriptRoot
+$EngineDir = Join-Path $Root "external\xash3d-fwgs"
+$SdlDir    = Join-Path $Root "external\SDL2"
+$BuildDir  = Join-Path $Root "build"
+$RunDir    = Join-Path $Root "run"
+
+# Retail game install (the folder that contains rewolf\). Only ever read.
+$GameDir   = "C:\MagiPacks\Gunman Chronicles"
+
+$local = Join-Path $PSScriptRoot "config.local.ps1"
+if (Test-Path $local) { . $local }

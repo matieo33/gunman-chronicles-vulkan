@@ -2636,7 +2636,7 @@ int	CRestore::BufferCheckZString( const char *string )
 }
 
 
-// ---- 64-bit port (patch_decomp.py): pointer-safe MAKE_STRING ----
+// ---- 64-bit port: pointer-safe MAKE_STRING ----
 #include <limits.h>
 int gc_MakeString(const char *s)
 {

@@ -1,0 +1,161 @@
+--- a/3rdparty/freevgui/inputstream.cpp
++++ b/3rdparty/freevgui/inputstream.cpp
+@@ -214,15 +214,96 @@
+ 	}
+ }
+ 
++// gc: open through the read-only game folder (-rodir) too, like the original vgui.dll did
++#include <string.h>
++#include <stdlib.h>
++#ifdef _WIN32
++extern "C" __declspec( dllimport ) char *__stdcall GetCommandLineA( void );
++#endif
++
++static const char *gc_cmdArg( const char *key, char *out, size_t outSize )
++{
++	out[0] = 0;
++#ifdef _WIN32
++	const char *cmd = GetCommandLineA();
++	size_t klen = strlen( key );
++
++	while( cmd && *cmd )
++	{
++		while( *cmd == ' ' ) cmd++;
++
++		char token[1024];
++		size_t n = 0;
++		bool quoted = false;
++
++		while( *cmd && ( quoted || *cmd != ' ' ))
++		{
++			if( *cmd == '"' ) quoted = !quoted;
++			else if( n < sizeof( token ) - 1 ) token[n++] = *cmd;
++			cmd++;
++		}
++		token[n] = 0;
++
++		if( n == klen && !_stricmp( token, key ))
++		{
++			while( *cmd == ' ' ) cmd++;
++
++			n = 0;
++			quoted = false;
++			while( *cmd && ( quoted || *cmd != ' ' ))
++			{
++				if( *cmd == '"' ) quoted = !quoted;
++				else if( n < outSize - 1 ) out[n++] = *cmd;
++				cmd++;
++			}
++			out[n] = 0;
++			return out;
++		}
++	}
++#else
++	(void)key; (void)outSize;
++#endif
++	return out;
++}
++
++static FILE *gc_openFile( const char *name, const char *mode )
++{
++	FILE *f = fopen( name, mode );
++	if( f ) return f;
++
++	static char rodir[1024], game[128];
++	static bool parsed = false;
++	if( !parsed )
++	{
++		gc_cmdArg( "-rodir", rodir, sizeof( rodir ));
++		gc_cmdArg( "-game", game, sizeof( game ));
++		parsed = true;
++	}
++
++	if( rodir[0] )
++	{
++		char path[2048];
++		if( game[0] )
++		{
++			snprintf( path, sizeof( path ), "%s/%s/%s", rodir, game, name );
++			f = fopen( path, mode );
++			if( f ) return f;
++		}
++		snprintf( path, sizeof( path ), "%s/%s", rodir, name );
++		f = fopen( path, mode );
++	}
++	return f;
++}
++
+ FileInputStream::FileInputStream( const char *name, bool textmode )
+ {
+-	fp = fopen( name, textmode ? "rt" : "rb" );
++	fp = gc_openFile( name, textmode ? "rt" : "rb" );
+ }
+ 
+ void FileInputStream::seekStart( bool &success )
+ {
+ 	if( fp )
+-		success = fseek( fp, 0, SEEK_SET ) != 0; // ???
++		success = fseek( fp, 0, SEEK_SET ) == 0;
+ 	else success = false;
+ }
+ 
+@@ -231,7 +312,7 @@
+ 	if( fp )
+ 	{
+ 		// a1ba: VGUI1 is probably written by idiots
+-		success = fseek( fp, SEEK_CUR, count ) != 0;
++		success = fseek( fp, count, SEEK_CUR ) == 0;
+ 	}
+ 	else success = false;
+ }
+@@ -241,7 +322,7 @@
+ 	if( fp )
+ 	{
+ 		// a1ba: same mistake
+-		success = fseek( fp, SEEK_END, 0 ) != 0;
++		success = fseek( fp, 0, SEEK_END ) == 0;
+ 	}
+ 	else success = false;
+ }
+--- a/3rdparty/freevgui/vgui.cpp
++++ b/3rdparty/freevgui/vgui.cpp
+@@ -36,8 +36,8 @@
+ 
+ using namespace vgui;
+ 
+-static void *( *staticMalloc )( size_t size ) = malloc;
+-static void ( *staticFree )( void *block ) = free;
++static void *( *staticMalloc )( size_t size ) = nullptr; /* gc: was malloc (dynamic init, ordering crash) */
++static void ( *staticFree )( void *block ) = nullptr; /* gc: was free */
+ 
+ // as a debugging aid, setting FREEVGUI_NO_CUSTOM_ALLOCATORS to anything other than "0" makes the
+ // global operator new/delete overrides below go straight to the CRT, ignoring whatever was installed through vgui_setMalloc/vgui_setFree
+@@ -137,24 +137,24 @@
+ 
+ void* operator new( size_t size )
+ {
+-	return useInstalledAllocators() ? staticMalloc( size ) : malloc( size );
++	return ( staticMalloc && useInstalledAllocators() ) ? staticMalloc( size ) : malloc( size );
+ }
+ 
+ void* operator new[]( size_t size )
+ {
+-	return useInstalledAllocators() ? staticMalloc( size ) : malloc( size );
++	return ( staticMalloc && useInstalledAllocators() ) ? staticMalloc( size ) : malloc( size );
+ }
+ 
+ void operator delete( void* p ) noexcept
+ {
+-	if( useInstalledAllocators() )
++	if( staticFree && useInstalledAllocators() )
+ 		staticFree( p );
+ 	else free( p );
+ }
+ 
+ void operator delete[]( void* p ) noexcept
+ {
+-	if( useInstalledAllocators() )
++	if( staticFree && useInstalledAllocators() )
+ 		staticFree( p );
+ 	else free( p );
+ }

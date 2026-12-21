@@ -1,0 +1,170 @@
+--- a/engine/common/lib_common.c
++++ b/engine/common/lib_common.c
+@@ -40,7 +40,7 @@
+ 
+ void *COM_FunctionFromName_SR( void *hInstance, const char *pName )
+ {
+-#ifdef XASH_ALLOW_SAVERESTORE_OFFSETS
++#if 1 // GC_SR_OFFSETS: the game DLL exports only entity entry points, so name other functions by offset
+ 	if( !memcmp( pName, "ofs:", 4 ))
+ 		return (byte*)svgame.dllFuncs.pfnGameInit + Q_atoi( pName + 4 );
+ #endif
+@@ -78,8 +78,8 @@
+ const char *COM_OffsetNameForFunction( void *function )
+ {
+ 	static string sname;
+-	Q_snprintf( sname, MAX_STRING, "ofs:%zu", (size_t)((byte*)function - (byte*)svgame.dllFuncs.pfnGameInit ));
+-	Con_Reportf( "%s: %s\n", __func__, sname );
++	// GC_SR_SIGNED: offsets can be negative (function placed before GameDLLInit)
++	Q_snprintf( sname, MAX_STRING, "ofs:%lld", (long long)((byte*)function - (byte*)svgame.dllFuncs.pfnGameInit ));
+ 	return sname;
+ }
+ 
+--- a/engine/common/sys_con.c
++++ b/engine/common/sys_con.c
+@@ -133,6 +133,60 @@
+ 		fflush( s_ld.logfile );
+ 	}
+ }
++
++// GC_QUIETLOG ---------------------------------------------------------------------------------------------
++static int s_gc_quiet = -1;
++static int s_gc_suppressed;
++static FILE *s_gc_verbose;
++
++static qboolean GC_QuietHide( const char *s )
++{
++	static const char *const prefixes[] = { "TalkMonster:", "Found:", "Firing:", "script \"", "init dead:", "(check for nodegraph",
++		"Lightstyle ", "Adding WAD:", "Adding directory:", "FS_AddGameHierarchy", "FS_Rescan", "SV_SetStringArrayMode", "loading ",
++		"execing ", "EMPTY AMBIENT", "Squad of", "ucmd->", "CL_SignonReply", NULL };
++	static const char *const contains[] = { " has no view_ofs", " has no sequence for act", " won't shoot because", ": picked schedule", NULL };
++	static struct { unsigned hash; int count; } seen[512];
++	unsigned h = 2166136261u;
++	size_t len = 0;
++	int i;
++
++	while( s[0] == '^' && s[1] >= '0' && s[1] <= '9' ) s += 2; // colour codes in front of "Error:" / "Warning:"
++	for( i = 0; prefixes[i]; i++ )
++		if( !strncmp( s, prefixes[i], strlen( prefixes[i] ))) return true;
++	for( i = 0; contains[i]; i++ )
++		if( strstr( s, contains[i] )) return true;
++
++	// any other line: print the first 3 occurrences (numbers ignored), hide the rest
++	for( ; s[len] && s[len] != '\n'; len++ )
++	{
++		unsigned char c = (unsigned char)s[len];
++		if( c >= '0' && c <= '9' ) continue;
++		h = ( h ^ c ) * 16777619u;
++	}
++	if( len < 12 ) return false;
++	i = h & 511;
++	if( seen[i].hash != h ) { seen[i].hash = h; seen[i].count = 0; }
++	return ++seen[i].count > 3;
++}
++
++static qboolean GC_QuietFilter( const char *s )
++{
++	static qboolean line_start = true, hiding;
++	size_t n;
++
++	if( s_gc_quiet < 0 ) s_gc_quiet = Sys_CheckParm( "-quietlog" ) ? 1 : 0;
++	if( !s_gc_quiet ) return false;
++
++	if( !s_gc_verbose ) s_gc_verbose = fopen( "engine_verbose.log", "w" );
++	if( s_gc_verbose ) { fputs( s, s_gc_verbose ); fflush( s_gc_verbose ); }
++
++	if( line_start ) hiding = GC_QuietHide( s );
++	n = strlen( s );
++	if( n > 0 ) line_start = ( s[n - 1] == '\n' );
++	if( hiding ) s_gc_suppressed++;
++	return hiding;
++}
++// ---------------------------------------------------------------------------------------------------------------
+ 
+ void Sys_CloseLog( const char *finalmsg )
+ {
+@@ -158,6 +212,7 @@
+ 		}
+ 	}
+ 
++	if( s_gc_quiet > 0 ) fprintf( s_ld.logfile, "\n[quietlog] %d chatter/repeated lines hidden; the unfiltered output is in engine_verbose.log\n", s_gc_suppressed ); // GC_QUIETLOG_SUMMARY
+ 	fputc( '\n', s_ld.logfile );
+ 	fputs( "================================================================================\n", s_ld.logfile );
+ 	fprintf( s_ld.logfile, "%s (%i, %s, %s, %s-%s)\n", s_ld.title, Q_buildnum(), g_buildcommit, g_buildbranch, Q_buildos(), Q_buildarch());
+@@ -378,6 +433,9 @@
+ 	if( debug && !Q_strcmp( buffer, "0\n" ))
+ 		return; // hlrally spam
+ 
++	if( GC_QuietFilter( buffer ))
++		return; // GC_QUIETLOG_HOOK
++
+ 	Sys_Print( buffer );
+ 	if( add_newline )
+ 		Sys_Print( "\n" );
+--- a/engine/platform/win32/lib_win.c
++++ b/engine/platform/win32/lib_win.c
+@@ -557,8 +557,11 @@
+ 			return hInst->names[i];
+ 	}
+ 
+-	// couldn't find the function address to return name
+-	Con_Printf( "Can't find address: %p\n", function );
++	// GC_SR_FALLBACK: not exported -> name it by offset from pfnGameInit (handled by COM_FunctionFromName_SR)
++	{
++		extern const char *COM_OffsetNameForFunction( void *function );
++		if( function ) return COM_OffsetNameForFunction( function );
++	}
+ 
+ 	return NULL;
+ }
+--- a/ref/vk/std/alolcator.c
++++ b/ref/vk/std/alolcator.c
+@@ -256,12 +256,16 @@
+ // Marks everything up-to-pos as free (expects up-to-pos to be valid)
+ void aloRingFree(alo_ring_t* ring, uint32_t up_to_pos) {
+ 	ASSERT(up_to_pos < ring->size);
+-	// FIXME assert that up_to_pos is valid and within allocated region
++	// GC_RING_STALE_FREE: two frames in flight can carry the same tag; the second free must not move tail past live data
+ 	if (up_to_pos == ring->head) {
+ 		ring->head = 0;
+ 		ring->tail = ring->size;
+-	} else
++	} else {
++		const int not_wrapped = ring->tail == ring->size || ring->head > ring->tail;
++		if (not_wrapped && up_to_pos > ring->head)
++			return; // stale tag, newer than anything allocated
+ 		ring->tail = up_to_pos;
++	}
+ }
+ 
+ // Allocates a new aligned region and returns offset to it (AllocFailed if allocation failed)
+--- a/ref/vk/vulkan/VStaging.c
++++ b/ref/vk/vulkan/VStaging.c
+@@ -14,7 +14,8 @@
+ #define LOG_MODULE staging
+ 
+ // FIXME decrease size to something reasonable, see https://github.com/w23/xash3d-fwgs/issues/746
+-#define DEFAULT_STAGING_SIZE (4*128*1024*1024)
++// GC_STAGING_1GB: doubled from 512 MB; map loads queue uploads and the ring is only freed when a frame completes
++#define DEFAULT_STAGING_SIZE (8*128*1024*1024)
+ 
+ #define MAX_STAGING_USERS 8
+ 
+@@ -90,6 +91,17 @@
+ r_vkstaging_region_t R_VkStagingLock(r_vkstaging_user_t* user, uint32_t size) {
+ 	const uint32_t alignment = 4;
+ 	const uint32_t offset = aloRingAlloc(&g_staging.buffer_alloc_ring, size, alignment);
++	// GC_STAGING_DIAG: say who asked for what before asserting
++	// GC_STAGING_DIAG2: what each user had locked since the last completed frame
++	if (offset == ALO_ALLOC_FAILED) {
++		int gc_i;
++		for( gc_i = 0; gc_i < g_staging.users.count; ++gc_i )
++			ERR("staging user %s: %d allocs, %d bytes locked this frame", g_staging.users.items[gc_i].info.name,
++				g_staging.users.items[gc_i].stats.allocs, g_staging.users.items[gc_i].stats.size);
++	}
++	if (offset == ALO_ALLOC_FAILED)
++		ERR("staging exhausted: user=%s request=%u bytes ring size=%u head=%u tail=%u", user->info.name, size,
++			g_staging.buffer_alloc_ring.size, g_staging.buffer_alloc_ring.head, g_staging.buffer_alloc_ring.tail);
+ 	ASSERT(offset != ALO_ALLOC_FAILED && "FIXME: workaround: increase staging buffer size");
+ 
+ 	DEBUG("Lock alignment=%d size=%d region=%d..%d", alignment, size, offset, offset + size);

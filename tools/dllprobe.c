@@ -1,5 +1,5 @@
 /* dllprobe: load a DLL outside the engine and report WHY it fails (error code + first-chance exceptions with a stack of module+RVA).
-   Build: cl /nologo /O1 dllprobe.c      Use: dllprobe.exe <path-to-dll> */
+   Built by the CMake target "dllprobe".   Use: dllprobe.exe <path-to-dll> [required export...] */
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
@@ -52,8 +52,8 @@ static LONG CALLBACK veh(PEXCEPTION_POINTERS ep)
 
 int main(int argc, char **argv)
 {
-	HMODULE h; char dir[MAX_PATH], *sl;
-	if (argc < 2) { printf("usage: dllprobe <dll>\n"); return 2; }
+	HMODULE h; char dir[MAX_PATH], *sl; int i, missing = 0;
+	if (argc < 2) { printf("usage: dllprobe <dll> [required export...]\n"); return 2; }
 	setvbuf(stdout, NULL, _IONBF, 0);
 	AddVectoredExceptionHandler(1, veh);
 	strncpy(dir, argv[1], MAX_PATH - 1); dir[MAX_PATH - 1] = 0;
@@ -68,6 +68,11 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	printf("\nLoadLibrary OK (module %p). The DLL initialises fine outside the engine.\n", (void*)h);
-	printf("GetClientAPI/Initialize exports: %p / %p\n", (void*)GetProcAddress(h, "Initialize"), (void*)GetProcAddress(h, "HUD_Init"));
-	return 0;
+	for (i = 2; i < argc; i++)
+	{
+		void *p = (void*)GetProcAddress(h, argv[i]);
+		printf("export %-24s %s\n", argv[i], p ? "ok" : "MISSING");
+		if (!p) missing = 1;
+	}
+	return missing;
 }
