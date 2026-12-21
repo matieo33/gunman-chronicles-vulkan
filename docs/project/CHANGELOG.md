@@ -3,6 +3,10 @@
 Work before 2026-12-21 (Git history starts that day) is summarised from the archived
 [PLAN.md](../archive/PLAN.md), which has the full reasoning for each fix.
 
+## 2026-12-22: game folder can be anywhere
+
+- No default game path. `stage.ps1` asks for the folder the first time and saves it in `scripts\config.local.ps1`.
+
 ## 2026-12-22: two versions
 
 - The README describes the two versions: `main` (Remake) and `release` (original).

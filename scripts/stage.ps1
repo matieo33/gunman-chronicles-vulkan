@@ -7,7 +7,33 @@ if ($given.RunDir)  { $RunDir  = $given.RunDir }
 $ErrorActionPreference = "Stop"
 # The ORIGINAL game folder is only ever READ (engine -rodir). Everything the engine writes (configs, saves, logs)
 # goes to $RunDir\rewolf. Nothing is copied from or written into the original folder.
-if (-not (Test-Path "$GameDir\rewolf")) { throw "Game folder not found: $GameDir\rewolf  (pass -GameDir)" }
+# No folder set: ask once and remember it. Without a console to ask in, stop and say how to set it.
+function Test-GameDir([string]$dir) { $dir -and (Test-Path -LiteralPath "$dir\rewolf") }
+$asked = $false
+if (-not $GameDir) {
+  Write-Host "`nWhere is Gunman Chronicles installed? This is the folder that contains 'rewolf'."
+  Write-Host "Type or paste the path. Leave empty to cancel."
+  while (-not (Test-GameDir $GameDir)) {
+    try { $answer = Read-Host "Game folder" } catch { $answer = "" }   # throws in a non-interactive shell
+    if (-not $answer) { throw "Game folder not set. Set `$GameDir in scripts\config.local.ps1 (see config.local.example.ps1) or pass -GameDir." }
+    $GameDir = $answer.Trim().Trim('"', "'")
+    # Accept the rewolf folder itself too.
+    if ((Split-Path $GameDir -Leaf) -eq "rewolf") { $GameDir = Split-Path $GameDir -Parent }
+    if (-not (Test-GameDir $GameDir)) { Write-Host "No 'rewolf' folder in: $GameDir" -ForegroundColor Yellow }
+  }
+  $asked = $true
+}
+if (-not (Test-GameDir $GameDir)) { throw "Game folder not found: $GameDir\rewolf  (fix `$GameDir in scripts\config.local.ps1 or pass -GameDir)" }
+# The launchers need a full path, and a trailing backslash would escape the closing quote ("D:\" for a drive root).
+$GameDir = (Resolve-Path -LiteralPath $GameDir).ProviderPath.TrimEnd('\')
+if ($GameDir.EndsWith(':')) { $GameDir += "\." }
+if ($asked) {
+  $local = Join-Path $PSScriptRoot "config.local.ps1"
+  $lines = @(if (Test-Path -LiteralPath $local) { Get-Content -LiteralPath $local })
+  $lines += "`$GameDir = '$($GameDir.Replace("'", "''"))'"
+  Set-Content -LiteralPath $local $lines -Encoding UTF8
+  Write-Host "Saved in $local"
+}
 New-Item -ItemType Directory -Force $RunDir | Out-Null
 foreach ($f in "$BuildDir\engine\xash.dll", "$BuildDir\x64\bin\Release\gunman.dll", "$BuildDir\x64\bin\Release\client.dll") {
   if (-not (Test-Path $f)) { throw "Not built yet: $f (run scripts\build.ps1 -Target all)" }
@@ -22,8 +48,8 @@ New-Item -ItemType Directory -Force "$rw\dlls","$rw\cl_dlls" | Out-Null
 $base = "gunman"
 foreach ($f in "gameinfo.txt","liblist.gam") {
   $p = Join-Path "$GameDir\rewolf" $f
-  if (Test-Path $p) {
-    $m = Select-String -Path $p -Pattern '^\s*gamedll\s+"?([^"\r\n]+)"?' | Select-Object -First 1
+  if (Test-Path -LiteralPath $p) {
+    $m = Select-String -LiteralPath $p -Pattern '^\s*gamedll\s+"?([^"\r\n]+)"?' | Select-Object -First 1
     if ($m) { $base = [IO.Path]::GetFileNameWithoutExtension($m.Matches[0].Groups[1].Value.Trim()); Write-Host "gamedll from ${f}: $($m.Matches[0].Groups[1].Value.Trim()) -> base '$base'"; break }
   }
 }
@@ -33,8 +59,8 @@ Copy-Item "$BuildDir\x64\bin\Release\client.dll" "$rw\cl_dlls\client_amd64.dll" 
 # The Remake's controls_modern.cfg still contains the obsolete +attack2/-attack2 key setup. The original file is read-only and shared with
 # the Remake, so write a cleaned copy into the run folder (the engine reads $RunDir\rewolf before the read-only game folder).
 $ctl = Join-Path "$GameDir\rewolf" "controls_modern.cfg"
-if (Test-Path $ctl) {
-  $clean = foreach ($l in Get-Content $ctl) {
+if (Test-Path -LiteralPath $ctl) {
+  $clean = foreach ($l in Get-Content -LiteralPath $ctl) {
     if ($l -match 'attack2' -and $l.TrimStart().StartsWith('//')) { continue }   # drop the comment about it
     $l -replace ';\s*[+-]attack2', ''
   }
@@ -59,6 +85,7 @@ if (Test-Path "$rw\controls_modern.cfg") {
 # -quietlog (engine patch): hides chatter/repeats in engine.log and the console; the full output goes to engine_verbose.log. Remove it from the bat for the raw log.
 # devmenu.cfg (F1-F10 test keys, give* aliases) is run on every launch because aliases are not saved.
 function New-Launcher([string]$rt, [string]$title) {
+$gameArg = $GameDir.Replace('%', '%%')
 @"
 @echo off
 cd /d "%~dp0"
@@ -71,7 +98,7 @@ if exist rewolf\vk.cfg findstr /v /b /c:"rt_force_disable" rewolf\vk.cfg > rewol
 if not exist rewolf\vk.cfg.tmp echo // vk.cfg> rewolf\vk.cfg.tmp
 >> rewolf\vk.cfg.tmp echo rt_force_disable "$rt"
 move /y rewolf\vk.cfg.tmp rewolf\vk.cfg > nul
-xash3d.exe -rodir "$GameDir" -game rewolf -ref vk %FIRSTARGS% -console -dev 2 -log -quietlog +exec controls_always.cfg +exec devmenu.cfg +exec graphics.cfg %*
+xash3d.exe -rodir "$gameArg" -game rewolf -ref vk %FIRSTARGS% -console -dev 2 -log -quietlog +exec controls_always.cfg +exec devmenu.cfg +exec graphics.cfg %*
 set RC=%errorlevel%
 if "%RC%"=="0" exit /b 0
 echo.
@@ -79,8 +106,8 @@ echo Game exited with code %RC%. See engine.log in this folder.
 pause
 "@
 }
-Set-Content "$RunDir\play_vulkan.bat" (New-Launcher "0" "Vulkan, ray tracing ON if the GPU supports it") -Encoding ASCII
+Set-Content "$RunDir\play_vulkan.bat" (New-Launcher "0" "Vulkan, ray tracing ON if the GPU supports it") -Encoding Oem
 # Raster (non-ray-traced): RT needs per-map .rad light files that Gunman lacks ("The map will be completely black").
-Set-Content "$RunDir\play_vulkan_raster.bat" (New-Launcher "1" "Vulkan, plain raster (ray tracing force-disabled)") -Encoding ASCII
+Set-Content "$RunDir\play_vulkan_raster.bat" (New-Launcher "1" "Vulkan, plain raster (ray tracing force-disabled)") -Encoding Oem
 Write-Host "Staged $RunDir  (game data: $GameDir read-only)"
 Get-ChildItem "$rw\dlls","$rw\cl_dlls" | ForEach-Object { Write-Host ("  {0}  {1:N0} bytes" -f $_.FullName, $_.Length) }
