@@ -6,6 +6,13 @@ from decompiled source. You need your own copy of the game; it is only read.
 **Status:** playable in raster mode on Windows. Ray tracing starts but maps are black. Details: [overview](docs/project/OVERVIEW.md),
 [known issues](docs/project/KNOWN_ISSUES.md).
 
+## Two versions
+
+| Version | Branch | What it is |
+|---|---|---|
+| **Original** | [`release`](https://github.com/matieo33/gunman-chronicles-vulkan/tree/release) (you are here) | The base game on Vulkan: stock menu, fixes and a raster flashlight, cheats locked. [Releases](https://github.com/matieo33/gunman-chronicles-vulkan/releases) are made from it |
+| **Remake** | [`main`](https://github.com/matieo33/gunman-chronicles-vulkan/tree/main) | The same base plus custom features: new menu with a 3D background, movable console, subtitles, tank spawning, modern key binds |
+
 ## What differs from the original
 
 This branch keeps the base game. On top of upstream Xash3D and `ref_vk` it only adds fixes:
@@ -18,8 +25,7 @@ This branch keeps the base game. On top of upstream Xash3D and `ref_vk` it only 
 - **Locked:** `sv_cheats` cannot be turned on, and the launchers do not enable the console.
 
 The aim is to stay close to the original game, but it will not look or behave exactly like it. Every change is a patch in `patches/`; the
-[patch list](docs/architecture/ENGINE_INTEGRATION.md#engine-changes) says what each one does. The `main` branch also has a custom menu,
-console window, subtitles and tank spawning.
+[patch list](docs/architecture/ENGINE_INTEGRATION.md#engine-changes) says what each one does.
 
 ## Build and play
 

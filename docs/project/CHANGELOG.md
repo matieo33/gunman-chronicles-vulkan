@@ -3,6 +3,10 @@
 Work before 2026-12-21 (Git history starts that day) is summarised from the archived
 [PLAN.md](../archive/PLAN.md), which has the full reasoning for each fix.
 
+## 2026-12-22: two versions
+
+- The README describes the two versions: `release` (original) and `main` (Remake).
+
 ## 2026-12-21: `release` branch
 
 - Removed the custom features: modern menu, background map, console window, subtitles, `spawn_tank`, `-quietlog`, modern key binds, the added debug commands (`hud_reinit`, `s_logstart`).
