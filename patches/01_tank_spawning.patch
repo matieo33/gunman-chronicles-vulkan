@@ -1,0 +1,286 @@
+diff --git a/engine/server/server.h b/engine/server/server.h
+index d61e51b..1739bf6 100644
+--- a/engine/server/server.h
++++ b/engine/server/server.h
+@@ -617,6 +617,7 @@ qboolean SV_LoadProgs( const char *name );
+ void SV_UnloadProgs( void );
+ void SV_FreeEdicts( void );
+ edict_t *SV_AllocEdict( void );
++int SV_SpawnEntityBlock( const char *text );
+ void SV_FreeEdict( edict_t *pEdict );
+ void SV_InitEdict( edict_t *pEdict );
+ const char *SV_ClassName( const edict_t *e );
+diff --git a/engine/server/sv_client.c b/engine/server/sv_client.c
+index ea0eda3..66b2676 100644
+--- a/engine/server/sv_client.c
++++ b/engine/server/sv_client.c
+@@ -1386,6 +1386,58 @@ void SV_GetPlayerStats( sv_client_t *cl, int *ping, int *packet_loss )
+ 	if( packet_loss ) *packet_loss = last_loss[i];
+ }
+ 
++
++/*
++=================
++SV_ApplyBackgroundCamera
++
++menu background maps: move the (frozen) player to the camera spot saved in
++scripts/menu_bgcam.txt ("mapname x y z pitch yaw" per line) so that the
++server sends the entities visible from there
++=================
++*/
++static void SV_ApplyBackgroundCamera( edict_t *ent )
++{
++	char *buf, *p, line[256];
++	fs_offset_t len = 0;
++
++	buf = (char *)FS_LoadFile( "scripts/menu_bgcam.txt", &len, false );
++	if( !buf ) return;
++
++	{
++		float cams[32][5];
++		int count = 0;
++
++		for( p = buf; *p && count < 32; )
++		{
++			char name[64];
++			float v[5];
++			int n = 0;
++
++			while( *p && *p != '\n' && n < (int)sizeof( line ) - 1 ) line[n++] = *p++;
++			line[n] = 0;
++			if( *p == '\n' ) p++;
++
++			if( sscanf( line, "%63s %f %f %f %f %f", name, &v[0], &v[1], &v[2], &v[3], &v[4] ) == 6 && !Q_stricmp( name, sv.name ))
++				memcpy( cams[count++], v, sizeof( v ));
++		}
++
++		if( count > 0 )
++		{
++			const float *v = cams[COM_RandomLong( 0, count - 1 )];
++
++			VectorSet( ent->v.origin, v[0], v[1], v[2] );
++			VectorSet( ent->v.angles, v[3], v[4], 0.0f );
++			VectorCopy( ent->v.angles, ent->v.v_angle );
++			VectorClear( ent->v.velocity );
++			ent->v.fixangle = 1;
++			SV_LinkEdict( ent, false );
++		}
++	}
++	Mem_Free( buf );
++}
++
++
+ /*
+ ===========
+ PutClientInServer
+@@ -1461,7 +1513,10 @@ static void SV_PutClientInServer( sv_client_t *cl )
+ 		svgame.dllFuncs.pfnClientPutInServer( ent );
+ 
+ 		if( sv.background )	// don't attack player in background mode
++		{
+ 			SetBits( ent->v.flags, FL_GODMODE|FL_NOTARGET );
++			SV_ApplyBackgroundCamera( ent );
++		}
+ 
+ 		cl->pViewEntity = NULL; // reset pViewEntity
+ 	}
+diff --git a/engine/server/sv_cmds.c b/engine/server/sv_cmds.c
+index 80e0bd4..1691b21 100644
+--- a/engine/server/sv_cmds.c
++++ b/engine/server/sv_cmds.c
+@@ -15,6 +15,8 @@ GNU General Public License for more details.
+ 
+ #include "common.h"
+ #include "server.h"
++static void SV_SpawnTank_f( void );
++static void SV_SpawnBlock_f( void );
+ 
+ /*
+ =================
+@@ -1281,6 +1283,8 @@ void SV_InitHostCommands( void )
+ {
+ 	Cmd_AddRestrictedCommand( "map", SV_Map_f, "start new level" );
+ 	Cmd_AddCommand( "maps", SV_Maps_f, "list maps" );
++	Cmd_AddCommand( "spawn_tank", SV_SpawnTank_f, "spawn a drivable tank in front of the player" );
++	Cmd_AddCommand( "spawn_block", SV_SpawnBlock_f, "spawn entities from map-style text: spawn_block \"{ ...}\"" );
+ 
+ 	if( host.type == HOST_NORMAL )
+ 	{
+@@ -1300,6 +1304,86 @@ void SV_InitHostCommands( void )
+ SV_InitOperatorCommands
+ ==================
+ */
++
++
++static void SV_SpawnBlock_f( void )
++{
++	if( Cmd_Argc() < 2 )
++	{
++		Con_Printf( "Usage: spawn_block \"{ \\\"classname\\\" \\\"...\\\" }\"\n" );
++		return;
++	}
++	Con_Printf( "spawn_block: spawned %i entities\n", SV_SpawnEntityBlock( Cmd_Argv( 1 )));
++}
++
++/*
++==================
++SV_SpawnTank_f
++
++Spawns a drivable Gunman tank (body, turret, barrel and controller) in front of the player.
++spawn_tank [visible 0|1] [spawnflags]
++==================
++*/
++static void SV_SpawnTank_f( void )
++{
++	static int	vid = 900;
++	edict_t		*pl = NULL;
++	char		text[2048];
++	float		yaw, fx, fy, ox, oy, oz;
++	int		visible = 1, sflags = 1, n, i;
++
++	if( sv.state != ss_active )
++	{
++		Con_Printf( "spawn_tank: start a map first\n" );
++		return;
++	}
++
++	for( i = 0; i < svs.maxclients; i++ )
++	{
++		if( svs.clients[i].state == cs_spawned && svs.clients[i].edict )
++		{
++			pl = svs.clients[i].edict;
++			break;
++		}
++	}
++
++	if( !pl )
++	{
++		Con_Printf( "spawn_tank: no player\n" );
++		return;
++	}
++
++	if( Cmd_Argc() > 1 ) visible = Q_atoi( Cmd_Argv( 1 ));
++	if( Cmd_Argc() > 2 ) sflags = Q_atoi( Cmd_Argv( 2 ));
++
++	yaw = pl->v.v_angle[1];
++	fx = cos( DEG2RAD( yaw ));
++	fy = sin( DEG2RAD( yaw ));
++	ox = pl->v.origin[0] + fx * 260.0f;
++	oy = pl->v.origin[1] + fy * 260.0f;
++	oz = pl->v.origin[2] + 12.0f;
++	vid++;
++
++	n = Q_snprintf( text, sizeof( text ),
++		"{ \"classname\" \"vehicle_tank_body\" \"model\" \"models/tank/body.bsp\" \"origin\" \"%.0f %.0f %.0f\" "
++		"\"angles\" \"0 %.0f 0\" \"rendermode\" \"%d\" \"renderamt\" \"%d\" \"vehicle_id\" \"%d\" }\n"
++		"{ \"classname\" \"vehicle_tank_barrel\" \"model\" \"models/tank/barrel.bsp\" \"origin\" \"%.0f %.0f %.0f\" "
++		"\"angles\" \"0 %.0f 0\" \"rendermode\" \"%d\" \"renderamt\" \"%d\" \"vehicle_id\" \"%d\" }\n"
++		"{ \"classname\" \"vehicle_tank_turret\" \"model\" \"models/tank/turret.bsp\" \"origin\" \"%.0f %.0f %.0f\" "
++		"\"angles\" \"0 %.0f 0\" \"rendermode\" \"%d\" \"renderamt\" \"%d\" \"vehicle_id\" \"%d\" }\n"
++		"{ \"classname\" \"vehicle_tank\" \"origin\" \"%.0f %.0f %.0f\" \"vehicle_volume\" \".3\" \"vehicle_id\" \"%d\" \"spawnflags\" \"%d\" }\n",
++		ox, oy, oz, yaw, visible ? 0 : 5, visible ? 255 : 0, vid,
++		ox, oy, oz + 72.0f, yaw, visible ? 0 : 5, visible ? 255 : 0, vid,
++		ox, oy, oz + 60.0f, yaw, visible ? 0 : 5, visible ? 255 : 0, vid,
++		ox, oy, oz, vid, sflags );
++
++	if( n <= 0 || n >= (int)sizeof( text ))
++		return;
++
++	n = SV_SpawnEntityBlock( text );
++	Con_Printf( "spawn_tank: spawned %i/4 entities (vehicle_id %i). Walk up to the tank and press use.\n", n, vid );
++}
++
+ void SV_InitOperatorCommands( void )
+ {
+ 	Cmd_AddRestrictedCommand( "heartbeat", SV_Heartbeat_f, "send a heartbeat to the master server" );
+diff --git a/engine/server/sv_game.c b/engine/server/sv_game.c
+index c8459d1..450ee77 100644
+--- a/engine/server/sv_game.c
++++ b/engine/server/sv_game.c
+@@ -2873,6 +2873,22 @@ static void GAME_EXPORT pfnAlertMessage( ALERT_TYPE type, char *szFmt, ... )
+ 	Q_vsnprintf( buffer, sizeof( buffer ), szFmt, args );
+ 	va_end( args );
+ 
++	// -quietlog: drop the very chatty AI / entity scripting output
++	{
++		static int quiet = -1;
++		if( quiet < 0 ) quiet = Sys_CheckParm( "-quietlog" ) ? 1 : 0;
++		if( quiet )
++		{
++			static const char *noisy[] = { "Found:", "Firing:", "script \"", "Cancelling script", "init dead", "(check for nodegraph",
++				"TalkMonster:", "Squad of", "KillTarget:", "killing ", "NOT Player called", "TrackTrain", "Dead end link", "TRAIN(" };
++			int i;
++			if( type == at_aiconsole ) return;
++			if( Q_stristr( buffer, "has no view_ofs" ) || Q_stristr( buffer, "has no sequence for act" )) return;
++			for( i = 0; i < (int)ARRAYSIZE( noisy ); i++ )
++				if( !Q_strncmp( buffer, noisy[i], Q_strlen( noisy[i] ))) return;
++		}
++	}
++
+ 	// check message for pass
+ 	switch( type )
+ 	{
+@@ -5124,6 +5140,48 @@ static void SV_LoadFromFile( const char *mapname, char *entities )
+ 	VectorClear( svgame.edicts->v.angles );
+ }
+ 
++/*
++================
++SV_SpawnEntityBlock
++
++Spawns entities from map-style text ("{ "key" "value" ... } { ... }") at runtime
++exactly like the map loader does, so entvars keys (origin, model, ...) work.
++Returns number of entities spawned.
++================
++*/
++int SV_SpawnEntityBlock( const char *text )
++{
++	char	token[2048];
++	char	*entities = (char *)text;
++	int	count = 0;
++
++	if( sv.state != ss_active || !svgame.dllFuncs.pfnSpawn )
++		return 0;
++
++	while(( entities = COM_ParseFile( entities, token, sizeof( token ))) != NULL )
++	{
++		edict_t *ent;
++
++		if( token[0] != '{' )
++			break;
++
++		ent = SV_AllocEdict();
++
++		if( !SV_ParseEdict( &entities, ent ))
++			continue;
++
++		if( svgame.dllFuncs.pfnSpawn( ent ) == -1 )
++		{
++			if( !FBitSet( ent->v.flags, FL_KILLME ))
++				SV_FreeEdict( ent );
++			continue;
++		}
++		count++;
++	}
++
++	return count;
++}
++
+ /*
+ ==============
+ SpawnEntities
+diff --git a/engine/server/sv_init.c b/engine/server/sv_init.c
+index 79364ba..79cc3ff 100644
+--- a/engine/server/sv_init.c
++++ b/engine/server/sv_init.c
+@@ -133,6 +133,10 @@ int SV_ModelIndex( const char *filename )
+ 		// send the update to everyone
+ 		SV_SendSingleResource( name, t_model, i, sv.model_precache_flags[i] );
+ 		Con_Printf( S_WARN "late precache of %s\n", name );
++
++		// the server side needs the model handle too (SOLID_BSP hulls, bounds)
++		if( !sv.models[i] )
++			sv.models[i] = Mod_ForName( sv.model_precache[i], false, false );
+ 	}
+ 
+ 	return i;

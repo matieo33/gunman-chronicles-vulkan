@@ -1,0 +1,598 @@
+diff --git a/ref/vk/r_textures.c b/ref/vk/r_textures.c
+index 638e985..31e5350 100644
+--- a/ref/vk/r_textures.c
++++ b/ref/vk/r_textures.c
+@@ -900,6 +900,23 @@ void R_TextureSetupCustomSky( int *skyboxTextures ) {
+ 
+ void R_TextureSetupSky( const char *skyboxname, qboolean force_reload ) {
+ 	const qboolean is_custom = false;
++
++	// Interior maps have no sky, and after a save load the name can even be uninitialised garbage:
++	// don't try to load a skybox called "" or "\xff\xfe...", go straight to the default one
++	{
++		qboolean valid = skyboxname && skyboxname[0];
++		for (int i = 0; valid && skyboxname[i]; ++i) {
++			const unsigned char c = (unsigned char)skyboxname[i];
++			if (c < 0x20 || c > 0x7e || i >= 31)
++				valid = false;
++		}
++
++		if (!valid) {
++			skyboxname = k_skybox_default;
++			DEBUG("%s: map has no valid sky name, using default '%s'", __FUNCTION__, skyboxname);
++		}
++	}
++
+ 	skyboxSetup(skyboxname, is_custom, force_reload);
+ }
+ 
+diff --git a/ref/vk/shaders/brush.frag b/ref/vk/shaders/brush.frag
+index 9a393fb..165fc33 100644
+--- a/ref/vk/shaders/brush.frag
++++ b/ref/vk/shaders/brush.frag
+@@ -2,12 +2,22 @@
+ 
+ layout (constant_id = 0) const float alpha_test_threshold = 0.;
+ 
++layout(set=0,binding=0) uniform UBO {
++	mat4 mvp;
++	vec4 color;
++	mat4 model;
++	vec4 flash_pos;   // xyz, w = range
++	vec4 flash_dir;   // xyz, w = cos(outer cone)
++	vec4 flash_color; // rgb, w = cos(inner cone)
++} ubo;
++
+ layout(set=1,binding=0) uniform sampler2D sTexture0;
+ layout(set=2,binding=0) uniform sampler2D sLightmap;
+ 
+ layout(location=0) in vec2 vTexture0;
+ layout(location=1) in vec2 vLightmapUV;
+ layout(location=2) in vec4 vColor;
++layout(location=3) in vec3 vWorldPos;
+ 
+ layout(location=0) out vec4 outColor;
+ 
+@@ -18,6 +28,18 @@ void main() {
+ 	if (baseColor.a < alpha_test_threshold)
+ 		discard;
+ 
+-	const vec3 lightmap = texture(sLightmap, vLightmapUV).rgb;
++	vec3 lightmap = texture(sLightmap, vLightmapUV).rgb;
++
++	// Raster-mode flashlight: a simple spot cone with distance falloff (no normals available here)
++	if (ubo.flash_color.r + ubo.flash_color.g + ubo.flash_color.b > 0.) {
++		const vec3 to_pixel = vWorldPos - ubo.flash_pos.xyz;
++		const float dist = length(to_pixel);
++		const float cos_a = dot(to_pixel / max(dist, 0.001), normalize(ubo.flash_dir.xyz));
++		const float cone = smoothstep(ubo.flash_dir.w, ubo.flash_color.w, cos_a);
++		const float range = max(ubo.flash_pos.w, 1.);
++		const float fall = clamp(1. - dist / range, 0., 1.);
++		lightmap += ubo.flash_color.rgb * (cone * fall * fall);
++	}
++
+ 	outColor = vec4(lightmap * baseColor.rgb, baseColor.a);
+ }
+diff --git a/ref/vk/shaders/brush.vert b/ref/vk/shaders/brush.vert
+index 4519258..f4336c2 100644
+--- a/ref/vk/shaders/brush.vert
++++ b/ref/vk/shaders/brush.vert
+@@ -3,6 +3,10 @@
+ layout(set=0,binding=0) uniform UBO {
+ 	mat4 mvp;
+ 	vec4 color;
++	mat4 model;
++	vec4 flash_pos;
++	vec4 flash_dir;
++	vec4 flash_color;
+ } ubo;
+ 
+ layout(location=0) in vec3 aPos;
+@@ -13,10 +17,12 @@ layout(location=4) in vec4 aLightColor;
+ layout(location=0) out vec2 vTexture0;
+ layout(location=1) out vec2 vLightmapUV;
+ layout(location=2) out vec4 vColor;
++layout(location=3) out vec3 vWorldPos;
+ 
+ void main() {
+ 	vTexture0 = aTexture0;
+ 	vLightmapUV = aLightmapUV;
+ 	vColor = ubo.color * aLightColor;
++	vWorldPos = (ubo.model * vec4(aPos.xyz, 1.)).xyz;
+ 	gl_Position = ubo.mvp * vec4(aPos.xyz, 1.);
+ }
+diff --git a/ref/vk/vk_framectl.c b/ref/vk/vk_framectl.c
+index 07ac350..92d55ed 100644
+--- a/ref/vk/vk_framectl.c
++++ b/ref/vk/vk_framectl.c
+@@ -109,17 +109,17 @@ static const VkFormat depth_formats[] = {
+ 	VK_FORMAT_UNDEFINED
+ };
+ 
+-static VkRenderPass createRenderPass( VkFormat depth_format, qboolean ray_tracing ) {
++static VkRenderPass createRenderPass( VkFormat depth_format, qboolean ray_tracing, qboolean keep_presented ) {
+ 	VkRenderPass render_pass;
+ 
+ 	const VkAttachmentDescription attachments[] = {{
+ 		.format = SWAPCHAIN_FORMAT,
+ 		.samples = VK_SAMPLE_COUNT_1_BIT,
+-		.loadOp = ray_tracing ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR /* TODO: prod renderer should not care VK_ATTACHMENT_LOAD_OP_DONT_CARE */,
++		.loadOp = (ray_tracing || keep_presented) ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR /* TODO: prod renderer should not care VK_ATTACHMENT_LOAD_OP_DONT_CARE */,
+ 		.storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+ 		.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+ 		.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+-		.initialLayout = ray_tracing ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
++		.initialLayout = ray_tracing ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : (keep_presented ? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR : VK_IMAGE_LAYOUT_UNDEFINED),
+ 		.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
+ 	}, {
+ 		// Depth
+@@ -253,6 +253,12 @@ static void updateGamma( void ) {
+ }
+ */
+ 
++// Loading screens: a frame without a 3D scene (map change in progress) keeps the previous gameplay image instead of clearing it,
++// like the GL renderer does implicitly. s_image_has_scene[i]: swapchain image i still holds a rendered game frame.
++static qboolean s_scene_rendered;
++static qboolean s_image_has_scene[16];
++static uint32_t s_image_w, s_image_h;
++
+ void R_BeginFrame( qboolean clearScene ) {
+ 	if (g_frame.current.phase == Phase_FrameBegan) {
+ 		WARN("R_BeginFrame() called without finishing the previous frame");
+@@ -311,12 +317,15 @@ void R_BeginFrame( qboolean clearScene ) {
+ 	// Mind the frame & resolution, though
+ 	VK_RenderBegin( vk_frame.rtx_enabled );
+ 
++	s_scene_rendered = false;
++
+ 	g_frame.current.phase = Phase_FrameBegan;
+ 	APROF_SCOPE_END(begin_frame);
+ }
+ 
+ void VK_RenderFrame( const struct ref_viewpass_s *rvp )
+ {
++	s_scene_rendered = true;
+ 	ASSERT(g_frame.current.phase == Phase_FrameBegan || g_frame.current.phase == Phase_FrameRendered);
+ 	APROF_SCOPE_BEGIN(render_frame);
+ 	VK_SceneRender( rvp );
+@@ -347,8 +356,26 @@ static void enqueueRendering( vk_combuf_t* combuf, qboolean draw ) {
+ 		});
+ 	}
+ 
++	qboolean keep_image = false;
+ 	if (draw) {
+-		{
++		const uint32_t img = g_frame.current.framebuffer.index;
++		if (frame_width != s_image_w || frame_height != s_image_h) {
++			memset(s_image_has_scene, 0, sizeof(s_image_has_scene));
++			s_image_w = frame_width;
++			s_image_h = frame_height;
++		}
++
++		if (img < COUNTOF(s_image_has_scene)) {
++			if (!vk_frame.rtx_enabled && !s_scene_rendered && s_image_has_scene[img]) {
++				const int state = (int)ENGINE_GET_PARM( PARM_CONNSTATE );
++				keep_image = state == ca_connecting || state == ca_connected || state == ca_validate;
++			}
++			s_image_has_scene[img] = s_scene_rendered || keep_image;
++		}
++	}
++
++	if (draw) {
++		if (!keep_image) {
+ 			Barrier barrier = barrierMake(VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT);
+ 			barrierAddImage(&barrier, (r_vkcombuf_barrier_image_t) {
+ 				.image = &g_frame.current.framebuffer.image,
+@@ -360,12 +387,12 @@ static void enqueueRendering( vk_combuf_t* combuf, qboolean draw ) {
+ 
+ 		const VkClearValue clear_value[] = {
+ 			// *_UNORM is float
+-			{.color = {.float32 = {1.f, 0.f, 0.f, 0.f}}},
++			{.color = {.float32 = {0.f, 0.f, 0.f, 1.f}}}, // black (was red: a frame with nothing drawn, e.g. while loading, showed solid red)
+ 			{.depthStencil = {1., 0.}} // TODO reverse-z
+ 		};
+ 		const VkRenderPassBeginInfo rpbi = {
+ 			.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+-			.renderPass = vk_frame.rtx_enabled ? vk_frame.render_pass.after_ray_tracing : vk_frame.render_pass.raster,
++			.renderPass = vk_frame.rtx_enabled ? vk_frame.render_pass.after_ray_tracing : (keep_image ? vk_frame.render_pass.raster_keep : vk_frame.render_pass.raster),
+ 			.renderArea.extent.width = frame_width,
+ 			.renderArea.extent.height = frame_height,
+ 			.clearValueCount = ARRAYSIZE(clear_value),
+@@ -518,9 +545,10 @@ qboolean VK_FrameCtlInit( void )
+ 	const VkFormat depth_format = findSupportedImageFormat(depth_formats, VK_IMAGE_TILING_OPTIMAL, VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT);
+ 
+ 	// FIXME move this out to renderers
+-	vk_frame.render_pass.raster = createRenderPass(depth_format, false);
++	vk_frame.render_pass.raster = createRenderPass(depth_format, false, false);
++	vk_frame.render_pass.raster_keep = createRenderPass(depth_format, false, true);
+ 	if (vk_core.rtx)
+-		vk_frame.render_pass.after_ray_tracing = createRenderPass(depth_format, true);
++		vk_frame.render_pass.after_ray_tracing = createRenderPass(depth_format, true, false);
+ 
+ 	if (!R_VkSwapchainInit(vk_frame.render_pass.raster, depth_format))
+ 		return false;
+@@ -570,6 +598,7 @@ void VK_FrameCtlShutdown( void ) {
+ 	R_VkSwapchainShutdown();
+ 
+ 	vkDestroyRenderPass(vk_core.device, vk_frame.render_pass.raster, NULL);
++	vkDestroyRenderPass(vk_core.device, vk_frame.render_pass.raster_keep, NULL);
+ 	if (vk_core.rtx)
+ 		vkDestroyRenderPass(vk_core.device, vk_frame.render_pass.after_ray_tracing, NULL);
+ }
+diff --git a/ref/vk/vk_framectl.h b/ref/vk/vk_framectl.h
+index 47e8dac..a35b665 100644
+--- a/ref/vk/vk_framectl.h
++++ b/ref/vk/vk_framectl.h
+@@ -19,6 +19,9 @@ typedef struct vk_framectl_s {
+ 		// Used for 2D overlay rendering after ray tracing pass
+ 		// Preserves color buffer contents
+ 		VkRenderPass after_ray_tracing;
++
++		// Like raster, but keeps the colour buffer of the swapchain image (loading screens: the last gameplay frame stays visible)
++		VkRenderPass raster_keep;
+ 	} render_pass;
+ 
+ 	qboolean rtx_enabled;
+diff --git a/ref/vk/vk_light.c b/ref/vk/vk_light.c
+index 13f07b3..77cf559 100644
+--- a/ref/vk/vk_light.c
++++ b/ref/vk/vk_light.c
+@@ -11,6 +11,7 @@
+ #include "r_speeds.h"
+ #include "vk_logs.h"
+ #include "vk_framectl.h"
++#include "vk_render.h"
+ #include "vulkan/VResource.h"
+ 
+ #include "mod_local.h"
+@@ -942,6 +943,16 @@ void RT_LightAddFlashlight(const struct cl_entity_s *ent, qboolean local_player
+ 		le.dir[0], le.dir[1], le.dir[2]);
+ 	*/
+ 
++	// RT_LightsFrameBegin() (which drops last frame's dynamic lights) only runs in ray traced frames; adding
++	// a light every raster frame filled the whole light pool within a few seconds. Raster frames get a
++	// simple per-pixel spotlight in the brush shader instead.
++	if (!vk_frame.rtx_enabled) {
++		const float k = local_player ? 1.f : 0.6f;
++		const vec3_t flash_color = { 0.9f * k, 0.9f * k, 0.7f * k };
++		VK_RenderSetFlashlight(le.origin, le.dir, flash_color, 900.f, le.stopdot, le.stopdot2);
++		return;
++	}
++
+ 	const float solid_angle_unused = 0.;
+ 	addSpotLight(&le, radius, 0, solid_angle_unused, hack_attenuation, false);
+ }
+@@ -1018,7 +1029,9 @@ static void processStaticPointLights( void ) {
+ }
+ 
+ void RT_LightsLoadBegin( const struct model_s *map ) {
+-	// Load RAD data based on map name
++	// Load RAD data based on map name. Without ray tracing (no RT hardware or rt_force_disable) none of the RT light
++	// data is used, and filling it only produced "Too many lights" / "No RAD files" errors.
++	if (vk_core.rtx)
+ 	{
+ 		int name_len = Q_strlen(map->name);
+ 
+@@ -1047,7 +1060,8 @@ void RT_LightsLoadBegin( const struct model_s *map ) {
+ 		}
+ 	}
+ 
+-	processStaticPointLights();
++	if (vk_core.rtx)
++		processStaticPointLights();
+ }
+ 
+ void RT_LightsLoadEnd( void ) {
+@@ -1498,6 +1512,12 @@ static void RT_LightsFrameEnd( void ) {
+ 
+ static void lightsProduce(struct Producer* p, struct vk_combuf_s *combuf, const FrameContext *ctx) {
+ 	ASSERT(p->frame_sequence_tag != ctx->frame_sequence);
++
++	// Raster frames do not use the RT light buffers, and RT_LightsFrameBegin() is not called for them, so
++	// RT_LightsFrameEnd() would add every dynamic light again each frame until the pool and clusters are full
++	if (!vk_frame.rtx_enabled)
++		return;
++
+ 	RT_LightsFrameEnd();
+ 	VK_LightsUpload(combuf);
+ 	// TODO frame begin
+diff --git a/ref/vk/vk_mapents.c b/ref/vk/vk_mapents.c
+index 0dbca9c..bbfcb41 100644
+--- a/ref/vk/vk_mapents.c
++++ b/ref/vk/vk_mapents.c
+@@ -257,6 +257,10 @@ static void fillLightFromProps( vk_light_entity_t *le, const entity_props_t *pro
+ }
+ 
+ static void addLightEntity( const entity_props_t *props, unsigned have_fields ) {
++	// light entities only feed the ray traced lighting
++	if (!vk_core.rtx)
++		return;
++
+ 	const int index = g_map_entities.num_lights;
+ 	vk_light_entity_t *le = g_map_entities.lights + index;
+ 	unsigned expected_fields = 0;
+diff --git a/ref/vk/vk_render.c b/ref/vk/vk_render.c
+index 067fddf..9ce25ea 100644
+--- a/ref/vk/vk_render.c
++++ b/ref/vk/vk_render.c
+@@ -40,8 +40,29 @@ PROFILER_SCOPES(SCOPE_DECLARE)
+ typedef struct {
+ 	matrix4x4 mvp;
+ 	vec4_t color;
++	// Raster-mode flashlight (no ray tracing). Everything is in world space.
++	matrix4x4 model;
++	vec4_t flash_pos;   // xyz, w = range
++	vec4_t flash_dir;   // xyz, w = cos(outer cone)
++	vec4_t flash_color; // rgb, w = cos(inner cone); rgb == 0 means off
+ } uniform_data_t;
+ 
++static struct {
++	vec4_t pos, dir, color;
++} g_flashlight;
++
++void VK_RenderSetFlashlight( const vec3_t pos, const vec3_t dir, const vec3_t color, float range, float cos_inner, float cos_outer ) {
++	memset(&g_flashlight, 0, sizeof(g_flashlight));
++	if (!pos)
++		return;
++	VectorCopy(pos, g_flashlight.pos);
++	g_flashlight.pos[3] = range;
++	VectorCopy(dir, g_flashlight.dir);
++	g_flashlight.dir[3] = cos_outer;
++	VectorCopy(color, g_flashlight.color);
++	g_flashlight.color[3] = cos_inner;
++}
++
+ typedef struct {
+ 	matrix4x4 mvp;
+ 	matrix4x4 inv_proj;
+@@ -371,12 +392,14 @@ enum draw_command_type_e {
+ 	DrawLabelEnd,
+ 	DrawDraw,
+ 	DrawSky,
++	DrawDepthRange,
+ };
+ 
+ typedef struct {
+ 	enum draw_command_type_e type;
+ 	union {
+ 		char debug_label[MAX_DEBUG_NAME_LENGTH];
++		struct { float min_depth, max_depth; } depth_range;
+ 		render_draw_t draw;
+ 		render_draw_sky_t draw_sky;
+ 	};
+@@ -574,6 +597,18 @@ static void drawCmdPushDraw( const render_draw_t *draw )
+ 	draw_command->type = DrawDraw;
+ }
+ 
++// Queue a change of the viewport depth range for the draws that follow (view model: 0..0.3 so it never pokes into walls, like glDepthRange in ref_gl).
++void VK_RenderSetDepthRange( float min_depth, float max_depth )
++{
++	if (g_render_state.num_draw_commands >= ARRAYSIZE(g_render_state.draw_commands))
++		return;
++
++	draw_command_t *const draw_command = drawCmdAlloc();
++	draw_command->type = DrawDepthRange;
++	draw_command->depth_range.min_depth = min_depth;
++	draw_command->depth_range.max_depth = max_depth;
++}
++
+ static void drawCmdPushDrawSky( const render_draw_sky_t *draw_sky )
+ {
+ 	draw_command_t *draw_command;
+@@ -653,6 +688,13 @@ void VK_RenderEnd( vk_combuf_t* combuf, qboolean draw, uint32_t width, uint32_t
+ 				vkCmdEndDebugUtilsLabelEXT(cmdbuf);
+ 				continue;
+ 
++			case DrawDepthRange:
++			{
++				const VkViewport viewport = {0.f, 0.f, (float)width, (float)height, draw->depth_range.min_depth, draw->depth_range.max_depth};
++				vkCmdSetViewport(cmdbuf, 0, 1, &viewport);
++				continue;
++			}
++
+ 			case DrawSky:
+ 			{
+ 				const render_draw_sky_t *draw_sky = &draw->draw_sky;
+@@ -844,6 +886,10 @@ static void submitToTraditionalRender( trad_submit_t args ) {
+ 	// TODO get rid of this dirty ubo thing
+ 	uboComputeAndSetMVPFromModel( *args.transform );
+ 	Vector4Copy(*args.color, g_render_state.dirty_uniform_data.color);
++	Matrix4x4_ToArrayFloatGL(*args.transform, (float*)g_render_state.dirty_uniform_data.model);
++	Vector4Copy(g_flashlight.pos, g_render_state.dirty_uniform_data.flash_pos);
++	Vector4Copy(g_flashlight.dir, g_render_state.dirty_uniform_data.flash_dir);
++	Vector4Copy(g_flashlight.color, g_render_state.dirty_uniform_data.flash_color);
+ 	if( args.lightmap > 0 )
+ 	{
+ 		// Match the GL multipass overbright blending path.
+diff --git a/ref/vk/vk_render.h b/ref/vk/vk_render.h
+index c2a2413..d0f9d41 100644
+--- a/ref/vk/vk_render.h
++++ b/ref/vk/vk_render.h
+@@ -170,6 +170,11 @@ void R_RenderDrawOnce(r_draw_once_t args);
+ void VK_RenderDebugLabelBegin( const char *label );
+ void VK_RenderDebugLabelEnd( void );
+ 
++// Depth range of the draws queued after this call (raster mode only)
++void VK_RenderSetDepthRange( float min_depth, float max_depth );
++// Raster-only flashlight; pass pos == NULL to turn it off. Call before drawing the world each frame.
++void VK_RenderSetFlashlight( const vec3_t pos, const vec3_t dir, const vec3_t color, float range, float cos_inner, float cos_outer );
++
+ void VK_RenderBegin( qboolean ray_tracing );
+ 
+ struct vk_combuf_s;
+diff --git a/ref/vk/vk_rmain.c b/ref/vk/vk_rmain.c
+index a099760..e4826e7 100644
+--- a/ref/vk/vk_rmain.c
++++ b/ref/vk/vk_rmain.c
+@@ -478,7 +478,9 @@ static void R_OverrideTextureSourceSize( unsigned int texnum, unsigned int srcWi
+ }
+ 
+ static void VGUI_SetupDrawing( qboolean rect ) {
+-	PRINT_NOT_IMPLEMENTED_ARGS("rect=%d", rect);
++	// GL: alpha blending (SRC_ALPHA, ONE_MINUS_SRC_ALPHA) for both rects and text
++	(void)rect;
++	GL_SetRenderMode( kRenderTransTexture );
+ }
+ 
+ // Fill render_api_t with renderer-specific functions (called by engine)
+diff --git a/ref/vk/vk_scene.c b/ref/vk/vk_scene.c
+index fee375a..2f4823b 100644
+--- a/ref/vk/vk_scene.c
++++ b/ref/vk/vk_scene.c
+@@ -12,6 +12,7 @@
+ #include "vk_beams.h"
+ #include "r_decals.h"
+ #include "vk_light.h"
++#include "vk_framectl.h"
+ #include "vk_rtx.h"
+ #include "r_textures.h"
+ #include "vk_cvar.h"
+@@ -100,6 +101,21 @@ static void preloadModels( void ) {
+ 	}
+ }
+ 
++// Brush models that were precached after the map was loaded (spawn_tank, late precache, ...) were never
++// given render data and were skipped with "wasn't loaded" every frame. Load them before the next scene.
++static void loadLateBrushModels( void ) {
++	const int num_models = gp_cl->nummodels;
++	for( int i = 1; i < num_models; i++ ) {
++		model_t *const m = gp_cl->models[i + 1];
++		if( !m || m->type != mod_brush || m->cache.data )
++			continue;
++
++		R_VkMaterialsLoadForModel(m);
++		if( !R_BrushModelLoad(m, false) )
++			WARN("late brush model %s failed to load", m->name);
++	}
++}
++
+ static void loadMap(const model_t* const map, qboolean force_reload) {
+ 	VK_EntityDataClear();
+ 
+@@ -712,6 +728,8 @@ void VK_SceneRender( const ref_viewpass_t *rvp ) {
+ 	gp_cl->time - gp_cl->oldtime
+ 	/* FIXME VK : 0.f */;
+ 
++	loadLateBrushModels();
++
+ 	VK_RenderSetupCamera( rvp );
+ 
+ 	if( !CVAR_TO_BOOL( rt_enable ))
+@@ -727,6 +745,13 @@ void VK_SceneRender( const ref_viewpass_t *rvp ) {
+ 		APROF_SCOPE_END(draw_viewmodel);
+ 	}
+ 
++	// Raster mode: the flashlight is a shader effect, so it has to be set up before the world is drawn
++	if (!vk_frame.rtx_enabled) {
++		VK_RenderSetFlashlight(NULL, NULL, NULL, 0.f, 0.f, 0.f);
++		if( FBitSet( local_player->curstate.effects, EF_DIMLIGHT ))
++			RT_LightAddFlashlight(local_player, true);
++	}
++
+ 	// Draw world brush
+ 	{
+ 		APROF_SCOPE_BEGIN(draw_worldbrush);
+@@ -741,7 +766,7 @@ void VK_SceneRender( const ref_viewpass_t *rvp ) {
+ 
+ 	{
+ 		// Draw flashlight for local player
+-		if( FBitSet( local_player->curstate.effects, EF_DIMLIGHT )) {
++		if( vk_frame.rtx_enabled && FBitSet( local_player->curstate.effects, EF_DIMLIGHT )) {
+ 			RT_LightAddFlashlight(local_player, true);
+ 		}
+ 	}
+@@ -754,7 +779,7 @@ void VK_SceneRender( const ref_viewpass_t *rvp ) {
+ 		drawEntity(ent, kRenderNormal);
+ 
+ 		// Draw flashlight for other players
+-		if( FBitSet( ent->curstate.effects, EF_DIMLIGHT ) && ent != local_player) {
++		if( vk_frame.rtx_enabled && FBitSet( ent->curstate.effects, EF_DIMLIGHT ) && ent != local_player) {
+ 			RT_LightAddFlashlight(ent, false);
+ 		}
+ 	}
+diff --git a/ref/vk/vk_studio.c b/ref/vk/vk_studio.c
+index 969ba8c..a1ca1ae 100644
+--- a/ref/vk/vk_studio.c
++++ b/ref/vk/vk_studio.c
+@@ -1754,7 +1754,10 @@ static void buildSubmodelMeshGeometry( build_submodel_mesh_t args ) {
+ 
+ 			{
+ 				const float normal_len2 = DotProduct(g_studio.norms[vi], g_studio.norms[vi]);
+-				if (normal_len2 < .9f) {
++				if (normal_len2 < .001f) {
++					// vertex not used by any triangle (or degenerate): no smooth normal could be built, use a valid one instead of black/NaN lighting
++					VectorSet(dst_vtx->normal, 0.f, 0.f, 1.f);
++				} else if (normal_len2 < .9f) {
+ 					ERROR_THROTTLED(10,
+ 						"model=%s bodypart=%d vert=%d+%d=%d vi=%d normal=(%f,%f,%f) INVALID len2=%f",
+ 						g_studio_current.entmodel->studio_header->name,
+@@ -2508,6 +2511,16 @@ R_StudioClientEvents
+ 
+ ===============
+ */
++typedef struct {
++	qboolean valid;
++	int sequence;
++	float animtime;
++	float end;
++} event_scan_t;
++
++// per entity: how far the current non-looping sequence was already scanned for client events
++static event_scan_t s_event_scan[8192];
++
+ static void R_StudioClientEvents( void )
+ {
+ 	mstudioseqdesc_t	*pseqdesc;
+@@ -2559,6 +2572,26 @@ static void R_StudioClientEvents( void )
+ 			start = -0.01f;
+ 	}
+ 
++	// A model that stops animating (a corpse, a monster frozen on its last frame) keeps the same animtime/sequence
++	// and a clamped end frame, so the window above covers the same events on every drawn frame and its client-side
++	// sound events (event 5004 -> viewent CHAN_AUTO) were replayed over and over. Remember how far this entity's
++	// non-looping sequence was already scanned and never scan the same part twice.
++	if( !FBitSet( pseqdesc->flags, STUDIO_LOOPING ) && e->index >= 0 && e->index < ARRAYSIZE( s_event_scan ))
++	{
++		event_scan_t *const scan = &s_event_scan[e->index];
++
++		if( scan->valid && scan->sequence == sequence && scan->animtime == e->curstate.animtime && end >= scan->end )
++		{
++			if( start < scan->end )
++				start = scan->end;
++		}
++
++		scan->valid = true;
++		scan->sequence = sequence;
++		scan->animtime = e->curstate.animtime;
++		scan->end = end;
++	}
++
+ 	for( i = 0; i < pseqdesc->numevents; i++ )
+ 	{
+ 		// ignore all non-client-side events
+@@ -3284,9 +3317,10 @@ void R_DrawViewModel( void )
+ 
+ 	RI.currentmodel = RI.currententity->model;
+ 
+-	/* FIXME VK
+ 	// adjust the depth range to prevent view model from poking into walls
+-	pglDepthRange( gldepthmin, gldepthmin + 0.3f * ( gldepthmax - gldepthmin ));
++	VK_RenderSetDepthRange( 0.f, 0.3f );
++
++	/* FIXME VK
+ 
+ 	// backface culling for left-handed weapons
+ 	if( R_AllowFlipViewModel( RI.currententity ) || g_iBackFaceCull )
+@@ -3317,9 +3351,10 @@ void R_DrawViewModel( void )
+ 	RI.currententity = NULL;
+ 	RI.currentmodel = NULL;
+ 
+-	/* FIXME VK
+ 	// restore depth range
+-	pglDepthRange( gldepthmin, gldepthmax );
++	VK_RenderSetDepthRange( 0.f, 1.f );
++
++	/* FIXME VK
+ 
+ 	// backface culling for left-handed weapons
+ 	if( R_AllowFlipViewModel( RI.currententity ) || g_iBackFaceCull )

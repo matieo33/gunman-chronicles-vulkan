@@ -1,0 +1,47 @@
+# --- Generated build output (disposable; see docs/development/BUILDING.md) ---
+/build/
+/out/
+/logs/
+[Dd]ebug/
+[Rr]elease/
+RelWithDebInfo/
+MinSizeRel/
+CMakeFiles/
+CMakeCache.txt
+CMakeUserPresets.json
+compile_commands.json
+
+# --- Compiler / linker output ---
+*.obj
+*.o
+*.pdb
+*.ilk
+*.idb
+*.exp
+*.lib
+*.dll
+*.exe
+*.map
+*.log
+
+# --- Shaders: *.spv and rt.meat are compiled by the engine build from GLSL ---
+*.spv
+*.meat
+
+# --- Runnable game folder: retail game data, saves, personal configs ---
+/run/
+
+# --- Fetched dependencies (scripts/ recreate them at the pinned version) ---
+/src/xash3d-fwgs-vk/
+/third_party/
+
+# --- IDE / OS / Python ---
+.vs/
+*.user
+*.suo
+__pycache__/
+*.pyc
+Thumbs.db
+desktop.ini
+*.tmp
+*.bak
