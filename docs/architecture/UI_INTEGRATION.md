@@ -21,4 +21,4 @@ Four separate systems draw 2D. All of them end in the loaded renderer's 2D path 
 
 - Menu changes are saved in `run/rewolf/*.cfg` (`config.cfg`, `video.cfg`, `opengl.cfg`, `vk.cfg`).
 - The launcher applies window size and modern key binds on the first start only. Delete `run/rewolf/.first_run` to repeat that.
-- `controls_always.cfg` and `devmenu.cfg` run at every start, because the engine does not save aliases.
+- `controls_always.cfg` and `devmenu.cfg` run at every start, because the engine does not save aliases. Neither changes key binds.

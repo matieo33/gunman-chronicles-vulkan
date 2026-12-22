@@ -36,6 +36,7 @@ If scripts are blocked: `powershell -ExecutionPolicy Bypass -File scripts\build.
 | `build_engine.ps1 [-Type debug]` | waf. Output in `build\engine` |
 | `build_game.ps1` | CMake preset `x64`. Output in `build\x64\bin\Release`. Also runs the DLL load tests |
 | `stage.ps1 [-GameDir ...] [-RunDir ...]` | Use another `-RunDir` to try a build without touching your saves |
+| `build_nodes.ps1 [-GameDir ...] [-RunDir ...]` | Optional, once, after building: builds every map's AI node graph into the run folder, so maps do not stop to do it on the first visit. Takes several minutes |
 | `patches.py apply\|check\|refresh <engine dir>` | See [Changing the engine](../architecture/ENGINE_INTEGRATION.md#changing-the-engine) |
 
 On the development PC a clean engine build takes about 50 seconds and the game DLLs about the same.
@@ -61,6 +62,9 @@ The engine is not a CMake target, because it has its own upstream build system
 Copy `scripts\config.local.example.ps1` to `scripts\config.local.ps1` (ignored by Git) and set what differs.
 
 ### Game folder
+
+**Soundtrack.** The music was audio tracks on the game CD. Put your rips in the game folder as `rewolf\media\Track 2.mp3` to
+`Track 12.mp3`; staging then writes the playlist and uses track 12 as the menu music.
 
 The game folder is the one that contains `rewolf\liblist.gam`. `run\` is not one: it holds only the build, saves and settings. `stage.ps1` takes the first of these:
 

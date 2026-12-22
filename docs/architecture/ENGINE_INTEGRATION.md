@@ -28,12 +28,13 @@ file (`dlls/hl.def`). Shared struct layouts are checked by `scripts/check_abi.py
 |---|---|
 | `engine/01_tank_spawning` | `spawn_tank`, `spawn_block`, menu background camera on the server |
 | `engine/02_console_window` | Movable, resizable console: `con_window`, `con_winrect`, `con_winalpha`, `con_winreset`, `bgcam_save` |
-| `engine/03_menu_subtitles_engine` | `subtitles.c` (`sub_*`), background map behaviour, video mode and window state, sound de-duplication (`s_dedupe_ms`, `s_logstart`), `hud_reinit`, startup videos |
+| `engine/03_menu_subtitles_engine` | `subtitles.c` (`sub_*`), background map behaviour, no HUD behind the menu, video mode and window state, sound de-duplication (`s_dedupe_ms`, `s_logstart`), `hud_reinit`, startup videos |
 | `engine/06_engine_64bit_fixes` | Function names in saves, `-quietlog` |
 | `ui/04_mainui_modern` | Modern menu; effects page under both renderers, OpenGL's compute ray tracing page, Vulkan's ray tracing page, field of view slider |
 | `ui/07_freevgui_fixes` | freevgui load crash, image loading, seek results |
 | `engine/09_crash_dumps_to_logs` | Crash dumps go to `logs/` |
 | `ui/10_mainui_renderer_restart` | Video modes offers to restart when the renderer changes (command `vid_restart_renderer` in `engine/03`) |
+| `ui/12_mainui_no_update` | No "Update" button in the Configuration menu |
 | `renderer/vk/05_ref_vk_fixes` | Vulkan: loading screens, late-loaded models, view model depth range, light pool, sky names and custom skies, studio events, staging ring, video textures, gamma, VSync, thumbnails |
 | `renderer/gl/08_ref_gl_effects` | OpenGL: post-processing, world lighting, compute ray tracing, decal and texture guards |
 | `renderer/vk/11_ref_vk_post` | Vulkan: the post-processing and world lighting port, water ripples, underwater fog, water seen from below |

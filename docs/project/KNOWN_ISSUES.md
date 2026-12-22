@@ -6,7 +6,9 @@
 |---|---|
 | Rebuilding can invalidate saves | Saves store functions as an offset from `GameDLLInit` in `gunman.dll`. Any change that moves code in the server DLL breaks older saves. Client and engine rebuilds are safe. See [64-bit porting](../porting/64BIT_PORTING.md#save-files) |
 | Vulkan ray tracing looks unlike the classic game | Gunman has no `.rad` light data. Light comes from map light entities, the sky and textures named "light" or "lamp", so rooms can be dim or lit differently; the picture is grainy |
-| Vulkan ray tracing, assert on quit | `assert slot->refcount == 0` in `VDevmem.c` while closing, seen on the first launch after a rebuild, never on a second launch. Play is not affected. Cause unknown |
+| Vulkan ray tracing, assert on quit | `assert slot->refcount == 0` in `VDevmem.c` while closing, seen on the first launch after a rebuild and again at the end of a longer play session on 2026-12-22. It happens after the settings are written. Cause unknown |
+| Vulkan: a large TriAPI batch is dropped | `vk TriApi: trying to emit more than 1024 vertices in one batch`, logged on `rust8a`. Which effect goes missing is not identified |
+| Sounds missing from the game data | For example `ambience/tr1,tr5,tr6` and the `trainride_*` sounds of `city1a`/`city1b`, and the `tank_*` sounds of `mayan0b`. None of the retail, demo, E3 or archive copies searched on 2026-12-22 has them |
 | Ceiling patch lighter under OpenGL | In the first room of `rebar2a` OpenGL shows a lighter four-sided area on the ceiling that Vulkan does not. Which one is right is not checked |
 | `vk/patch: Too many map target entities` | Logged 167 times in one run. A `ref_vk` limit; not investigated |
 | Vulkan renderer gaps | Screen rotation and others only log `NOT_IMPLEMENTED`. See [Vulkan status](../rendering/vk/OVERVIEW.md) |
@@ -28,7 +30,7 @@
 - A play test with OpenGL: combat, save and load, level changes, resolution change, frame rate.
 - The round 9-12 fixes were built; no result of a play test is recorded.
 - The pushable block fix in play, and the scientist crash fix (the crash was not reproduced after the change).
-- Frame rate with VSync off, and ray tracing frame rate.
+- Raster frame rate in play. [Ray tracing frame rate](../rendering/vk/OVERVIEW.md#frame-rate) was measured standing still only.
 - Multiplayer. Linux. Other GPUs.
 
 ## Not bugs

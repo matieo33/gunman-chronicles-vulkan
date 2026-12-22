@@ -3,6 +3,22 @@
 Work before 2026-12-21 (Git history starts that day) is summarised from the archived
 [PLAN.md](../archive/PLAN.md), which has the full reasoning for each fix.
 
+## 2026-12-22: soundtrack, render scale, settings
+
+- Music: staging uses CD track rips (`Track N.mp3`) for the maps' tracks and plays track 12 in the main menu.
+- Ray tracing has a "Render scale" setting (`rt_render_scale`, menu: Video, Ray tracing).
+- Fixed: keys bound to F2-F10, Insert, Home and End were unbound at every launch. No launch changes key binds now.
+- The debug menu (F1) is listed on the Controls page and its key can be changed.
+- The HUD is no longer drawn behind the in-game menu.
+- New `scripts/build_nodes.ps1` builds all node graphs in advance.
+
+## 2026-12-22: direct map loads, menu
+
+- Fixed: `map city2a` (as from the F1 menu) started without a HUD. The map's one-time toggle is meant to show it after the train ride.
+- Fixed: `map city1b` left the train, and so the lift, parked. It now starts by itself; arriving from `city1a` is unchanged.
+- The "Update" button is gone from the Configuration menu (patch `ui/12`).
+- Saves made before this build do not load.
+
 ## 2026-12-22: flashlight, videos, settings, ray tracing page
 
 - The flashlight is Half-Life's again (the engine's distance-faded light) in both renderers. The shader cone and `r_flashlight` are gone.

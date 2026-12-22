@@ -34,9 +34,23 @@ at startup and greys out the menu page.
 | Cvar | Default | Effect |
 |---|---|---|
 | `rt_brightness` | 4 | Exposure of the traced picture |
+| `rt_render_scale` | 1 | 0.25 to 1. Trace at this fraction of the screen width and height and upscale with a linear filter. Menu: Render scale |
 | `rt_fill` | 0.02 | Ambient light, so unlit rooms are not black |
 | `rt_lamps` | 1 | Light from textures named "light" or "lamp"; applies on map load. A `.rad` entry takes precedence |
 | `rt_disable_gi`, `rt_only_diffuse_gi`, `rt_separated_reflection`, `rt_spatial_reconstruction`, `rt_denoise_gi_by_sh` | 0 | Upstream quality switches, set by the menu's presets |
+
+### Frame rate
+
+Measured 2026-12-22 on an RX 6650 XT, windowed, VSync off, standing at the start of `city2a` and `rebar2a`, one reading each:
+
+| Ray tracing preset | 1920x1080 | 1280x720 |
+|---|---|---|
+| Performance | 28-31 fps | 61-64 fps |
+| Balanced | 17-20 fps | 34-40 fps |
+| Quality | 12-13 fps | 28-30 fps |
+
+Raster mode on the same spots ran at several hundred fps. These were measured at full resolution; the cost follows the pixel count,
+which `rt_render_scale` reduces. Performance preset on `city2a` at 1920x1080: 32 fps at scale 1, 62 fps at 0.67, about 127 fps at 0.5. The passes have not been profiled.
 
 ## Effects ported from OpenGL
 
