@@ -12,6 +12,9 @@ tracing paths.
 - Use `ref_vk` and fix what Gunman needs in patches 05 and 06. Do not write a renderer.
 - Recommend raster mode. The launcher `play_vulkan_raster.bat` sets `rt_force_disable 1`; `play_vulkan.bat` keeps ray tracing available.
 
+Since 2026-12-22 the other launchers keep ray tracing available too; it is off until switched on in the menu
+([Vulkan](../rendering/vk/OVERVIEW.md#ray-tracing)).
+
 ## Alternatives
 
 - **OpenGL (`ref_gl`):** works in the 32-bit Remake and remains an option as a second renderer (roadmap R1).

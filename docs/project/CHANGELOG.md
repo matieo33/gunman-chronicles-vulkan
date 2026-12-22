@@ -3,6 +3,31 @@
 Work before 2026-12-21 (Git history starts that day) is summarised from the archived
 [PLAN.md](../archive/PLAN.md), which has the full reasoning for each fix.
 
+## 2026-12-22: flashlight, videos, settings, ray tracing page
+
+- The flashlight is Half-Life's again (the engine's distance-faded light) in both renderers. The shader cone and `r_flashlight` are gone.
+  It did not appear at all on Vulkan.
+- Intro and menu videos play: the engine is built with FFmpeg, and Vulkan can update video textures.
+- Vulkan: gamma and brightness, the VSync switch, custom skyboxes, save thumbnails the same size as OpenGL's. Fixed: the sky was too
+  dark, black built-in textures were white, eye adaptation washed out the first seconds.
+- Vulkan: a "Ray tracing" menu page, off by default. Lamp textures emit light; brightness and fill light are new.
+- Field of view slider (`default_fov`, saved).
+- `sv_pushfix` (default 1): pushable blocks move the same at any frame rate and pulling them cannot launch the player.
+- Fixed: a crash when a scientist looked for friends (read past the end of a list). Saves made before this build do not load.
+
+## 2026-12-22: OpenGL's effects on Vulkan
+
+- Vulkan now has OpenGL's post-processing, world lighting, per-pixel lights, flashlight cone, denser smoke and quality presets, and the
+  "Graphics effects" menu page.
+- Water ripples and underwater fog ported. Fixed: the water surface was not drawn when seen from under water.
+- Effect, ripple and fog settings are shared between the renderers.
+
+## 2026-12-22: in-game menu and renderer restart
+
+- The game stays visible, dimmed, behind the in-game menu (`ui_renderworld` no longer matters).
+- Changing renderer during a game saves, restarts, reloads and reopens Video modes. `engine_verbose.log` is kept over the restart.
+- Fixed: a restart on the first launch ran the default binds again and undid changed controls.
+
 ## 2026-12-22: menu text, logs folder, renderer restart
 
 - Menu labels no longer show raw names: staging installs the string file.

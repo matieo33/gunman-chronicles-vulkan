@@ -20,6 +20,7 @@ Pinned in `scripts/config.ps1`, fetched by `scripts/fetch_deps.ps1`.
 |---|---|---|---|---|
 | xash3d-fwgs | github.com/w23/xash3d-fwgs, branch `vulkan` | `c3c8dad5dbc6` | Source headers say GPL-3.0-or-later; no licence file in the tree root | Patches 01, 02, 03, 05, 06, 08 |
 | SDL2 | github.com/libsdl-org/SDL | 2.32.10 (VC package, SHA-256 checked) | zlib | None |
+| FFmpeg | github.com/BtbN/FFmpeg-Builds, shared LGPL build | n8.1.3-1018-g945159fc5b (pinned in `scripts/config.ps1`, SHA-256 checked) | LGPL; `LICENSE.txt` is copied beside the DLLs | None |
 
 Engine submodules, pinned by the engine commit. Folder names are inside `external/xash3d-fwgs/3rdparty/`.
 

@@ -22,7 +22,7 @@ Then start `run\play_vulkan_raster.bat` or `run\play_opengl.bat`.
 Any PowerShell works; the scripts find Visual Studio themselves.
 
 ```powershell
-scripts\fetch_deps.ps1                  # external\ and patches; needed once and after changing a pin
+scripts\fetch_deps.ps1                  # external\ (incl. FFmpeg, ~78 MB) and patches; needed once and after changing a pin
 scripts\build.ps1 -Target all -NoStage  # build only; run\ is not touched
 scripts\test.ps1                        # automated checks
 scripts\stage.ps1                       # copy the result into run\

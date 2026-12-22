@@ -10,18 +10,18 @@ The game has two renderers. Each is a separate DLL that the engine loads at star
 | Project changes | [patches/renderer/gl](../../patches/renderer/gl) | [patches/renderer/vk](../../patches/renderer/vk) |
 | Guide | [gl/](gl/OVERVIEW.md) | [vk/](vk/OVERVIEW.md) |
 | Settings file in `run/rewolf` | `opengl.cfg` | `vk.cfg` |
-| Cvars of its own | `gl_*`, post-processing and lighting `r_*`, `r_rt_*`, `r_probe_gi*` | `vk_*`, `rt_*` |
+| Cvars of its own | `gl_*`, `r_rt_*`, `r_probe_gi*` | `vk_*`, `rt_*` |
 
 ## Behaviour that differs
 
 | | OpenGL | Vulkan |
 |---|---|---|
-| Post-processing (bloom, SSAO, FXAA, grading) | Yes, on by default | No |
-| World lighting (sun, light shafts, bounce, reflections) | Yes | No |
-| Flashlight | Cone of light (`r_flashlight`) | One spotlight, no shadows |
-| Ray tracing | Compute shaders, optional, static map geometry only, off by default | Hardware ray tracing; maps are black without `.rad` files |
-| Video menu | Also has "Graphics effects" and "Experimental" | Neither page; OpenGL-only options are hidden |
-| VSync | `gl_vsync`; switched on once at first start | Fixed, cannot be turned off |
+| Post-processing, world lighting, per-pixel lights | Yes | Yes, ported from OpenGL ([how](vk/OVERVIEW.md#effects-ported-from-opengl)) |
+| Flashlight, videos, gamma, brightness, custom skyboxes | Yes | Yes |
+| Ray tracing | Compute shaders, optional, static map geometry only, off by default | Hardware ray tracing, optional, off by default ([Vulkan](vk/OVERVIEW.md#ray-tracing)) |
+| Water ripples, underwater fog | Yes | Yes |
+| Video menu | "Graphics effects" and "Experimental" | "Graphics effects" and "Ray tracing" |
+| VSync | `gl_vsync`; switched on once at first start | `gl_vsync` |
 
 Game logic, saves, HUD code, subtitles and the console are the same under both.
 
@@ -54,7 +54,7 @@ renderer and engine patches one at a time.
 
 ## Choosing a renderer
 
-Pick it under Options > Video > Video modes. The game restarts and returns to that page. `play.bat` starts with the saved choice (OpenGL
+Pick it under Options > Video > Video modes. The game restarts and returns to that page; a running game is saved and reloaded. `play.bat` starts with the saved choice (OpenGL
 if nothing is saved). The other launchers force a renderer with `-ref` at each start.
 
 More: [compatibility](COMPATIBILITY.md), [changing renderer during a game](LIVE_SWITCHING.md).

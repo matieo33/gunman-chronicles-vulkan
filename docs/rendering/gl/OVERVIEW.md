@@ -2,7 +2,7 @@
 
 `ref_gl` is the Xash3D FWGS OpenGL renderer. This project adds post-processing, lighting and compute-shader ray tracing to it with
 [patches/renderer/gl](../../../patches/renderer/gl). The effects were written for the 32-bit OpenGL Remake and brought into this
-project on 2026-12-22. The other renderer is [Vulkan](../vk/OVERVIEW.md); how the two differ is in the
+project on 2026-12-22. The other renderer is [Vulkan](../vk/OVERVIEW.md), which has [copies of the post-processing effects](../vk/OVERVIEW.md#effects-ported-from-opengl) to keep in step; how the two differ is in the
 [rendering overview](../OVERVIEW.md).
 
 Source paths here are relative to `external/xash3d-fwgs/ref/gl/`.
@@ -16,7 +16,7 @@ the ray tracing options started without errors. No play test.
 |---|---|---|
 | Post-processing: bloom, SSAO, FXAA, grading, vignette, sharpening | Shader objects and framebuffer objects | On |
 | World lighting: sun, light shafts, colour bounce, floor reflections, volumetric light, motion blur, depth of field | Same | On, depth of field off |
-| Per-pixel dynamic lights, flashlight cone, relief shading, eye adaptation, thicker smoke | Same | On |
+| Per-pixel dynamic lights, relief shading, eye adaptation, thicker smoke | Same | On |
 | Ray traced sun shadows, ambient occlusion, floor reflections; probe bounce lighting | OpenGL 4.3 compute shaders | Off |
 
 ## Where to look

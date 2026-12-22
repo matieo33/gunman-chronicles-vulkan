@@ -19,7 +19,7 @@ Vulkan API 1.3 with the extensions SDL2 asks for the window. With `-vkdebug`, `-
 `synchronization2` (Vulkan 1.3) is required: barriers use it.
 
 `vk_core.rtx` is true if the device has the ray tracing extensions and `rt_force_disable` is 0. The read-only cvar `rt_capable` shows
-the result. `rt_enable` switches ray tracing at run time.
+the result. `vk_raytracing` switches ray tracing at run time.
 
 ## Device selection
 

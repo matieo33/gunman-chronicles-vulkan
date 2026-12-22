@@ -13,8 +13,6 @@ Both are built and staged ([decision 0005](../decisions/0005-one-project-two-ren
 | Phase | Work | Size | Risk |
 |---|---|---|---|
 | R2 | One Video page: renderer, display mode, quality presets; a launcher that honours the saved renderer | Medium | Menu work only |
-| R3 | Low/Medium/High ray tracing presets mapped to existing `rt_*` cvars | Small | Pointless until ray traced maps are lit |
-| R4 | Effects on Vulkan: offscreen scene target and a post-processing chain, then bloom, FXAA, grading, vignette, sharpen; later SSAO, ripples, detail textures | Large | Shader porting; exact pixel parity is not realistic |
 
 ## Later
 

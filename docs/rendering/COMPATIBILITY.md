@@ -17,11 +17,9 @@ Missing sounds and HUD sprites in the log appeared under both: they are absent f
 
 | Item | OpenGL | Vulkan |
 |---|---|---|
-| Custom skybox set by a map | Yes | Not implemented (`R_TextureSetupCustomSky`) |
-| Gamma and brightness sliders | Yes | Logs `R_GammaChanged` as not implemented |
 | Screen rotation and scale | Yes | Not implemented |
-| Vertical sync switch | Works | Has no effect |
-| Overbright, detail textures, filtering, water ripples, VBO | Yes | Not present; hidden in Video options |
-| Post-processing and world lighting | Yes | No |
+| Overbright, filtering and VBO options | Yes | Not present; hidden in Video options |
+| Client fog (`TriFog`) | Yes | Not implemented. The game code does not call it |
+| Post-processing, world lighting, water ripples, underwater fog | Yes | Yes |
 | Unloading models at a level change | Normal | Logs `Mod_ProcessRenderData destroy` and `FIXME Trying to unload brush model` |
-| Settings | `opengl.cfg` | `vk.cfg`. A renderer's own settings do not carry to the other |
+| Settings | `opengl.cfg` | `vk.cfg`. The effect, ripple and fog settings are also written to `config.cfg`, so both renderers share them |

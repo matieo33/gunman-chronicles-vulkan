@@ -26,8 +26,8 @@ Add options at the end of the launcher, for example `run\play_vulkan_raster.bat 
 
 | Symptom | Look at |
 |---|---|
-| Everything black in ray tracing mode | Expected; no light data. Use raster mode |
-| Ray tracing cannot be switched on or off | `rt_force_disable` in `run/rewolf/vk.cfg` |
+| Dark rooms in ray tracing mode | No `.rad` light data; raise `rt_fill` or `rt_brightness` |
+| Ray tracing cannot be switched on | `rt_force_disable` in `run/rewolf/vk.cfg` |
 | `staging exhausted` | [Staging ring](RESOURCE_MANAGEMENT.md#staging-ring) |
 | Renderer does not start after a shader change | Were `*.spv` and `rt.meat` staged? Does `spirv-val` accept them? |
 | `NOT_IMPLEMENTED` lines | Known gaps; see [status](OVERVIEW.md#status) |
