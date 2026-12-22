@@ -1,8 +1,6 @@
-diff --git a/engine/client/cl_font.c b/engine/client/cl_font.c
-index 35c2939..4cebd9a 100644
 --- a/engine/client/cl_font.c
 +++ b/engine/client/cl_font.c
-@@ -37,12 +37,108 @@ qboolean CL_FixedFont( cl_font_t *font )
+@@ -37,12 +37,108 @@
  	return font && font->valid && font->type == FONT_FIXED;
  }
  
@@ -112,7 +110,7 @@ index 35c2939..4cebd9a 100644
  	if( !tex )
  		return 0;
  
-@@ -143,15 +239,19 @@ qboolean Con_LoadVariableWidthFont( const char *fontname, cl_font_t *font, float
+@@ -143,15 +239,19 @@
  	le_struct_swap( qfont_swap, &src );
  	Mem_Free( pfile );
  
@@ -134,7 +132,7 @@ index 35c2939..4cebd9a 100644
  
  	for( int i = 0; i < ARRAYSIZE( font->fontRc ); i++ )
  	{
-@@ -162,7 +262,10 @@ qboolean Con_LoadVariableWidthFont( const char *fontname, cl_font_t *font, float
+@@ -162,7 +262,10 @@
  		font->fontRc[i].top    = (word)ci->startoffset / font_width;
  		font->fontRc[i].bottom = font->fontRc[i].top + src.rowheight;
  
@@ -146,11 +144,9 @@ index 35c2939..4cebd9a 100644
  	}
  
  	return true;
-diff --git a/engine/client/cl_main.c b/engine/client/cl_main.c
-index 2305a63..ec2bcb1 100644
 --- a/engine/client/cl_main.c
 +++ b/engine/client/cl_main.c
-@@ -3921,6 +3921,7 @@ static void CL_ListMessages_f( void )
+@@ -3921,6 +3921,7 @@
  CL_InitLocal
  =================
  */
@@ -158,7 +154,7 @@ index 2305a63..ec2bcb1 100644
  static void CL_InitLocal( void )
  {
  	cls.state = ca_disconnected;
-@@ -4228,6 +4229,7 @@ void CL_Init( void )
+@@ -4228,6 +4229,7 @@
  		return; // nothing running on the client
  
  	CL_InitLocal();
@@ -166,11 +162,9 @@ index 2305a63..ec2bcb1 100644
  
  	VID_Init();	// init video
  
-diff --git a/engine/client/cl_scrn.c b/engine/client/cl_scrn.c
-index e03ab78..2f64b16 100644
 --- a/engine/client/cl_scrn.c
 +++ b/engine/client/cl_scrn.c
-@@ -15,6 +15,11 @@ GNU General Public License for more details.
+@@ -15,6 +15,11 @@
  
  #include "common.h"
  #include "client.h"
@@ -182,7 +176,7 @@ index e03ab78..2f64b16 100644
  #include "vgui_draw.h"
  #include "qfont.h"
  #include "input.h"
-@@ -475,7 +480,8 @@ static qboolean SCR_DrawPlaque( void )
+@@ -475,7 +480,8 @@
  {
  	if(( cl_allow_levelshots.value && !cls.changelevel ) || cl.background )
  	{
@@ -192,14 +186,14 @@ index e03ab78..2f64b16 100644
  		ref.dllFuncs.GL_SetRenderMode( kRenderNormal );
  		ref.dllFuncs.R_DrawStretchPic( 0, 0, refState.width, refState.height, 0, 0, 1, 1, levelshot );
  		if( !cl.background ) CL_DrawHUD( CL_LOADING );
-@@ -673,8 +679,18 @@ void SCR_UpdateScreen( void )
+@@ -673,7 +679,17 @@
  {
  	qboolean screen_redraw = true; // assume screen has been redrawn
  
 +	VID_FlushDeferredVidInit(); // window was resized: relayout the UI once the size settled
 +
  	if( !V_PreRender( )) return;
- 
++
 +	if( scr_hud_reinit > 0 && cls.state == ca_active )
 +	{
 +		--scr_hud_reinit;
@@ -207,11 +201,10 @@ index e03ab78..2f64b16 100644
 +		if( scr_hud_reinit == 86 || scr_hud_reinit == 40 || scr_hud_reinit == 0 )
 +			SCR_HudReinit_f();
 +	}
-+
+ 
  	switch( cls.state )
  	{
- 	case ca_disconnected:
-@@ -870,6 +886,17 @@ static void SCR_SizeDown_f( void )
+@@ -870,6 +886,17 @@
  SCR_VidInit
  ==================
  */
@@ -229,7 +222,7 @@ index e03ab78..2f64b16 100644
  void SCR_VidInit( void )
  {
  	if( !ref.initialized ) // don't call VidInit too soon
-@@ -906,6 +933,10 @@ void SCR_VidInit( void )
+@@ -906,6 +933,10 @@
  	// restart console size
  	Con_VidInit ();
  	Touch_NotifyResize();
@@ -240,7 +233,7 @@ index e03ab78..2f64b16 100644
  }
  
  /*
-@@ -935,6 +966,7 @@ void SCR_Init( void )
+@@ -935,6 +966,7 @@
  #endif // NDEBUG
  
  	// register our commands
@@ -248,11 +241,9 @@ index e03ab78..2f64b16 100644
  	Cmd_AddCommand( "skyname", CL_SetSky_f, "set new skybox by basename" );
  	Cmd_AddCommand( "loadsky", CL_SetSky_f, "set new skybox by basename" );
  	Cmd_AddCommand( "viewpos", SCR_Viewpos_f, "prints current player origin" );
-diff --git a/engine/client/cl_view.c b/engine/client/cl_view.c
-index bf8abd7..dbdafe7 100644
 --- a/engine/client/cl_view.c
 +++ b/engine/client/cl_view.c
-@@ -29,6 +29,8 @@ V_CalcViewRect
+@@ -29,6 +29,8 @@
  calc frame rectangle (Quake1 style)
  ===============
  */
@@ -261,7 +252,7 @@ index bf8abd7..dbdafe7 100644
  static void V_CalcViewRect( void )
  {
  	qboolean	full = false;
-@@ -100,7 +102,7 @@ static void V_SetupViewModel( void )
+@@ -100,7 +102,7 @@
  	view->curstate.colormap = (info->topcolor & 0xFFFF)|((info->bottomcolor << 8) & 0xFFFF);
  	view->curstate.number = cl.playernum + 1;
  	view->index = cl.playernum + 1;
@@ -270,11 +261,10 @@ index bf8abd7..dbdafe7 100644
  	view->curstate.modelindex = cl.local.viewmodel;
  	view->curstate.sequence = cl.local.weaponsequence;
  	view->curstate.rendermode = kRenderNormal;
-@@ -320,6 +322,62 @@ static void V_GetRefParams( ref_params_t *fd, ref_viewpass_t *rvp )
- 	SetBits( rvp->flags, RF_DRAW_WORLD );
+@@ -321,6 +323,62 @@
  }
  
-+/*
+ /*
 +=================
 +CL_BgCamSave_f
 +
@@ -330,10 +320,11 @@ index bf8abd7..dbdafe7 100644
 +	if( old ) Mem_Free( old );
 +}
 +
- /*
++/*
  ==================
  V_PreRender
-@@ -414,6 +472,18 @@ void V_RenderView( void )
+ 
+@@ -414,6 +472,18 @@
  			clgame.viewent.curstate.animtime = cl.local.weaponstarttime;
  
  		V_GetRefParams( &rp, &rvp );
@@ -352,7 +343,7 @@ index bf8abd7..dbdafe7 100644
  		V_RefApplyOverview( &rvp );
  		V_ApplyRefUnderwater( &rvp );
  
-@@ -530,6 +600,8 @@ V_PostRender
+@@ -530,6 +600,8 @@
  
  ==================
  */
@@ -361,7 +352,7 @@ index bf8abd7..dbdafe7 100644
  void V_PostRender( void )
  {
  	qboolean		draw_2d = false;
-@@ -569,6 +641,39 @@ void V_PostRender( void )
+@@ -569,6 +641,39 @@
  		CL_DrawHUD( CL_CHANGELEVEL );
  		ref.dllFuncs.R_ShowTextures();
  		R_ShowTree();
@@ -401,11 +392,9 @@ index bf8abd7..dbdafe7 100644
  		UI_UpdateMenu( host.realtime );
  		Touch_Draw( true );
  		Con_DrawVersion();
-diff --git a/engine/client/dll_int/cl_game.c b/engine/client/dll_int/cl_game.c
-index b62dec3..75a3647 100644
 --- a/engine/client/dll_int/cl_game.c
 +++ b/engine/client/dll_int/cl_game.c
-@@ -894,6 +894,10 @@ static void CL_DrawLoadingOrPaused( int tex )
+@@ -894,6 +894,10 @@
  
  void CL_DrawHUD( int state )
  {
@@ -416,11 +405,9 @@ index b62dec3..75a3647 100644
  	if( state == CL_ACTIVE && !cl.video_prepped )
  		state = CL_LOADING;
  
-diff --git a/engine/client/dll_int/cl_gameui.c b/engine/client/dll_int/cl_gameui.c
-index 4f5abd5..5f9c956 100644
 --- a/engine/client/dll_int/cl_gameui.c
 +++ b/engine/client/dll_int/cl_gameui.c
-@@ -34,12 +34,14 @@ static void UI_ToggleAllowConsole_f( void )
+@@ -34,12 +34,14 @@
  		gameui.globals->developer = true;
  }
  
@@ -436,14 +423,15 @@ index 4f5abd5..5f9c956 100644
  
  	// if some deferred cmds is waiting
  	if( UI_IsVisible() && !COM_StringEmptyOrNULL( host.deferred_cmd ))
-@@ -89,11 +91,12 @@ void UI_SetActiveMenu( qboolean fActive )
+@@ -89,11 +91,12 @@
  	gameui.drawLogo = fActive;
  	gameui.dllFuncs.pfnSetActiveMenu( fActive );
  
 -	if( !fActive )
-+	if( fActive )
- 	{
+-	{
 -		// close logo when menu is shutdown
++	if( fActive )
++	{
 +		// keep the logo decoder open between menu visits (reopening it caused a hitch), just restart it
  		movie_state_t *cin_state = AVI_GetState( CIN_LOGO );
 -		AVI_CloseVideo( cin_state );
@@ -452,18 +440,18 @@ index 4f5abd5..5f9c956 100644
  	}
  }
  
-@@ -333,6 +336,10 @@ static void GAME_EXPORT UI_DrawLogo( const char *filename, float x, float y, flo
+@@ -332,6 +335,10 @@
+ 		AVI_RENDER_W, (int)width,
  		AVI_RENDER_H, (int)height,
  		AVI_PARM_LAST );
- 
++
 +	// the menu leaves a tint colour and blend mode behind; the video must be drawn untinted
 +	ref.dllFuncs.Color4ub( 255, 255, 255, 255 );
 +	ref.dllFuncs.GL_SetRenderMode( kRenderNormal );
-+
+ 
  	// read the next frame
  	if( !AVI_Think( cin_state ))
- 		AVI_SetParm( cin_state, AVI_REWIND, AVI_PARM_LAST );
-@@ -1059,7 +1066,11 @@ pfnStartBackgroundTrack
+@@ -1059,7 +1066,11 @@
  */
  static void GAME_EXPORT pfnStartBackgroundTrack( const char *introTrack, const char *mainTrack )
  {
@@ -475,11 +463,116 @@ index 4f5abd5..5f9c956 100644
  }
  
  static void GAME_EXPORT GL_ProcessTexture( int texnum, float gamma, int topColor, int bottomColor )
-diff --git a/engine/client/dll_int/ref_common.c b/engine/client/dll_int/ref_common.c
-index 72467e6..1e489ee 100644
 --- a/engine/client/dll_int/ref_common.c
 +++ b/engine/client/dll_int/ref_common.c
-@@ -920,6 +920,11 @@ qboolean R_Init( void )
+@@ -716,7 +716,7 @@
+ #if XASH_REF_SOFT_ENABLED
+ 		"soft",
+ #endif
+-#if XASH_REF_VULKAN_ENABLED
++#if XASH_REF_VK_ENABLED
+ 		"vk"
+ #endif
+ 	};
+@@ -742,7 +742,7 @@
+ #if XASH_REF_SOFT_ENABLED
+ 		"Software",
+ #endif
+-#if XASH_REF_VULKAN_ENABLED
++#if XASH_REF_VK_ENABLED
+ 		"Vulkan"
+ #endif
+ 	};
+@@ -809,6 +809,80 @@
+ 			R_DeviceTypeToString( device->deviceType ), device->deviceName );
+ 	}
+ 
++}
++
++/*
++=================
++gc: restart the game with the renderer chosen in r_refdll and come back to the video settings.
++A renderer is only loaded at startup.
++=================
++*/
++static const char *R_QuoteArg( const char *arg )
++{
++#if XASH_WIN32
++	// execv on Windows joins the arguments with spaces and does not quote them
++	if( Q_strchr( arg, ' ' ) && arg[0] != '"' )
++	{
++		size_t size = Q_strlen( arg ) + 3;
++		char *out = (char *)malloc( size ); // must survive the engine shutdown
++
++		Q_snprintf( out, size, "\"%s\"", arg );
++		return out;
++	}
++#endif
++	return arg;
++}
++
++static void R_RestartRenderer_f( void )
++{
++	static char renderer[64];
++	const char **args;
++	int i, count = 0;
++
++	Q_strncpy( renderer, r_refdll.string, sizeof( renderer ));
++	args = (const char **)malloc(( host.argc + 7 ) * sizeof( *args ));
++
++	for( i = 0; i < host.argc; i++ )
++	{
++		const char *arg = host.argv[i];
++
++		// options that would override what was just chosen, or repeat a one-off command
++		if( !Q_stricmp( arg, "-ref" ) || !Q_stricmp( arg, "-width" ) || !Q_stricmp( arg, "-height" ) || !Q_stricmp( arg, "+map" ))
++		{
++			i++;
++			continue;
++		}
++
++		if( !Q_stricmp( arg, "+set" ) && i + 2 < host.argc && !Q_stricmp( host.argv[i + 1], "ui_openvideo" ))
++		{
++			i += 2;
++			continue;
++		}
++
++		if( !Q_stricmp( arg, "-windowed" ) || !Q_stricmp( arg, "-fullscreen" ) || !Q_stricmp( arg, "-borderless" )
++			|| !Q_stricmp( arg, "-changegame" ))
++			continue;
++
++		args[count++] = R_QuoteArg( arg );
++
++		if( i == 0 )
++		{
++			// first, so a "wait" in a config cannot delay it. The menu reads it and opens the video settings
++			args[count++] = "+set";
++			args[count++] = "ui_openvideo";
++			args[count++] = "1";
++		}
++	}
++
++	args[count++] = "-ref";
++	args[count++] = renderer;
++
++	host.argv = (void *)args;
++	host.argc = count;
++	host.change_game = true;
++
++	if( !Sys_NewInstance( GI->gamefolder, "renderer changed" ))
++		Con_Printf( S_ERROR "Failed to restart the engine\n" );
+ }
+ 
+ qboolean R_Init( void )
+@@ -852,6 +926,7 @@
+ 	Cvar_Get( "r_drawentities", "1", FCVAR_CHEAT, "render entities" );
+ 	Cvar_Get( "cl_himodels", "1", FCVAR_ARCHIVE, "draw high-resolution player models in multiplayer" );
+ 
++	Cmd_AddRestrictedCommand( "vid_restart_renderer", R_RestartRenderer_f, "restart with the renderer set in r_refdll" );
+ 	Cmd_AddCommand( "r_show_devices", R_GetRenderDevices_f, "print all available GPUs in the system" );
+ 
+ 	// cvars are created, execute video config
+@@ -920,6 +995,11 @@
  		return false;
  	}
  
@@ -491,11 +584,9 @@ index 72467e6..1e489ee 100644
  	SCR_Init();
  
  	return true;
-diff --git a/engine/client/sound/s_main.c b/engine/client/sound/s_main.c
-index f2d5857..fe3dcd4 100644
 --- a/engine/client/sound/s_main.c
 +++ b/engine/client/sound/s_main.c
-@@ -19,6 +19,8 @@ GNU General Public License for more details.
+@@ -19,6 +19,8 @@
  #include "con_nprint.h"
  #include "pm_local.h"
  #include "platform/platform.h"
@@ -504,7 +595,7 @@ index f2d5857..fe3dcd4 100644
  
  // structure used for fading in and out client sound volume.
  struct
-@@ -49,6 +51,8 @@ CVAR_DEFINE( s_musicvolume, "MP3Volume", "1.0", FCVAR_ARCHIVE|FCVAR_FILTERABLE,
+@@ -49,6 +51,8 @@
  CVAR_DEFINE( s_musicfadetime, "MP3FadeTime", "2.0", FCVAR_ARCHIVE|FCVAR_FILTERABLE, "background music fade out time in seconds for \"cd fadeout\" command" );
  static CVAR_DEFINE( s_mixahead, "_snd_mixahead", "0.12", FCVAR_FILTERABLE, "how much sound to mix ahead of time" );
  static CVAR_DEFINE_AUTO( s_show, "0", FCVAR_ARCHIVE|FCVAR_FILTERABLE, "show playing sounds" );
@@ -513,7 +604,7 @@ index f2d5857..fe3dcd4 100644
  CVAR_DEFINE_AUTO( s_lerping, "0", FCVAR_ARCHIVE|FCVAR_FILTERABLE, "apply interpolation to sound output" );
  static CVAR_DEFINE( s_ambient_level, "ambient_level", "0.3", FCVAR_ARCHIVE|FCVAR_FILTERABLE, "volume of environment noises (water and wind)" );
  static CVAR_DEFINE( s_ambient_fade, "ambient_fade", "1000", FCVAR_ARCHIVE|FCVAR_FILTERABLE, "rate of volume fading when client is moving" );
-@@ -629,11 +633,44 @@ void S_StartSound( const vec3_t pos, int ent, int chan, sound_t handle, float fv
+@@ -629,10 +633,43 @@
  	channel_t	*target_chan;
  	int	vol;
  	qboolean	bIgnore = false;
@@ -528,7 +619,7 @@ index f2d5857..fe3dcd4 100644
 +
  	sfx = S_GetSfxByHandle( handle );
  	if( !sfx ) return;
- 
++
 +	if( s_logstart.value != 0.0f )
 +		Con_Printf( "S_StartSound: ent %i chan %i vol %.2f attn %.2f flags %i %s\n", ent, chan, fvol, attn, flags, sfx->name );
 +
@@ -554,11 +645,10 @@ index f2d5857..fe3dcd4 100644
 +		recent[recent_pos].time = now;
 +		recent_pos = ( recent_pos + 1 ) % ARRAYSIZE( recent );
 +	}
-+
+ 
  	vol = bound( 0, fvol * 255, 255 );
  	if( pitch <= 1 ) pitch = PITCH_NORM; // Invasion issues
- 
-@@ -687,6 +724,7 @@ void S_StartSound( const vec3_t pos, int ent, int chan, sound_t handle, float fv
+@@ -687,6 +724,7 @@
  	target_chan->sfx = sfx;
  
  	pSource = NULL;
@@ -566,7 +656,7 @@ index f2d5857..fe3dcd4 100644
  
  	if( S_TestSoundChar( sfx->name, '!' ))
  	{
-@@ -732,6 +770,10 @@ void S_StartSound( const vec3_t pos, int ent, int chan, sound_t handle, float fv
+@@ -732,6 +770,10 @@
  		}
  	}
  
@@ -577,7 +667,7 @@ index f2d5857..fe3dcd4 100644
  	S_NotifyChannelUpdate( target_chan - snd.channels, target_chan, handle );
  
  	// Init client entity mouth movement vars
-@@ -893,7 +935,7 @@ void S_AmbientSound( const vec3_t pos, int ent, sound_t handle, float fvol, floa
+@@ -893,7 +935,7 @@
  	sfx_t	*sfx = NULL;
  	int	vol;
  
@@ -586,20 +676,20 @@ index f2d5857..fe3dcd4 100644
  	sfx = S_GetSfxByHandle( handle );
  	if( !sfx ) return;
  
-@@ -945,6 +987,12 @@ void S_AmbientSound( const vec3_t pos, int ent, sound_t handle, float fvol, floa
+@@ -944,6 +986,12 @@
+ 	}
  
  	pitch *= (sys_timescale.value + 1) / 2;
- 
++
 +	if( ch->name[0] == '!' || !FBitSet( pSource->flags, SOUND_LOOPED ))
 +	{
 +		float subdur = ( ch->name[0] != '!' && pSource->rate > 0 ) ? (float)pSource->samples / (float)pSource->rate : 0.0f;
 +		Sub_OnSound( ch->name[0] == '!' ? ch->name : sfx->name, ch->origin, attn / SND_CLIP_DISTANCE, FBitSet( flags, SND_LOCALSOUND ), subdur );
 +	}
-+
+ 
  	// never update positions if source entity is 0
  	if( ent == 0 ) SetBits( ch->flags, FL_CHAN_STATIC_SOUND );
- 	else ClearBits( ch->flags, FL_CHAN_STATIC_SOUND );
-@@ -1101,7 +1149,7 @@ S_UpdateAmbientSounds
+@@ -1101,7 +1149,7 @@
  */
  static void S_UpdateAmbientSounds( void )
  {
@@ -608,7 +698,7 @@ index f2d5857..fe3dcd4 100644
  		return;
  
  	// calc ambient sound levels
-@@ -1476,6 +1524,7 @@ S_StopAllSounds
+@@ -1476,6 +1524,7 @@
  */
  void S_StopAllSounds( qboolean ambient )
  {
@@ -616,7 +706,7 @@ index f2d5857..fe3dcd4 100644
  	if( !snd.initialized ) return;
  	snd.total_channels = MAX_DYNAMIC_CHANNELS;	// no statics
  
-@@ -1990,6 +2039,8 @@ qboolean S_Init( void )
+@@ -1990,6 +2039,8 @@
  	Cvar_RegisterVariable( &s_musicfadetime );
  	Cvar_RegisterVariable( &s_mixahead );
  	Cvar_RegisterVariable( &s_show );
@@ -625,11 +715,9 @@ index f2d5857..fe3dcd4 100644
  	Cvar_RegisterVariable( &s_lerping );
  	Cvar_RegisterVariable( &s_ambient_level );
  	Cvar_RegisterVariable( &s_ambient_fade );
-diff --git a/engine/client/sound/s_stream.c b/engine/client/sound/s_stream.c
-index 080ad33..3e5192c 100644
 --- a/engine/client/sound/s_stream.c
 +++ b/engine/client/sound/s_stream.c
-@@ -93,11 +93,13 @@ float S_GetMusicVolume( void )
+@@ -93,11 +93,13 @@
  S_StartBackgroundTrack
  =================
  */
@@ -644,11 +732,9 @@ index 080ad33..3e5192c 100644
  
  	// check for special symbols
  	if( introTrack && *introTrack == '*' )
-diff --git a/engine/client/sound/s_vox.c b/engine/client/sound/s_vox.c
-index 786a155..37b4b5d 100644
 --- a/engine/client/sound/s_vox.c
 +++ b/engine/client/sound/s_vox.c
-@@ -437,6 +437,21 @@ static qboolean VOX_ParseWordParams( char *psz, voxword_t *pvoxword, voxword_t *
+@@ -437,6 +437,21 @@
  	return true;
  }
  
@@ -670,9 +756,6 @@ index 786a155..37b4b5d 100644
  void VOX_LoadSound( channel_t *ch, const char *pszin )
  {
  	char buffer[512] = { 0 }, szpath[32] = { 0 };
-diff --git a/engine/client/stb_truetype_sub.h b/engine/client/stb_truetype_sub.h
-new file mode 100644
-index 0000000..f462ee7
 --- /dev/null
 +++ b/engine/client/stb_truetype_sub.h
 @@ -0,0 +1,5086 @@
@@ -5762,9 +5845,6 @@ index 0000000..f462ee7
 +WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 +------------------------------------------------------------------------------
 +*/
-diff --git a/engine/client/subtitles.c b/engine/client/subtitles.c
-new file mode 100644
-index 0000000..d00f705
 --- /dev/null
 +++ b/engine/client/subtitles.c
 @@ -0,0 +1,729 @@
@@ -6497,11 +6577,9 @@ index 0000000..d00f705
 +	Cmd_AddCommand( "sub_reload", Sub_Reload_f, "reload subtitles.txt" );
 +	Cmd_AddCommand( "sub_test", Sub_Test_f, "show a test subtitle" );
 +}
-diff --git a/engine/client/vgui/vgui_draw.c b/engine/client/vgui/vgui_draw.c
-index f187911..dd87132 100644
 --- a/engine/client/vgui/vgui_draw.c
 +++ b/engine/client/vgui/vgui_draw.c
-@@ -488,14 +488,10 @@ void VGui_Startup( HINSTANCE clientInstance, int width, int height )
+@@ -488,14 +488,10 @@
  	if( !vgui.initialized )
  		return;
  
@@ -6519,11 +6597,9 @@ index f187911..dd87132 100644
  
  	if( clientInstance )
  	{
-diff --git a/engine/client/vid_common.c b/engine/client/vid_common.c
-index aea8bb4..0505db2 100644
 --- a/engine/client/vid_common.c
 +++ b/engine/client/vid_common.c
-@@ -33,6 +33,10 @@ static CVAR_DEFINE( vid_window_insets, "_window_insets", "", FCVAR_PRIVILEGED, "
+@@ -33,6 +33,10 @@
  
  glwstate_t	glw_state;
  
@@ -6534,28 +6610,29 @@ index aea8bb4..0505db2 100644
  /*
  =================
  R_SaveVideoMode
-@@ -51,11 +55,16 @@ void R_SaveVideoMode( int w, int h, int render_w, int render_h, qboolean maximiz
+@@ -51,11 +55,16 @@
  	host.window_center_x = w / 2;
  	host.window_center_y = h / 2;
  
 -	Q_snprintf( temp, sizeof( temp ), "%d", w );
 -	Cvar_DirectSet( &window_width, temp );
+-
+-	Q_snprintf( temp, sizeof( temp ), "%d", h );
+-	Cvar_DirectSet( &window_height, temp );
 +	// while maximized keep the last normal window size in the saved settings, so un-maximizing (or the next
 +	// start) goes back to it instead of staying at the full-desktop size
 +	if( !maximized )
 +	{
 +		Q_snprintf( temp, sizeof( temp ), "%d", w );
 +		Cvar_DirectSet( &window_width, temp );
- 
--	Q_snprintf( temp, sizeof( temp ), "%d", h );
--	Cvar_DirectSet( &window_height, temp );
++
 +		Q_snprintf( temp, sizeof( temp ), "%d", h );
 +		Cvar_DirectSet( &window_height, temp );
 +	}
  
  	Q_snprintf( temp, sizeof( temp ), "%d", render_w );
  	Cvar_FullSet( "vid_width", temp, vid_width.flags );
-@@ -81,9 +90,32 @@ void R_SaveVideoMode( int w, int h, int render_w, int render_h, qboolean maximiz
+@@ -81,7 +90,30 @@
  	// check for 4:3 or 5:4
  	refState.wideScreen = render_w * 3 != render_h * 4 && render_w * 4 != render_h * 5;
  
@@ -6569,8 +6646,8 @@ index aea8bb4..0505db2 100644
 +
 +	vid_vidinit_pending = false;
  	SCR_VidInit(); // tell client.dll that vid_mode has changed
- }
- 
++}
++
 +/*
 +=================
 +VID_FlushDeferredVidInit
@@ -6583,16 +6660,12 @@ index aea8bb4..0505db2 100644
 +
 +	vid_vidinit_pending = false;
 +	SCR_VidInit();
-+}
-+
+ }
+ 
  /*
- =================
- VID_GetModeString
-diff --git a/engine/client/vid_common.h b/engine/client/vid_common.h
-index 540b241..d74298d 100644
 --- a/engine/client/vid_common.h
 +++ b/engine/client/vid_common.h
-@@ -44,6 +44,8 @@ extern convar_t window_height;
+@@ -44,6 +44,8 @@
  extern convar_t gl_msaa_samples;
  
  void R_SaveVideoMode( int w, int h, int render_w, int render_h, qboolean maximized );
@@ -6601,11 +6674,9 @@ index 540b241..d74298d 100644
  void VID_SetDisplayTransform( int *render_w, int *render_h );
  void VID_CheckChanges( void );
  const char *VID_GetModeString( int vid_mode );
-diff --git a/engine/platform/sdl2/host_sdl2.c b/engine/platform/sdl2/host_sdl2.c
-index 1b7054d..cf23495 100644
 --- a/engine/platform/sdl2/host_sdl2.c
 +++ b/engine/platform/sdl2/host_sdl2.c
-@@ -237,6 +237,15 @@ static void SDLash_InputEvent( SDL_TextInputEvent input )
+@@ -237,6 +237,15 @@
  	}
  }
  
@@ -6621,7 +6692,7 @@ index 1b7054d..cf23495 100644
  static void SDLash_ActiveEvent( int gain )
  {
  #if XASH_SAILFISH
-@@ -395,18 +404,19 @@ static void SDLash_EventHandler( SDL_Event *event )
+@@ -395,18 +404,19 @@
  		switch( event->window.event )
  		{
  		case SDL_WINDOWEVENT_MOVED:
@@ -6644,7 +6715,7 @@ index 1b7054d..cf23495 100644
  			if( vid_fullscreen.value == WINDOW_MODE_FULLSCREEN )
  				VID_SetMode();
  			break;
-@@ -417,10 +427,13 @@ static void SDLash_EventHandler( SDL_Event *event )
+@@ -417,10 +427,13 @@
  			SDLash_ActiveEvent( false );
  			break;
  		case SDL_WINDOWEVENT_RESIZED:
@@ -6659,11 +6730,9 @@ index 1b7054d..cf23495 100644
  			break;
  		default:
  			break;
-diff --git a/engine/platform/sdl2/vid_sdl2.c b/engine/platform/sdl2/vid_sdl2.c
-index 2eb89d2..b5b2f6e 100644
 --- a/engine/platform/sdl2/vid_sdl2.c
 +++ b/engine/platform/sdl2/vid_sdl2.c
-@@ -1043,7 +1043,19 @@ rserr_t R_ChangeDisplaySettings( int width, int height, window_mode_t window_mod
+@@ -1043,7 +1043,19 @@
  	if( !host.hWnd )
  		err = VID_CreateWindow( width, height, window_mode );
  	else

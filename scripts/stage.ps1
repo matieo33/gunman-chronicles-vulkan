@@ -59,6 +59,10 @@ foreach ($f in "gameinfo.txt","liblist.gam") {
 Copy-Item "$BuildDir\x64\bin\Release\gunman.dll" "$rw\dlls\${base}_amd64.dll" -Force
 Copy-Item "$BuildDir\x64\bin\Release\client.dll" "$rw\cl_dlls\client_amd64.dll" -Force
 
+# Labels for the menu. It expects a localisation file, which the retail game does not ship.
+New-Item -ItemType Directory -Force "$rw\resource" | Out-Null
+Copy-Item "$Root\src\compat\menu_strings_english.txt" "$rw\resource\rewolf_english.txt" -Force
+
 # The Remake's controls_modern.cfg still contains the obsolete +attack2/-attack2 key setup. The original file is read-only and shared with
 # the Remake, so write a cleaned copy into the run folder (the engine reads $RunDir\rewolf before the read-only game folder).
 $ctl = Join-Path "$GameDir\rewolf" "controls_modern.cfg"
@@ -90,30 +94,33 @@ if (Test-Path "$rw\controls_modern.cfg") {
 # $renderer is the ref_*.dll suffix. $rt is rt_force_disable and only means something to Vulkan.
 function New-Launcher([string]$renderer, [string]$title, [string]$rt) {
 $gameArg = $GameDir.Replace('%', '%%')
-$vkCfg = if ($renderer -eq "vk") { @"
+$ref = if ($renderer) { "-ref $renderer " } else { "" }
+# Always written: the video menu can restart any launcher into Vulkan.
+$vkCfg = @"
 
 if exist rewolf\vk.cfg findstr /v /b /c:"rt_force_disable" rewolf\vk.cfg > rewolf\vk.cfg.tmp
 if not exist rewolf\vk.cfg.tmp echo // vk.cfg> rewolf\vk.cfg.tmp
 >> rewolf\vk.cfg.tmp echo rt_force_disable "$rt"
 move /y rewolf\vk.cfg.tmp rewolf\vk.cfg > nul
-"@ } else { "" }
+"@
 @"
 @echo off
 cd /d "%~dp0"
-rem $title. Original game folder is read-only (-rodir); engine log -> engine.log.
+rem $title. Original game folder is read-only (-rodir); logs are in the logs folder.
 if not exist rewolf mkdir rewolf
 set FIRSTARGS=
 if not exist rewolf\.first_run set FIRSTARGS=-windowed -width 1280 -height 720 +exec controls_modern.cfg
 if not exist rewolf\.first_run echo done> rewolf\.first_run$vkCfg
-xash3d.exe -rodir "$gameArg" -game rewolf -ref $renderer %FIRSTARGS% -console -dev 2 -log -quietlog +exec controls_always.cfg +exec devmenu.cfg +exec graphics.cfg %*
+xash3d.exe -rodir "$gameArg" -game rewolf $ref%FIRSTARGS% -console -dev 2 -log -quietlog +exec controls_always.cfg +exec devmenu.cfg +exec graphics.cfg %*
 set RC=%errorlevel%
 if "%RC%"=="0" exit /b 0
 echo.
-echo Game exited with code %RC%. See engine.log in this folder.
+echo Game exited with code %RC%. See logs\\engine.log in this folder.
 pause
 "@
 }
-Set-Content "$RunDir\play_opengl.bat" (New-Launcher "gl" "OpenGL") -Encoding Oem
+Set-Content "$RunDir\play.bat" (New-Launcher "" "Renderer chosen in the video menu" "1") -Encoding Oem
+Set-Content "$RunDir\play_opengl.bat" (New-Launcher "gl" "OpenGL" "1") -Encoding Oem
 Set-Content "$RunDir\play_vulkan.bat" (New-Launcher "vk" "Vulkan, ray tracing ON if the GPU supports it" "0") -Encoding Oem
 # Raster (non-ray-traced): RT needs per-map .rad light files that Gunman lacks ("The map will be completely black").
 Set-Content "$RunDir\play_vulkan_raster.bat" (New-Launcher "vk" "Vulkan, plain raster (ray tracing force-disabled)" "1") -Encoding Oem

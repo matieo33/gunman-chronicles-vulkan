@@ -2,4 +2,5 @@
 rem Double-click: build (all) and stage the run folder. See docs\development\BUILDING.md
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\build.ps1" -Target all
 if errorlevel 1 (pause & exit /b 1)
-echo To play: run\play_vulkan_raster.bat or run\play_opengl.bat
+echo To play: run\play.bat
+pause

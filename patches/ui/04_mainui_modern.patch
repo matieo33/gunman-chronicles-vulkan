@@ -1296,7 +1296,7 @@
  		saveRestore.SetPicture( PC_SAVE_LOAD_GAME );
  		saveRestore.onReleased = UI_SaveLoad_Menu;
  	}
-@@ -410,6 +381,52 @@
+@@ -410,6 +381,71 @@
  		saveRestore.SetPicture( PC_LOAD_GAME );
  		saveRestore.onReleased = UI_LoadGame_Menu;
  	}
@@ -1346,6 +1346,25 @@
 +	}
 +
 +	CMenuFramework::Draw();
++
++	// gc: after a renderer restart go back to the video settings. Loading the background map closes open menus, so
++	// wait until this one has been drawn without a break
++	if( EngFuncs::GetCvarFloat( "ui_openvideo" ) != 0.0f )
++	{
++		static float last;
++		static int frames;
++
++		if( gpGlobals->time - last > 0.25f )
++			frames = 0;
++		last = gpGlobals->time;
++
++		if( ++frames > 120 )
++		{
++			EngFuncs::CvarSetValue( "ui_openvideo", 0.0f );
++			UI_Video_Menu();
++			UI_VidModes_Menu();
++		}
++	}
  }
  
  void CMenuMain::_VidInit()

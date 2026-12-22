@@ -1,0 +1,26 @@
+--- a/3rdparty/mainui/menus/VideoModes.cpp
++++ b/3rdparty/mainui/menus/VideoModes.cpp
+@@ -99,7 +99,7 @@
+ 	void Draw() override; // put test mode timer here
+ 
+ public:
+-	CMenuVidModes() : CMenuFramework( "CMenuVidModes" ), restartMsgBox( true ), testModeTimer( 0 ) { }
++	CMenuVidModes() : CMenuFramework( "CMenuVidModes" ), restartMsgBox( false ), testModeTimer( 0 ) { }
+ 
+ 	void SetMode( int mode );
+ 	void SetMode( int w, int h );
+@@ -382,8 +382,12 @@
+ 	testModeMsgBox.onNegative = VoidCb( &CMenuVidModes::RevertChanges );
+ 	testModeMsgBox.Link( this );
+ 
+-	restartMsgBox.SetMessage( L( "Restart the game to apply changes" ) );
+-	restartMsgBox.onPositive = VoidCb( &CMenuVidModes::Hide );
++	restartMsgBox.SetMessage( L( "Restart now to change the renderer? Unsaved progress will be lost." ) );
++	SET_EVENT_MULTI( restartMsgBox.onPositive,
++	{
++		EngFuncs::ClientCmd( false, "vid_restart_renderer\n" );
++	});
++	restartMsgBox.onNegative = VoidCb( &CMenuVidModes::Hide ); // applies at the next start
+ 	restartMsgBox.Link( this );
+ 
+ 	renderersModel.Update();

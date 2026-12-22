@@ -22,7 +22,35 @@
  
 --- a/engine/common/sys_con.c
 +++ b/engine/common/sys_con.c
-@@ -133,6 +133,60 @@
+@@ -14,6 +14,9 @@
+ */
+ 
+ #include "common.h"
++#if XASH_WIN32
++#include <direct.h> // gc: _mkdir
++#endif
+ #if XASH_ANDROID
+ #include <android/log.h>
+ #endif
+@@ -107,6 +110,17 @@
+ 	{
+ 		const char *basedir = getenv( "XASH3D_BASEDIR" );
+ 
++#if XASH_WIN32
++		// gc: every log goes to logs\. A name that already has a folder is left alone
++		if( !Q_strpbrk( s_ld.log_path, "/\\:" ))
++		{
++			char name[MAX_SYSPATH];
++			Q_strncpy( name, s_ld.log_path, sizeof( name ));
++			Q_snprintf( s_ld.log_path, sizeof( s_ld.log_path ), "logs/%s", name );
++			_mkdir( "logs" );
++		}
++#endif
++
+ 		if( !COM_StringEmptyOrNULL( basedir ) && s_ld.log_path[0] != '/' )
+ 		{
+ 			char fullpath[MAX_SYSPATH];
+@@ -133,6 +147,60 @@
  		fflush( s_ld.logfile );
  	}
  }
@@ -70,7 +98,7 @@
 +	if( s_gc_quiet < 0 ) s_gc_quiet = Sys_CheckParm( "-quietlog" ) ? 1 : 0;
 +	if( !s_gc_quiet ) return false;
 +
-+	if( !s_gc_verbose ) s_gc_verbose = fopen( "engine_verbose.log", "w" );
++	if( !s_gc_verbose ) s_gc_verbose = fopen( "logs/engine_verbose.log", "w" );
 +	if( s_gc_verbose ) { fputs( s, s_gc_verbose ); fflush( s_gc_verbose ); }
 +
 +	if( line_start ) hiding = GC_QuietHide( s );
@@ -83,7 +111,7 @@
  
  void Sys_CloseLog( const char *finalmsg )
  {
-@@ -158,6 +212,7 @@
+@@ -158,6 +226,7 @@
  		}
  	}
  
@@ -91,7 +119,7 @@
  	fputc( '\n', s_ld.logfile );
  	fputs( "================================================================================\n", s_ld.logfile );
  	fprintf( s_ld.logfile, "%s (%i, %s, %s, %s-%s)\n", s_ld.title, Q_buildnum(), g_buildcommit, g_buildbranch, Q_buildos(), Q_buildarch());
-@@ -378,6 +433,9 @@
+@@ -378,6 +447,9 @@
  	if( debug && !Q_strcmp( buffer, "0\n" ))
  		return; // hlrally spam
  
