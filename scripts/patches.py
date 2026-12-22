@@ -12,6 +12,9 @@ check    Report whether the checkout equals "pristine commit + patches". Writes 
 refresh  Write hand edits in the checkout back into the patch that owns the file. Edited files that belong to
          no patch are listed; --new collects them in a new patch.
 
+Renderer code is kept apart: patches/renderer/gl/ holds changes to ref/gl/, patches/renderer/vk/ holds changes to
+ref/vk/, and patches/engine/ and patches/ui/ hold everything else. A patch that breaks this is rejected.
+
 The pristine text comes from Git (HEAD of the engine or of the submodule owning the file). A file may belong to
 one patch only. Hunk context must match exactly but may have moved. Line endings on disk are preserved.
 """
@@ -139,12 +142,22 @@ def patched(engine, rel, hunks):
         delta += len(new) - len(old)
     return '\n'.join(lines)
 
+def check_layout(pf, rels):
+    """patches/renderer/<name>/ may only touch ref/<name>/, and no other patch may touch ref/."""
+    parts = os.path.relpath(pf, PATCH_ROOT).replace(os.sep, '/').split('/')
+    home = 'ref/%s/' % parts[1] if parts[0] == 'renderer' and len(parts) == 3 else None
+    for rel in rels:
+        if rel.startswith(home) if home else not rel.startswith('ref/'): continue
+        want = 'patches/renderer/%s/' % rel.split('/')[1] if rel.startswith('ref/') else 'patches/engine/ or patches/ui/'
+        raise PatchError('%s is in %s; it belongs in %s' % (rel, os.path.relpath(pf, PATCH_ROOT).replace(os.sep, '/'), want))
+
 def load(engine):
     """[(patch file, {rel: expected text or the PatchError})]"""
     out, owner = [], {}
     for pf in patch_files():
-        want = {}
-        for rel, hunks in parse(read(pf)).items():
+        want, hunked = {}, parse(read(pf))
+        check_layout(pf, hunked)
+        for rel, hunks in hunked.items():
             if rel in owner:
                 raise PatchError('%s is in both %s and %s' % (rel, owner[rel], os.path.basename(pf)))
             owner[rel] = os.path.basename(pf)

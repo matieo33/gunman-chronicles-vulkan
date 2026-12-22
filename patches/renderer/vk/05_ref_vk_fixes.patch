@@ -1,8 +1,6 @@
-diff --git a/ref/vk/r_textures.c b/ref/vk/r_textures.c
-index 638e985..31e5350 100644
 --- a/ref/vk/r_textures.c
 +++ b/ref/vk/r_textures.c
-@@ -900,6 +900,23 @@ void R_TextureSetupCustomSky( int *skyboxTextures ) {
+@@ -900,6 +900,23 @@
  
  void R_TextureSetupSky( const char *skyboxname, qboolean force_reload ) {
  	const qboolean is_custom = false;
@@ -26,14 +24,13 @@ index 638e985..31e5350 100644
  	skyboxSetup(skyboxname, is_custom, force_reload);
  }
  
-diff --git a/ref/vk/shaders/brush.frag b/ref/vk/shaders/brush.frag
-index 9a393fb..165fc33 100644
 --- a/ref/vk/shaders/brush.frag
 +++ b/ref/vk/shaders/brush.frag
-@@ -2,12 +2,22 @@
+@@ -1,6 +1,15 @@
+ #version 450
  
  layout (constant_id = 0) const float alpha_test_threshold = 0.;
- 
++
 +layout(set=0,binding=0) uniform UBO {
 +	mat4 mvp;
 +	vec4 color;
@@ -42,10 +39,10 @@ index 9a393fb..165fc33 100644
 +	vec4 flash_dir;   // xyz, w = cos(outer cone)
 +	vec4 flash_color; // rgb, w = cos(inner cone)
 +} ubo;
-+
+ 
  layout(set=1,binding=0) uniform sampler2D sTexture0;
  layout(set=2,binding=0) uniform sampler2D sLightmap;
- 
+@@ -8,6 +17,7 @@
  layout(location=0) in vec2 vTexture0;
  layout(location=1) in vec2 vLightmapUV;
  layout(location=2) in vec4 vColor;
@@ -53,7 +50,7 @@ index 9a393fb..165fc33 100644
  
  layout(location=0) out vec4 outColor;
  
-@@ -18,6 +28,18 @@ void main() {
+@@ -18,6 +28,18 @@
  	if (baseColor.a < alpha_test_threshold)
  		discard;
  
@@ -73,8 +70,6 @@ index 9a393fb..165fc33 100644
 +
  	outColor = vec4(lightmap * baseColor.rgb, baseColor.a);
  }
-diff --git a/ref/vk/shaders/brush.vert b/ref/vk/shaders/brush.vert
-index 4519258..f4336c2 100644
 --- a/ref/vk/shaders/brush.vert
 +++ b/ref/vk/shaders/brush.vert
 @@ -3,6 +3,10 @@
@@ -88,7 +83,7 @@ index 4519258..f4336c2 100644
  } ubo;
  
  layout(location=0) in vec3 aPos;
-@@ -13,10 +17,12 @@ layout(location=4) in vec4 aLightColor;
+@@ -13,10 +17,12 @@
  layout(location=0) out vec2 vTexture0;
  layout(location=1) out vec2 vLightmapUV;
  layout(location=2) out vec4 vColor;
@@ -101,11 +96,30 @@ index 4519258..f4336c2 100644
 +	vWorldPos = (ubo.model * vec4(aPos.xyz, 1.)).xyz;
  	gl_Position = ubo.mvp * vec4(aPos.xyz, 1.);
  }
-diff --git a/ref/vk/vk_framectl.c b/ref/vk/vk_framectl.c
-index 07ac350..92d55ed 100644
+--- a/ref/vk/std/alolcator.c
++++ b/ref/vk/std/alolcator.c
+@@ -256,12 +256,16 @@
+ // Marks everything up-to-pos as free (expects up-to-pos to be valid)
+ void aloRingFree(alo_ring_t* ring, uint32_t up_to_pos) {
+ 	ASSERT(up_to_pos < ring->size);
+-	// FIXME assert that up_to_pos is valid and within allocated region
++	// GC_RING_STALE_FREE: two frames in flight can carry the same tag; the second free must not move tail past live data
+ 	if (up_to_pos == ring->head) {
+ 		ring->head = 0;
+ 		ring->tail = ring->size;
+-	} else
++	} else {
++		const int not_wrapped = ring->tail == ring->size || ring->head > ring->tail;
++		if (not_wrapped && up_to_pos > ring->head)
++			return; // stale tag, newer than anything allocated
+ 		ring->tail = up_to_pos;
++	}
+ }
+ 
+ // Allocates a new aligned region and returns offset to it (AllocFailed if allocation failed)
 --- a/ref/vk/vk_framectl.c
 +++ b/ref/vk/vk_framectl.c
-@@ -109,17 +109,17 @@ static const VkFormat depth_formats[] = {
+@@ -109,17 +109,17 @@
  	VK_FORMAT_UNDEFINED
  };
  
@@ -126,7 +140,7 @@ index 07ac350..92d55ed 100644
  		.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
  	}, {
  		// Depth
-@@ -253,6 +253,12 @@ static void updateGamma( void ) {
+@@ -253,6 +253,12 @@
  }
  */
  
@@ -139,7 +153,7 @@ index 07ac350..92d55ed 100644
  void R_BeginFrame( qboolean clearScene ) {
  	if (g_frame.current.phase == Phase_FrameBegan) {
  		WARN("R_BeginFrame() called without finishing the previous frame");
-@@ -311,12 +317,15 @@ void R_BeginFrame( qboolean clearScene ) {
+@@ -311,12 +317,15 @@
  	// Mind the frame & resolution, though
  	VK_RenderBegin( vk_frame.rtx_enabled );
  
@@ -155,7 +169,7 @@ index 07ac350..92d55ed 100644
  	ASSERT(g_frame.current.phase == Phase_FrameBegan || g_frame.current.phase == Phase_FrameRendered);
  	APROF_SCOPE_BEGIN(render_frame);
  	VK_SceneRender( rvp );
-@@ -347,8 +356,26 @@ static void enqueueRendering( vk_combuf_t* combuf, qboolean draw ) {
+@@ -347,8 +356,26 @@
  		});
  	}
  
@@ -183,7 +197,7 @@ index 07ac350..92d55ed 100644
  			Barrier barrier = barrierMake(VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT);
  			barrierAddImage(&barrier, (r_vkcombuf_barrier_image_t) {
  				.image = &g_frame.current.framebuffer.image,
-@@ -360,12 +387,12 @@ static void enqueueRendering( vk_combuf_t* combuf, qboolean draw ) {
+@@ -360,12 +387,12 @@
  
  		const VkClearValue clear_value[] = {
  			// *_UNORM is float
@@ -198,7 +212,7 @@ index 07ac350..92d55ed 100644
  			.renderArea.extent.width = frame_width,
  			.renderArea.extent.height = frame_height,
  			.clearValueCount = ARRAYSIZE(clear_value),
-@@ -518,9 +545,10 @@ qboolean VK_FrameCtlInit( void )
+@@ -518,9 +545,10 @@
  	const VkFormat depth_format = findSupportedImageFormat(depth_formats, VK_IMAGE_TILING_OPTIMAL, VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT);
  
  	// FIXME move this out to renderers
@@ -211,7 +225,7 @@ index 07ac350..92d55ed 100644
  
  	if (!R_VkSwapchainInit(vk_frame.render_pass.raster, depth_format))
  		return false;
-@@ -570,6 +598,7 @@ void VK_FrameCtlShutdown( void ) {
+@@ -570,6 +598,7 @@
  	R_VkSwapchainShutdown();
  
  	vkDestroyRenderPass(vk_core.device, vk_frame.render_pass.raster, NULL);
@@ -219,11 +233,9 @@ index 07ac350..92d55ed 100644
  	if (vk_core.rtx)
  		vkDestroyRenderPass(vk_core.device, vk_frame.render_pass.after_ray_tracing, NULL);
  }
-diff --git a/ref/vk/vk_framectl.h b/ref/vk/vk_framectl.h
-index 47e8dac..a35b665 100644
 --- a/ref/vk/vk_framectl.h
 +++ b/ref/vk/vk_framectl.h
-@@ -19,6 +19,9 @@ typedef struct vk_framectl_s {
+@@ -19,6 +19,9 @@
  		// Used for 2D overlay rendering after ray tracing pass
  		// Preserves color buffer contents
  		VkRenderPass after_ray_tracing;
@@ -233,8 +245,6 @@ index 47e8dac..a35b665 100644
  	} render_pass;
  
  	qboolean rtx_enabled;
-diff --git a/ref/vk/vk_light.c b/ref/vk/vk_light.c
-index 13f07b3..77cf559 100644
 --- a/ref/vk/vk_light.c
 +++ b/ref/vk/vk_light.c
 @@ -11,6 +11,7 @@
@@ -245,7 +255,7 @@ index 13f07b3..77cf559 100644
  #include "vulkan/VResource.h"
  
  #include "mod_local.h"
-@@ -942,6 +943,16 @@ void RT_LightAddFlashlight(const struct cl_entity_s *ent, qboolean local_player
+@@ -942,6 +943,16 @@
  		le.dir[0], le.dir[1], le.dir[2]);
  	*/
  
@@ -262,7 +272,7 @@ index 13f07b3..77cf559 100644
  	const float solid_angle_unused = 0.;
  	addSpotLight(&le, radius, 0, solid_angle_unused, hack_attenuation, false);
  }
-@@ -1018,7 +1029,9 @@ static void processStaticPointLights( void ) {
+@@ -1018,7 +1029,9 @@
  }
  
  void RT_LightsLoadBegin( const struct model_s *map ) {
@@ -273,7 +283,7 @@ index 13f07b3..77cf559 100644
  	{
  		int name_len = Q_strlen(map->name);
  
-@@ -1047,7 +1060,8 @@ void RT_LightsLoadBegin( const struct model_s *map ) {
+@@ -1047,7 +1060,8 @@
  		}
  	}
  
@@ -283,7 +293,7 @@ index 13f07b3..77cf559 100644
  }
  
  void RT_LightsLoadEnd( void ) {
-@@ -1498,6 +1512,12 @@ static void RT_LightsFrameEnd( void ) {
+@@ -1498,6 +1512,12 @@
  
  static void lightsProduce(struct Producer* p, struct vk_combuf_s *combuf, const FrameContext *ctx) {
  	ASSERT(p->frame_sequence_tag != ctx->frame_sequence);
@@ -296,11 +306,9 @@ index 13f07b3..77cf559 100644
  	RT_LightsFrameEnd();
  	VK_LightsUpload(combuf);
  	// TODO frame begin
-diff --git a/ref/vk/vk_mapents.c b/ref/vk/vk_mapents.c
-index 0dbca9c..bbfcb41 100644
 --- a/ref/vk/vk_mapents.c
 +++ b/ref/vk/vk_mapents.c
-@@ -257,6 +257,10 @@ static void fillLightFromProps( vk_light_entity_t *le, const entity_props_t *pro
+@@ -257,6 +257,10 @@
  }
  
  static void addLightEntity( const entity_props_t *props, unsigned have_fields ) {
@@ -311,11 +319,9 @@ index 0dbca9c..bbfcb41 100644
  	const int index = g_map_entities.num_lights;
  	vk_light_entity_t *le = g_map_entities.lights + index;
  	unsigned expected_fields = 0;
-diff --git a/ref/vk/vk_render.c b/ref/vk/vk_render.c
-index 067fddf..9ce25ea 100644
 --- a/ref/vk/vk_render.c
 +++ b/ref/vk/vk_render.c
-@@ -40,8 +40,29 @@ PROFILER_SCOPES(SCOPE_DECLARE)
+@@ -40,7 +40,28 @@
  typedef struct {
  	matrix4x4 mvp;
  	vec4_t color;
@@ -325,7 +331,7 @@ index 067fddf..9ce25ea 100644
 +	vec4_t flash_dir;   // xyz, w = cos(outer cone)
 +	vec4_t flash_color; // rgb, w = cos(inner cone); rgb == 0 means off
  } uniform_data_t;
- 
++
 +static struct {
 +	vec4_t pos, dir, color;
 +} g_flashlight;
@@ -341,11 +347,10 @@ index 067fddf..9ce25ea 100644
 +	VectorCopy(color, g_flashlight.color);
 +	g_flashlight.color[3] = cos_inner;
 +}
-+
+ 
  typedef struct {
  	matrix4x4 mvp;
- 	matrix4x4 inv_proj;
-@@ -371,12 +392,14 @@ enum draw_command_type_e {
+@@ -371,12 +392,14 @@
  	DrawLabelEnd,
  	DrawDraw,
  	DrawSky,
@@ -360,7 +365,7 @@ index 067fddf..9ce25ea 100644
  		render_draw_t draw;
  		render_draw_sky_t draw_sky;
  	};
-@@ -574,6 +597,18 @@ static void drawCmdPushDraw( const render_draw_t *draw )
+@@ -574,6 +597,18 @@
  	draw_command->type = DrawDraw;
  }
  
@@ -379,7 +384,7 @@ index 067fddf..9ce25ea 100644
  static void drawCmdPushDrawSky( const render_draw_sky_t *draw_sky )
  {
  	draw_command_t *draw_command;
-@@ -653,6 +688,13 @@ void VK_RenderEnd( vk_combuf_t* combuf, qboolean draw, uint32_t width, uint32_t
+@@ -653,6 +688,13 @@
  				vkCmdEndDebugUtilsLabelEXT(cmdbuf);
  				continue;
  
@@ -393,7 +398,7 @@ index 067fddf..9ce25ea 100644
  			case DrawSky:
  			{
  				const render_draw_sky_t *draw_sky = &draw->draw_sky;
-@@ -844,6 +886,10 @@ static void submitToTraditionalRender( trad_submit_t args ) {
+@@ -844,6 +886,10 @@
  	// TODO get rid of this dirty ubo thing
  	uboComputeAndSetMVPFromModel( *args.transform );
  	Vector4Copy(*args.color, g_render_state.dirty_uniform_data.color);
@@ -404,11 +409,9 @@ index 067fddf..9ce25ea 100644
  	if( args.lightmap > 0 )
  	{
  		// Match the GL multipass overbright blending path.
-diff --git a/ref/vk/vk_render.h b/ref/vk/vk_render.h
-index c2a2413..d0f9d41 100644
 --- a/ref/vk/vk_render.h
 +++ b/ref/vk/vk_render.h
-@@ -170,6 +170,11 @@ void R_RenderDrawOnce(r_draw_once_t args);
+@@ -170,6 +170,11 @@
  void VK_RenderDebugLabelBegin( const char *label );
  void VK_RenderDebugLabelEnd( void );
  
@@ -420,11 +423,9 @@ index c2a2413..d0f9d41 100644
  void VK_RenderBegin( qboolean ray_tracing );
  
  struct vk_combuf_s;
-diff --git a/ref/vk/vk_rmain.c b/ref/vk/vk_rmain.c
-index a099760..e4826e7 100644
 --- a/ref/vk/vk_rmain.c
 +++ b/ref/vk/vk_rmain.c
-@@ -478,7 +478,9 @@ static void R_OverrideTextureSourceSize( unsigned int texnum, unsigned int srcWi
+@@ -478,7 +478,9 @@
  }
  
  static void VGUI_SetupDrawing( qboolean rect ) {
@@ -435,8 +436,6 @@ index a099760..e4826e7 100644
  }
  
  // Fill render_api_t with renderer-specific functions (called by engine)
-diff --git a/ref/vk/vk_scene.c b/ref/vk/vk_scene.c
-index fee375a..2f4823b 100644
 --- a/ref/vk/vk_scene.c
 +++ b/ref/vk/vk_scene.c
 @@ -12,6 +12,7 @@
@@ -447,10 +446,13 @@ index fee375a..2f4823b 100644
  #include "vk_rtx.h"
  #include "r_textures.h"
  #include "vk_cvar.h"
-@@ -100,6 +101,21 @@ static void preloadModels( void ) {
- 	}
- }
- 
+@@ -97,6 +98,21 @@
+ 			default:
+ 				break;
+ 		}
++	}
++}
++
 +// Brush models that were precached after the map was loaded (spawn_tank, late precache, ...) were never
 +// given render data and were skipped with "wasn't loaded" every frame. Load them before the next scene.
 +static void loadLateBrushModels( void ) {
@@ -463,13 +465,10 @@ index fee375a..2f4823b 100644
 +		R_VkMaterialsLoadForModel(m);
 +		if( !R_BrushModelLoad(m, false) )
 +			WARN("late brush model %s failed to load", m->name);
-+	}
-+}
-+
- static void loadMap(const model_t* const map, qboolean force_reload) {
- 	VK_EntityDataClear();
+ 	}
+ }
  
-@@ -712,6 +728,8 @@ void VK_SceneRender( const ref_viewpass_t *rvp ) {
+@@ -712,6 +728,8 @@
  	gp_cl->time - gp_cl->oldtime
  	/* FIXME VK : 0.f */;
  
@@ -478,7 +477,7 @@ index fee375a..2f4823b 100644
  	VK_RenderSetupCamera( rvp );
  
  	if( !CVAR_TO_BOOL( rt_enable ))
-@@ -727,6 +745,13 @@ void VK_SceneRender( const ref_viewpass_t *rvp ) {
+@@ -727,6 +745,13 @@
  		APROF_SCOPE_END(draw_viewmodel);
  	}
  
@@ -492,7 +491,7 @@ index fee375a..2f4823b 100644
  	// Draw world brush
  	{
  		APROF_SCOPE_BEGIN(draw_worldbrush);
-@@ -741,7 +766,7 @@ void VK_SceneRender( const ref_viewpass_t *rvp ) {
+@@ -741,7 +766,7 @@
  
  	{
  		// Draw flashlight for local player
@@ -501,7 +500,7 @@ index fee375a..2f4823b 100644
  			RT_LightAddFlashlight(local_player, true);
  		}
  	}
-@@ -754,7 +779,7 @@ void VK_SceneRender( const ref_viewpass_t *rvp ) {
+@@ -754,7 +779,7 @@
  		drawEntity(ent, kRenderNormal);
  
  		// Draw flashlight for other players
@@ -510,11 +509,9 @@ index fee375a..2f4823b 100644
  			RT_LightAddFlashlight(ent, false);
  		}
  	}
-diff --git a/ref/vk/vk_studio.c b/ref/vk/vk_studio.c
-index 969ba8c..a1ca1ae 100644
 --- a/ref/vk/vk_studio.c
 +++ b/ref/vk/vk_studio.c
-@@ -1754,7 +1754,10 @@ static void buildSubmodelMeshGeometry( build_submodel_mesh_t args ) {
+@@ -1754,7 +1754,10 @@
  
  			{
  				const float normal_len2 = DotProduct(g_studio.norms[vi], g_studio.norms[vi]);
@@ -526,7 +523,7 @@ index 969ba8c..a1ca1ae 100644
  					ERROR_THROTTLED(10,
  						"model=%s bodypart=%d vert=%d+%d=%d vi=%d normal=(%f,%f,%f) INVALID len2=%f",
  						g_studio_current.entmodel->studio_header->name,
-@@ -2508,6 +2511,16 @@ R_StudioClientEvents
+@@ -2508,6 +2511,16 @@
  
  ===============
  */
@@ -543,10 +540,12 @@ index 969ba8c..a1ca1ae 100644
  static void R_StudioClientEvents( void )
  {
  	mstudioseqdesc_t	*pseqdesc;
-@@ -2559,6 +2572,26 @@ static void R_StudioClientEvents( void )
+@@ -2557,6 +2570,26 @@
+ 	{
+ 		if( !FBitSet( pseqdesc->flags, STUDIO_LOOPING ))
  			start = -0.01f;
- 	}
- 
++	}
++
 +	// A model that stops animating (a corpse, a monster frozen on its last frame) keeps the same animtime/sequence
 +	// and a clamped end frame, so the window above covers the same events on every drawn frame and its client-side
 +	// sound events (event 5004 -> viewent CHAN_AUTO) were replayed over and over. Remember how far this entity's
@@ -565,34 +564,62 @@ index 969ba8c..a1ca1ae 100644
 +		scan->sequence = sequence;
 +		scan->animtime = e->curstate.animtime;
 +		scan->end = end;
-+	}
-+
+ 	}
+ 
  	for( i = 0; i < pseqdesc->numevents; i++ )
- 	{
- 		// ignore all non-client-side events
-@@ -3284,9 +3317,10 @@ void R_DrawViewModel( void )
+@@ -3284,9 +3317,10 @@
  
  	RI.currentmodel = RI.currententity->model;
  
--	/* FIXME VK
- 	// adjust the depth range to prevent view model from poking into walls
--	pglDepthRange( gldepthmin, gldepthmin + 0.3f * ( gldepthmax - gldepthmin ));
++	// adjust the depth range to prevent view model from poking into walls
 +	VK_RenderSetDepthRange( 0.f, 0.3f );
 +
-+	/* FIXME VK
+ 	/* FIXME VK
+-	// adjust the depth range to prevent view model from poking into walls
+-	pglDepthRange( gldepthmin, gldepthmin + 0.3f * ( gldepthmax - gldepthmin ));
  
  	// backface culling for left-handed weapons
  	if( R_AllowFlipViewModel( RI.currententity ) || g_iBackFaceCull )
-@@ -3317,9 +3351,10 @@ void R_DrawViewModel( void )
+@@ -3317,9 +3351,10 @@
  	RI.currententity = NULL;
  	RI.currentmodel = NULL;
  
--	/* FIXME VK
- 	// restore depth range
--	pglDepthRange( gldepthmin, gldepthmax );
++	// restore depth range
 +	VK_RenderSetDepthRange( 0.f, 1.f );
 +
-+	/* FIXME VK
+ 	/* FIXME VK
+-	// restore depth range
+-	pglDepthRange( gldepthmin, gldepthmax );
  
  	// backface culling for left-handed weapons
  	if( R_AllowFlipViewModel( RI.currententity ) || g_iBackFaceCull )
+--- a/ref/vk/vulkan/VStaging.c
++++ b/ref/vk/vulkan/VStaging.c
+@@ -14,7 +14,8 @@
+ #define LOG_MODULE staging
+ 
+ // FIXME decrease size to something reasonable, see https://github.com/w23/xash3d-fwgs/issues/746
+-#define DEFAULT_STAGING_SIZE (4*128*1024*1024)
++// GC_STAGING_1GB: doubled from 512 MB; map loads queue uploads and the ring is only freed when a frame completes
++#define DEFAULT_STAGING_SIZE (8*128*1024*1024)
+ 
+ #define MAX_STAGING_USERS 8
+ 
+@@ -90,6 +91,17 @@
+ r_vkstaging_region_t R_VkStagingLock(r_vkstaging_user_t* user, uint32_t size) {
+ 	const uint32_t alignment = 4;
+ 	const uint32_t offset = aloRingAlloc(&g_staging.buffer_alloc_ring, size, alignment);
++	// GC_STAGING_DIAG: say who asked for what before asserting
++	// GC_STAGING_DIAG2: what each user had locked since the last completed frame
++	if (offset == ALO_ALLOC_FAILED) {
++		int gc_i;
++		for( gc_i = 0; gc_i < g_staging.users.count; ++gc_i )
++			ERR("staging user %s: %d allocs, %d bytes locked this frame", g_staging.users.items[gc_i].info.name,
++				g_staging.users.items[gc_i].stats.allocs, g_staging.users.items[gc_i].stats.size);
++	}
++	if (offset == ALO_ALLOC_FAILED)
++		ERR("staging exhausted: user=%s request=%u bytes ring size=%u head=%u tail=%u", user->info.name, size,
++			g_staging.buffer_alloc_ring.size, g_staging.buffer_alloc_ring.head, g_staging.buffer_alloc_ring.tail);
+ 	ASSERT(offset != ALO_ALLOC_FAILED && "FIXME: workaround: increase staging buffer size");
+ 
+ 	DEBUG("Lock alignment=%d size=%d region=%d..%d", alignment, size, offset, offset + size);
