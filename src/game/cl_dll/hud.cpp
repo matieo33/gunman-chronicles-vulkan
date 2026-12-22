@@ -19,6 +19,7 @@
 //
 
 #include "hud.h"
+#include "gunman_build_id.h"
 #include "cl_util.h"
 #include <string.h>
 #include <stdio.h>
@@ -253,6 +254,9 @@ void CHud :: Init( void )
 	m_iFOV = 0;
 
 	CVAR_CREATE( "zoom_sensitivity_ratio", "1.2", 0 );
+	// for the server, see coop_gamerules.cpp
+	CVAR_CREATE( "gunman_build", GUNMAN_BUILD_ID, FCVAR_USERINFO );
+	CVAR_CREATE( "coop_id", "", FCVAR_ARCHIVE | FCVAR_USERINFO );
 	default_fov = CVAR_CREATE( "default_fov", "90", FCVAR_ARCHIVE );	// menu: Video options
 	m_pCvarStealMouse = CVAR_CREATE( "hud_capturemouse", "1", FCVAR_ARCHIVE );
 

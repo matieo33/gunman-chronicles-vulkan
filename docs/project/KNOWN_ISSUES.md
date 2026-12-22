@@ -16,8 +16,7 @@
 | Hidden video options | Overbright, texture filtering and VBO are OpenGL features and are hidden under Vulkan |
 | OpenGL limitations | Ray tracing scope and cost: [OpenGL renderer](../rendering/gl/OVERVIEW.md#limitations) |
 | First visit to a map is slower | The game builds its own node graph because the shipped 32-bit files cannot be read |
-| Co-op is a first step | A player who leaves and rejoins starts with fists and Gauss pistol, and alive, also with `coop_respawn 0`. A level started from the console (`map`, `changelevel`) does not carry anything over. Doors, scripts, cameras, `player_giveitems`, `player_weaponstrip`, `trigger_gunmanteleport` and music still act on one player. The tank and most maps are untested with several players |
-| Vulkan: other players' weapons are not drawn | `Submodel guasspistol info not found for model ... p_357.mdl`, logged thousands of times (`vk_studio.c`). OpenGL is not checked |
+| Co-op: `mayan1`/`mayan0b` and `mayan3a`/`mayan4` | No common landmark in the map data, so the team starts at the first player start and nothing is carried over but gear. These links are outside the normal route |
 | `/Zc:forScope-` is deprecated | MSVC warns (D9035) that a future version will remove it. The game source depends on it |
 | `printf` format mismatches | `src/game/dlls/nodes.cpp` lines 1276, 1885, 1890, 1895, 2008 (C4477, C4474), all in debug output |
 | Pointer cast to `int` | `src/game/cl_dll/entity.cpp:653-654`. Only seeds a sine phase; harmless |
@@ -33,10 +32,11 @@
 - The round 9-12 fixes were built; no result of a play test is recorded.
 - The pushable block fix in play, and the scientist crash fix (the crash was not reproduced after the change).
 - Raster frame rate in play. [Ray tracing frame rate](../rendering/vk/OVERVIEW.md#frame-rate) was measured standing still only.
-- Multiplayer over a real network, with latency, or in a long session. Co-op was only played on one PC, deathmatch only run with scripted
-  clients, and prediction was not measured.
-- Co-op loadouts, respawn options and watching in real play: tested with two scripted clients on one PC, OpenGL only. The dedicated server
-  was tested with one client.
+- Multiplayer between two PCs or in a long session, and more than two players. Two scripted clients on one PC were used, partly through a relay
+  that adds 200 ms delay, jitter and packet loss. Deathmatch was only run with scripted clients.
+- The co-op campaign played by people. Every level change of the route was made with two scripted players, but they did not fight or solve
+  anything on the way, so a script that stalls with several players could still be there. `trigger_gunmanteleport` was not tried.
+- How hard `coop_monster_health` 0.5 is in play; only the arithmetic was checked.
 - Linux. Other GPUs.
 
 ## Not bugs

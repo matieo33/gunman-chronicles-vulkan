@@ -1,0 +1,318 @@
+--- a/engine/server/sv_main.c
++++ b/engine/server/sv_main.c
+@@ -488,6 +488,9 @@
+ if necessary
+ ==================
+ */
++void SV_CoopCheckWaiting( void ); // sv_save.c
++void SV_InitCoopCommands( void );
++
+ static void SV_CheckTimeouts( void )
+ {
+ 	int i, numclients = 0;
+@@ -539,6 +542,8 @@
+ 		// nobody left, unpause the server
+ 		SV_TogglePause( "Pause released since no players are left." );
+ 	}
++
++	SV_CoopCheckWaiting();
+ }
+ 
+ /*
+@@ -866,6 +871,7 @@
+ 	string	versionString;
+ 
+ 	SV_InitHostCommands();
++	SV_InitCoopCommands();
+ 
+ 	Cvar_Getf( "protocol", FCVAR_READ_ONLY, "displays server protocol version", "%i", PROTOCOL_VERSION );
+ 	Cvar_Get( "suitvolume", "0.25", FCVAR_ARCHIVE, "HEV suit volume" );
+--- a/engine/server/sv_save.c
++++ b/engine/server/sv_save.c
+@@ -20,6 +20,13 @@
+ #include "render_api.h"	// decallist_t
+ #include "sound.h"		// S_GetDynamicSounds
+ #include "ref_common.h" // decals
++
++// co-op checkpoints: not .sav, so that single player neither lists nor reloads them
++#define COOP_SAVE_EXTENSION		"coop"
++#define COOP_SAVE_PATH( name )	DEFAULT_SAVE_DIRECTORY name "." COOP_SAVE_EXTENSION
++#define COOP_MAX_WAIT		30.0	// seconds for the slowest player
++
++static void SV_CoopStartWaiting( void );
+ 
+ /*
+ ==============================================================================
+@@ -1473,7 +1480,7 @@
+ 		}
+ 
+ 		// don't go camera across the levels
+-		if( header.viewentity > svs.maxclients && !changelevel )
++		if( header.viewentity > svs.maxclients && !changelevel && svs.maxclients == 1 )
+ 			cl->pViewEntity = pent;
+ 
+ 		// restore some client cvars
+@@ -1782,7 +1789,7 @@
+ do a save game
+ =============
+ */
+-static qboolean SaveGameSlot( const char *pSaveName, const char *pSaveComment )
++static qboolean SaveGameSlot( const char *pSaveName, const char *pSaveComment, qboolean checkpoint )
+ {
+ 	char		hlPath[MAX_QPATH];
+ 	char		name[MAX_QPATH];
+@@ -1812,11 +1819,13 @@
+ 	// Write entity string token table
+ 	pTokenData = StoreHashTable( pSaveData );
+ 
+-	Q_snprintf( name, sizeof( name ), DEFAULT_SAVE_DIRECTORY "%s.sav", pSaveName );
++	Q_snprintf( name, sizeof( name ), DEFAULT_SAVE_DIRECTORY "%s.%s", pSaveName, checkpoint ? COOP_SAVE_EXTENSION : "sav" );
+ 	COM_FixSlashes( name );
+ 
+ 	// output to disk
+-	if( !Q_stricmp( pSaveName, "quick" ))
++	if( checkpoint )
++		; // the caller keeps the previous one
++	else if( !Q_stricmp( pSaveName, "quick" ))
+ 		AgeSaveList( pSaveName, GI->quicksave_aged_count );
+ 	else if( !Q_stricmp( pSaveName, "autosave" ))
+ 		AgeSaveList( pSaveName, GI->autosave_aged_count );
+@@ -1830,7 +1839,8 @@
+ 	}
+ 
+ 	// pending the preview image for savegame
+-	Cbuf_AddTextf( "saveshot \"%s\"\n", pSaveName );
++	if( !checkpoint )
++		Cbuf_AddTextf( "saveshot \"%s\"\n", pSaveName );
+ 	Con_Printf( "Saving game to %s...\n", name );
+ 
+ 	int version = SAVEGAME_VERSION;
+@@ -2103,7 +2113,210 @@
+ */
+ int SV_LoadGameState( char const *level )
+ {
+-	return LoadGameState( level, false );
++	int result = LoadGameState( level, false );
++
++	SV_CoopStartWaiting();
++	return result;
++}
++
++/*
++=============================================================================
++
++	CO-OP
++
++Smooth level changes and checkpoints for more than one player. The game DLL leaves the players and their weapons out of
++the saved state and gives them back itself; everything else works as in single player. All of it is asked for by the
++game DLL or the console, so other multiplayer games are not affected.
++
++=============================================================================
++*/
++static double	coop_wait_start;		// 0: not waiting
++
++/*
++=============
++SV_CoopStartWaiting
++
++The restored world stays paused until the players are back. They connect afresh, so it is not a loadgame for them.
++Not with the train that goes on from map to map: that keeps going, and the game DLL puts latecomers on it.
++=============
++*/
++static void SV_CoopStartWaiting( void )
++{
++	if( svs.maxclients <= 1 )
++		return;
++
++	sv.loadgame = false;
++	sv.paused = false;
++	coop_wait_start = 0.0;
++
++	for( int i = svs.maxclients + 1; i < svgame.numEntities; i++ )
++	{
++		edict_t	*ent = SV_EdictNum( i );
++
++		if( SV_IsValidEdict( ent ) && ent->v.globalname && !Q_strcmp( SV_GetString( ent->v.classname ), "func_tracktrain" ))
++			return;
++	}
++
++	sv.paused = true;
++	coop_wait_start = host.realtime;
++}
++
++/*
++=============
++SV_CoopCheckWaiting
++=============
++*/
++void SV_CoopCheckWaiting( void )
++{
++	int	numplaying = 0, numloading = 0;
++
++	if( coop_wait_start == 0.0 )
++		return;
++
++	for( int i = 0; i < svs.maxclients; i++ )
++	{
++		if( svs.clients[i].state == cs_spawned )
++			numplaying++;
++		else if( svs.clients[i].state >= cs_connected )
++			numloading++;
++	}
++
++	if( sv.paused )
++	{
++		if( !numplaying )
++			return;
++
++		if( numloading && host.realtime < coop_wait_start + COOP_MAX_WAIT )
++			return;
++
++		SV_TogglePause( NULL );
++	}
++
++	coop_wait_start = 0.0;
++}
++
++static qboolean SV_IsCoopGame( void )
++{
++	return sv.state == ss_active && svs.maxclients > 1 && svgame.globals->coop != 0.0f;
++}
++
++/*
++=============
++SV_CoopChangeLevel_f
++
++coop_changelevel <map> <landmark>
++=============
++*/
++static void SV_CoopChangeLevel_f( void )
++{
++	string	mapname, landmark;
++	uint	flags;
++
++	if( Cmd_Argc() != 3 )
++	{
++		Con_Printf( S_USAGE "coop_changelevel <map> <landmark>\n" );
++		return;
++	}
++
++	Q_strncpy( mapname, Cmd_Argv( 1 ), sizeof( mapname ));
++	Q_strncpy( landmark, Cmd_Argv( 2 ), sizeof( landmark ));
++	flags = SV_MapIsValid( mapname, landmark );
++
++	if( !SV_IsCoopGame() || !FBitSet( flags, MAP_HAS_LANDMARK ) || FBitSet( flags, MAP_INVALID_VERSION ) || !Q_stricmp( sv.name, mapname ))
++	{
++		SV_QueueChangeLevel( mapname, NULL );
++		return;
++	}
++
++	SV_SkipUpdates ();
++	COM_ChangeLevel( mapname, landmark, false );
++}
++
++/*
++=============
++SV_CoopSave_f
++
++coop_save [new]: "new" is a new campaign, which keeps the last checkpoint of the one before
++=============
++*/
++static void SV_CoopSave_f( void )
++{
++	char	comment[80];
++
++	if( !SV_IsCoopGame( ))
++	{
++		Con_Printf( "Not a co-op game.\n" );
++		return;
++	}
++
++	if( !Q_stricmp( Cmd_Argv( 1 ), "new" ) && FS_FileExists( COOP_SAVE_PATH( "campaign" ), true ))
++	{
++		FS_Delete( COOP_SAVE_PATH( "previous" ));
++		FS_Rename( COOP_SAVE_PATH( "campaign" ), COOP_SAVE_PATH( "previous" ));
++	}
++
++	SaveBuildComment( comment, sizeof( comment ));
++	SaveGameSlot( "campaign", comment, true );
++}
++
++/*
++=============
++SV_CoopLoad_f
++
++coop_continue [previous]: to the last checkpoint, in a running game or on another day
++=============
++*/
++static void SV_CoopLoad_f( void )
++{
++	const char	*path = !Q_stricmp( Cmd_Argv( 1 ), "previous" ) ? COOP_SAVE_PATH( "previous" ) : COOP_SAVE_PATH( "campaign" );
++	qboolean		validload = false;
++	GAME_HEADER	gameHeader;
++	file_t		*pFile;
++
++	if( !FS_FileExists( path, true ))
++	{
++		Con_Printf( S_ERROR "there is no co-op campaign to continue\n" );
++		return;
++	}
++
++	if( sv_maxclients.value < 2.0f )
++		Cvar_FullSet( "maxplayers", "4", FCVAR_LATCH );
++	Cvar_SetValue( "deathmatch", 0 );
++	Cvar_SetValue( "coop", 1 );
++
++	// a game with another number of slots has to end first: it would take the extracted level states with it
++	if( svs.maxclients && svs.maxclients != (int)sv_maxclients.value )
++		SV_Shutdown( "Server was killed due to maxclients change\n" );
++
++	if( !SV_InitGame( false ))
++		return;
++
++	svs.initialized = true;
++
++	if(( pFile = FS_Open( path, "rb", true )) != NULL )
++	{
++		SV_ClearGameState();
++
++		if( SaveReadHeader( pFile, &gameHeader ))
++			validload = DirectoryExtract( pFile, gameHeader.mapCount );
++		FS_Close( pFile );
++	}
++
++	if( !validload || !FBitSet( SV_MapIsValid( gameHeader.mapName, NULL ), MAP_IS_EXIST ))
++	{
++		Con_Printf( S_ERROR "Couldn't load %s\n", path );
++		return;
++	}
++
++	Con_Printf( "Continuing the co-op campaign on %s\n", gameHeader.mapName );
++	COM_LoadGame( gameHeader.mapName );
++}
++
++void SV_InitCoopCommands( void )
++{
++	Cmd_AddRestrictedCommand( "coop_changelevel", SV_CoopChangeLevel_f, "co-op: smooth level change (used by the game)" );
++	Cmd_AddRestrictedCommand( "coop_save", SV_CoopSave_f, "co-op: write the checkpoint (used by the game)" );
++	Cmd_AddRestrictedCommand( "coop_continue", SV_CoopLoad_f, "continue the co-op campaign from the last checkpoint" );
+ }
+ 
+ /*
+@@ -2182,6 +2395,7 @@
+ 		if( !LoadGameState( level, true ))
+ 			SV_SpawnEntities( level );
+ 		LoadAdjacentEnts( oldlevel, startspot );
++		SV_CoopStartWaiting();
+ 
+ 		if( sv_newunit.value )
+ 			ClearSaveDir();
+@@ -2315,7 +2529,7 @@
+ #endif // XASH_DEDICATED
+ 
+ 	SaveBuildComment( comment, sizeof( comment ));
+-	return SaveGameSlot( savename, comment );
++	return SaveGameSlot( savename, comment, false );
+ }
+ 
+ static int SV_CompareFileTime( int ft1, int ft2 )

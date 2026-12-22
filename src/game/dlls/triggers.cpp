@@ -777,6 +777,17 @@ void CTriggerCDAudio::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TY
 
 void PlayCDTrack( int iTrack )
 {
+	if ( g_pGameRules->IsCoOp() )
+	{
+		for ( int i = 1; i <= gpGlobals->maxClients && iTrack >= -1 && iTrack <= 30; i++ )
+		{
+			CBaseEntity *pPlayer = UTIL_PlayerByIndex( i );
+			if ( pPlayer && ( pPlayer->pev->flags & FL_CLIENT ) )
+				CLIENT_COMMAND( pPlayer->edict(), iTrack == -1 ? "cd pause\n" : UTIL_VarArgs( "cd play %3d\n", iTrack ) );
+		}
+		return;
+	}
+
 	edict_t *pClient;
 	
 	// manually find the single player. 
@@ -858,16 +869,14 @@ void CTargetCDAudio::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYP
 // only plays for ONE client, so only use in single play!
 void CTargetCDAudio::Think( void )
 {
-	edict_t *pClient;
-	
-	// manually find the single player. 
-	pClient = g_engfuncs.pfnPEntityOfEntIndex( 1 );
-	
-	// Can't play if the client is not connected!
-	if ( !pClient )
-		return;
+	CBaseEntity *pNearest = UTIL_NearestPlayer( pev->origin );
 	
 	pev->nextthink = gpGlobals->time + 0.5;
+
+	// Can't play if the client is not connected!
+	if ( !pNearest )
+		return;
+	edict_t *pClient = pNearest->edict();
 
 	if ( (pClient->v.origin - pev->origin).Length() <= pev->scale )
 		Play();
@@ -1534,6 +1543,11 @@ edict_t *CChangeLevel :: FindLandmark( const char *pLandmarkName )
 }
 
 
+edict_t *CChangeLevel_FindLandmark( const char *pszName )
+{
+	return CChangeLevel::FindLandmark( pszName );
+}
+
 //=========================================================
 // CChangeLevel :: Use - allows level transitions to be 
 // triggered by buttons, etc.
@@ -1565,6 +1579,16 @@ void CChangeLevel :: ChangeLevelNow( CBaseEntity *pActivator )
 	CBaseEntity *pPlayer = UTIL_EventPlayer( pActivator );
 	if ( !pPlayer )
 		return;
+	if ( g_pGameRules->IsCoOp() && !InTransitionVolume( pPlayer, m_szLandmarkName ) )
+	{
+		// a teammate may be in the right place
+		CBasePlayer *pOther = NULL;
+		while ( ( pOther = UTIL_NextEventPlayer( pOther, NULL ) ) != NULL )
+		{
+			if ( InTransitionVolume( pOther, m_szLandmarkName ) )
+				pPlayer = pOther;
+		}
+	}
 	if ( !InTransitionVolume( pPlayer, m_szLandmarkName ) )
 	{
 		ALERT( at_aiconsole, "Player isn't in the transition volume %s, aborting\n", m_szLandmarkName );
@@ -1601,8 +1625,10 @@ void CChangeLevel :: ChangeLevelNow( CBaseEntity *pActivator )
 	}
 //	ALERT( at_console, "Level touches %d levels\n", ChangeList( levels, 16 ) );
 	ALERT( at_console, "CHANGE LEVEL: %s %s\n", st_szNextMap, st_szNextSpot );
-	CoopSaveLoadouts( st_szNextMap );
-	CHANGE_LEVEL( st_szNextMap, st_szNextSpot );
+	if ( g_pGameRules->IsCoOp() )
+		CoopChangeLevel( st_szNextMap, st_szNextSpot, pPlayer );
+	else
+		CHANGE_LEVEL( st_szNextMap, st_szNextSpot );
 }
 
 //
@@ -1615,6 +1641,9 @@ void CChangeLevel :: TouchChangeLevel( CBaseEntity *pOther )
 		pOther = ((CVehicleTank *)pOther)->m_pPlayer;
 
 	if (!FClassnameIs(pOther->pev, "player"))
+		return;
+
+	if ( CoopSpawnedInExit( pOther, this ) )
 		return;
 
 	ChangeLevelNow( pOther );
@@ -2049,19 +2078,14 @@ void CGunmanTriggerTeleport :: Spawn( void )
 
 void CGunmanTriggerTeleport :: TeleportUse( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value )
 {
-	edict_t *pentPlayer = g_engfuncs.pfnPEntityOfEntIndex( 1 );
-
-	if ( !FNullEnt( pentPlayer ) )
+	// not the activator: in single player always entity 1, as in the original
+	for ( CBasePlayer *pPlayer = UTIL_NextEventPlayer( NULL, NULL ); pPlayer; pPlayer = UTIL_NextEventPlayer( pPlayer, NULL ) )
 	{
-		CBaseEntity *pPlayer = CBaseEntity::Instance( pentPlayer );
-
-		if ( pPlayer )
-		{
-			pPlayer->pev->flags &= ~FL_ONGROUND;
-			UTIL_SetOrigin( pPlayer->pev, pev->origin );
-			pPlayer->pev->velocity = pPlayer->pev->basevelocity = g_vecZero;
-		}
+		pPlayer->pev->flags &= ~FL_ONGROUND;
+		UTIL_SetOrigin( pPlayer->pev, pev->origin );
+		pPlayer->pev->velocity = pPlayer->pev->basevelocity = g_vecZero;
 	}
+	CoopTeamMoved( pev->origin );
 }
 
 
@@ -2165,7 +2189,10 @@ void CTriggerSave::SaveTouch( CBaseEntity *pOther )
     
 	SetTouch( NULL );
 	UTIL_Remove( this );
-	SERVER_COMMAND( "autosave\n" );
+	if ( g_pGameRules->IsCoOp() )
+		CoopCheckpoint( pOther );
+	else
+		SERVER_COMMAND( "autosave\n" );
 }
 
 #define SF_ENDSECTION_USEONLY		0x0001
@@ -2400,7 +2427,7 @@ void CTriggerCamera::Spawn( void )
 {
 	if ( m_iOverRideHack == 2 )
 	{
-		if (m_hPlayer->IsAlive( ))
+		if (m_hPlayer != NULL && m_hPlayer->IsAlive( ))
 		{
 			SET_VIEW( m_hPlayer->edict(), m_hPlayer->edict() );
 			((CBasePlayer *)((CBaseEntity *)m_hPlayer))->EnableControl(TRUE);
@@ -2511,7 +2538,7 @@ void CTriggerCamera::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYP
 	}
 
 
-	if (FBitSet (pev->spawnflags, SF_CAMERA_PLAYER_TAKECONTROL ) )
+	if ( !g_pGameRules->IsCoOp() && FBitSet (pev->spawnflags, SF_CAMERA_PLAYER_TAKECONTROL ) )
 	{
 		((CBasePlayer *)pActivator)->EnableControl(FALSE);
 	}
@@ -2552,9 +2579,15 @@ void CTriggerCamera::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYP
 		pev->velocity = Vector( 0, 0, 0 );
 	}
 
-	SET_VIEW( pActivator->edict(), edict() );
-
 	SET_MODEL(ENT(pev), STRING(pActivator->pev->model) );
+
+	if ( g_pGameRules->IsCoOp() )
+	{
+		CoopCameraStart( this );
+		CoopCameraShow( this, FBitSet( pev->spawnflags, SF_CAMERA_PLAYER_TAKECONTROL ) );
+	}
+	else
+		SET_VIEW( pActivator->edict(), edict() );
 
 	// follow the player down
 	SetThink(&CTriggerCamera::FollowTarget);
@@ -2576,6 +2609,24 @@ void CTriggerCamera::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYP
 
 void CTriggerCamera::FollowTarget( )
 {
+	if ( g_pGameRules->IsCoOp() )
+	{
+		// the player who started it may leave, and others may join or respawn meanwhile
+		if (m_hPlayer == NULL || !m_hPlayer->IsAlive( ))
+		{
+			CBaseEntity *pPlayer = UTIL_EventPlayer( NULL );
+			if ( FBitSet( pev->spawnflags, SF_CAMERA_PLAYER_TARGET ) )
+				m_hTarget = pPlayer;
+			m_hPlayer = pPlayer;
+		}
+		if (m_hPlayer == NULL)
+		{
+			pev->nextthink = gpGlobals->time + 0.1;
+			return;
+		}
+		CoopCameraShow( this, FBitSet( pev->spawnflags, SF_CAMERA_PLAYER_TAKECONTROL ) );
+	}
+
 	if (m_hPlayer == NULL)
 		return;
 
@@ -2583,7 +2634,9 @@ void CTriggerCamera::FollowTarget( )
 	{
 		if (m_hTarget == NULL || m_flReturnTime < gpGlobals->time)
 		{
-			if (m_hPlayer->IsAlive( ))
+			if ( g_pGameRules->IsCoOp() )
+				CoopCameraEnd();
+			else if (m_hPlayer->IsAlive( ))
 			{
 				SET_VIEW( m_hPlayer->edict(), m_hPlayer->edict() );
 				((CBasePlayer *)((CBaseEntity *)m_hPlayer))->EnableControl(TRUE);

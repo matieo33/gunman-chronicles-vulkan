@@ -257,7 +257,7 @@ void Host_Say( edict_t *pEntity, int teamonly )
 // make sure the text has content
 	for ( char *pc = p; pc != NULL && *pc != 0; pc++ )
 	{
-		if ( isprint( *pc ) && !isspace( *pc ) )
+		if ( (unsigned char)*pc >= 0x80 || ( isprint( *pc ) && !isspace( *pc ) ) )
 		{
 			pc = NULL;	// we've found an alphanumeric character,  so text is valid
 			break;
@@ -274,7 +274,12 @@ void Host_Say( edict_t *pEntity, int teamonly )
 
 	j = sizeof(text) - 2 - strlen(text);  // -2 for /n and null terminator
 	if ( (int)strlen(p) > j )
+	{
+		// not in the middle of a UTF-8 character
+		while ( j > 0 && ( p[j] & 0xC0 ) == 0x80 )
+			j--;
 		p[j] = 0;
+	}
 
 	strcat( text, p );
 	strcat( text, "\n" );
@@ -539,6 +544,8 @@ void StartFrame( void )
 {
 	if ( g_pGameRules )
 		g_pGameRules->Think();
+
+	LagCompRecord();
 
 	if ( g_fGameOver )
 		return;
@@ -1496,6 +1503,7 @@ void CmdStart( const edict_t *player, const struct usercmd_s *cmd, unsigned int 
 	}
 
 	pl->random_seed = random_seed;
+	LagCompSetLerp( pl, cmd->lerp_msec );
 }
 
 /*
@@ -1622,6 +1630,8 @@ AllowLagCompensation
 
  The game .dll should return 1 if lag compensation should be allowed ( could also just set
   the sv_unlag cvar.
+ Gunman: the engine only moves players back, who are no targets in co-op. Monsters: coop_lagcomp.cpp.
+
  Most games right now should return 0, until client-side weapon prediction code is written
   and tested for them ( note you can predict weapons, but not do lag compensation, too, 
   if you want.

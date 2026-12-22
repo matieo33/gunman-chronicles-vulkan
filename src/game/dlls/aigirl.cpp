@@ -21,6 +21,7 @@
 #include "extdll.h"
 #include "util.h"
 #include "cbase.h"
+#include	"gamerules.h"
 #include "monsters.h"
 #include "schedule.h"
 #include "weapons.h"
@@ -159,7 +160,7 @@ void CAIGirl :: StartTask( Task_t *pTask )
 	case TASK_WAIT:
 		if (m_hPlayer == NULL)
 		{
-			m_hPlayer = UTIL_FindEntityByClassname( NULL, "player" );
+			m_hPlayer = UTIL_NearestPlayer( pev->origin );
 		}
 		break;
 	}

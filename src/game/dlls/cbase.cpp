@@ -276,6 +276,8 @@ void DispatchSave( edict_t *pent, SAVERESTOREDATA *pSaveData )
 
 		if ( pEntity->ObjectCaps() & FCAP_DONT_SAVE )
 			return;
+		if ( CoopIsPlayersEntity( pEntity ) )
+			return;
 
 		// These don't use ltime & nextthink as times really, but we'll fudge around it.
 		if ( pEntity->pev->movetype == MOVETYPE_PUSH )

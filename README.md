@@ -13,7 +13,7 @@ effects, optional ray tracing, the CD soundtrack, tank spawning and modern key b
 | Vulkan, raster mode | Playable. The recommended way to play |
 | OpenGL with the Remake's effects | Runs; not play tested |
 | Vulkan ray tracing | Experimental, off by default |
-| Co-op campaign | [First step](docs/architecture/GAME_SERVER.md#co-op); not playable from start to end; briefly play tested on one PC |
+| Co-op campaign | [Whole route loads and saves](docs/architecture/GAME_SERVER.md#co-op) with two scripted players on one PC; not yet played through by people |
 | Linux | Never tested |
 
 No full playthrough has been done. More: [overview](docs/project/OVERVIEW.md), [known issues](docs/project/KNOWN_ISSUES.md),

@@ -1,0 +1,264 @@
+--- a/3rdparty/mainui/menus/Multiplayer.cpp
++++ b/3rdparty/mainui/menus/Multiplayer.cpp
+@@ -25,6 +25,8 @@
+ #include "PlayerIntroduceDialog.h"
+ 
+ #define ART_BANNER			"gfx/shell/head_multi"
++
++void UI_Coop_Menu( void );
+ 
+ class CMenuMultiplayer : public CMenuFramework
+ {
+@@ -60,6 +62,7 @@
+ 	banner.SetPicture( ART_BANNER );
+ 	AddItem( banner );
+ 
++	AddButton( L( "Co-op campaign" ), L( "Play the campaign together: host it, continue it or join" ), PC_CREATE_GAME, UI_Coop_Menu, QMF_NOTIFY );
+ 	AddButton( L( "Internet game" ), L( "View list of a game internet servers and join the one of your choice" ), PC_INET_GAME, UI_InternetGames_Menu, QMF_NOTIFY );
+ 	// AddButton( L( "Spectate game" ), L( "Spectate internet games" ), PC_SPECTATE_GAMES, NoopCb, QMF_GRAYED | QMF_NOTIFY );
+ 	AddButton( L( "LAN game" ), L( "Set up the game on the local area network" ), PC_LAN_GAME, UI_LanGame_Menu, QMF_NOTIFY );
+--- /dev/null
++++ b/3rdparty/mainui/menus/CoopCampaign.cpp
+@@ -0,0 +1,242 @@
++/*
++Co-op campaign: host a new one or continue the last, with its options, or join someone's by address.
++The options are kept in archived ui_coop_* cvars; the server's own coop_* cvars exist only once a game runs.
++*/
++
++#include "Framework.h"
++#include "Bitmap.h"
++#include "PicButton.h"
++#include "CheckBox.h"
++#include "SpinControl.h"
++#include "Field.h"
++#include "Action.h"
++#include "YesNoMessageBox.h"
++#include "StringArrayModel.h"
++#include "PlayerIntroduceDialog.h"
++
++#define ART_BANNER	"gfx/shell/head_multi"
++#define CHECKPOINT	"save/campaign.coop"
++
++static const struct
++{
++	const char *cvar, *server, *value;
++} g_CoopOptions[] =
++{
++{ "ui_coop_respawn", "coop_respawn", "1" },
++{ "ui_coop_respawn_delay", "coop_respawn_delay", "0" },
++{ "ui_coop_respawn_limit", "coop_respawn_limit", "0" },
++{ "ui_coop_drop_weapon", "coop_drop_weapon", "0" },
++{ "ui_coop_monster_health", "coop_monster_health", "0.5" },
++};
++
++static const char *g_ChapterMaps[] = { "city1a", "mayan0a", "mayan4", "rust1", "rust6a", "west1", "west5b", "rebar0a", "rebar3b" };
++
++class CMenuCoop : public CMenuFramework
++{
++public:
++	CMenuCoop() : CMenuFramework( "CMenuCoop" ) { }
++	void Show() override;
++
++private:
++	void _Init() override;
++	void _VidInit() override;
++	void Think() override;
++	void Start( const char *command );
++	void AskNew();
++	void StartNew();
++	void Continue();
++	void Join();
++
++	CMenuPicButton *continueButton;
++	CMenuAction hostTitle, joinTitle, hostNote;
++	CMenuSpinControl chapter, delay, limit, health;
++	CMenuCheckBox respawn, dropWeapon;
++	CMenuField address;
++	CMenuYesNoMessageBox newDialog;
++};
++
++void UI_Coop_RegisterCvars( void )
++{
++	for( const auto &option : g_CoopOptions )
++		EngFuncs::CvarRegister( option.cvar, option.value, FCVAR_ARCHIVE );
++	EngFuncs::CvarRegister( "ui_coop_address", "", FCVAR_ARCHIVE );
++}
++
++static void WriteOption( CMenuBaseItem *pSelf, void *pExtra )
++{
++	( (CMenuEditable *)pSelf )->WriteCvar();
++}
++
++void CMenuCoop::Show()
++{
++	CMenuFramework::Show();
++
++	if( !UI::Names::CheckIsNameValid( EngFuncs::GetCvarString( "name" )))
++		UI_PlayerIntroduceDialog_Show( this );
++}
++
++void CMenuCoop::Start( const char *command )
++{
++	for( const auto &option : g_CoopOptions )
++		EngFuncs::CvarSetString( option.server, EngFuncs::GetCvarString( option.cvar ));
++	EngFuncs::CvarSetValue( "deathmatch", 0.0f );
++	EngFuncs::CvarSetValue( "teamplay", 0.0f );
++	EngFuncs::CvarSetValue( "coop", 1.0f );
++	EngFuncs::PlayBackgroundTrack( NULL, NULL );
++
++	// the waits let a running server shut down first, as in CreateGame.cpp
++	EngFuncs::ClientCmdF( false, "disconnect;menu_connectionprogress localserver;wait;wait;wait;maxplayers 4;latch;%s\n", command );
++}
++
++void CMenuCoop::StartNew()
++{
++	char command[64];
++	snprintf( command, sizeof( command ), "map %s", g_ChapterMaps[bound( 0, (int)chapter.GetCurrentValue(), (int)V_ARRAYSIZE( g_ChapterMaps ) - 1 )] );
++	Start( command );
++}
++
++void CMenuCoop::AskNew()
++{
++	if( EngFuncs::FileExists( CHECKPOINT ))
++		newDialog.Show();
++	else StartNew();
++}
++
++void CMenuCoop::Continue()
++{
++	Start( "coop_continue" );
++}
++
++void CMenuCoop::Join()
++{
++	address.WriteCvar();
++
++	// only what an address or a name consists of: this becomes a console command
++	const char *host = address.GetBuffer();
++	if( !host[0] || strspn( host, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-:[]" ) != strlen( host ))
++	{
++		UI_ShowMessageBox( L( "Type the address of the host first, for example 192.168.1.20" ));
++		return;
++	}
++	EngFuncs::ClientCmdF( false, "connect \"%s\"\n", host );
++}
++
++void CMenuCoop::Think()
++{
++	const bool grayed = !respawn.bChecked;
++	if( grayed != !!FBitSet( delay.iFlags, QMF_GRAYED ))
++	{
++		delay.SetGrayed( grayed );
++		limit.SetGrayed( grayed );
++	}
++	CMenuFramework::Think();
++}
++
++void CMenuCoop::_VidInit()
++{
++	continueButton->SetGrayed( !EngFuncs::FileExists( CHECKPOINT ));
++}
++
++void CMenuCoop::_Init()
++{
++	static const char *chapterStr[] =
++	{
++		L( "The beginning" ), L( "Landing zone" ), L( "The General returns" ), L( "Ferrin moon" ), L( "Pumping station" ),
++		L( "Icnus crash site" ), L( "Icnus motor pool" ), L( "The facility" ), L( "The descent" )
++	};
++	static CStringArrayModel chapterModel( chapterStr, V_ARRAYSIZE( chapterStr ));
++
++	banner.SetPicture( ART_BANNER );
++	AddItem( banner );
++
++	AddButton( L( "New campaign" ), L( "Host a campaign from the chosen chapter" ), PC_NEW_GAME, VoidCb( &CMenuCoop::AskNew ));
++	continueButton = AddButton( L( "Continue" ), L( "Host the last campaign from its checkpoint, with everyone's weapons" ), PC_LOAD_GAME, VoidCb( &CMenuCoop::Continue ));
++	AddButton( L( "Join" ), L( "Join the game at the address on the right" ), PC_JOIN_GAME, VoidCb( &CMenuCoop::Join ));
++	AddButton( L( "Done" ), L( "Go back to the previous menu" ), PC_DONE, VoidCb( &CMenuCoop::Hide ));
++
++	const int x = 350, x2 = 690, step = 80;
++	int y = 180;
++
++	hostTitle.szName = L( "Host" );
++	hostTitle.SetRect( x, y, 560, 32 );
++	hostTitle.iFlags |= QMF_INACTIVE;
++	hostTitle.SetCharSize( QM_BIGFONT );
++	AddItem( hostTitle );
++	y += 74;
++
++	chapter.szName = L( "New campaign starts at" );
++	chapter.Setup( &chapterModel );
++	chapter.SetRect( x, y, 280, 32 );
++	chapter.SetCharSize( QM_SMALLFONT );
++	chapter.SetCurrentValue( 0.0f );
++	AddItem( chapter );
++
++	health.szName = L( "Tougher monsters per player" );
++	health.Setup( 0.0f, 2.0f, 0.25f );
++	health.SetDisplayPrecision( 2 );
++	health.SetRect( x2, y, 240, 32 );
++	health.SetCharSize( QM_SMALLFONT );
++	health.LinkCvar( "ui_coop_monster_health" );
++	health.onChanged = WriteOption;
++	AddItem( health );
++	y += step;
++
++	delay.szName = L( "Seconds before respawning" );
++	delay.Setup( 0.0f, 60.0f, 5.0f );
++	delay.SetDisplayPrecision( 0 );
++	delay.SetRect( x, y, 280, 32 );
++	delay.SetCharSize( QM_SMALLFONT );
++	delay.LinkCvar( "ui_coop_respawn_delay" );
++	delay.onChanged = WriteOption;
++	AddItem( delay );
++
++	limit.szName = L( "Respawns per level (0: no limit)" );
++	limit.Setup( 0.0f, 20.0f, 1.0f );
++	limit.SetDisplayPrecision( 0 );
++	limit.SetRect( x2, y, 240, 32 );
++	limit.SetCharSize( QM_SMALLFONT );
++	limit.LinkCvar( "ui_coop_respawn_limit" );
++	limit.onChanged = WriteOption;
++	AddItem( limit );
++	y += 50;
++
++	respawn.szName = L( "Respawn in the level" );
++	respawn.SetCoord( x, y );
++	respawn.LinkCvar( "ui_coop_respawn" );
++	respawn.onChanged = WriteOption;
++	AddItem( respawn );
++
++	dropWeapon.szName = L( "Lose a weapon on death" );
++	dropWeapon.SetCoord( x2, y );
++	dropWeapon.LinkCvar( "ui_coop_drop_weapon" );
++	dropWeapon.onChanged = WriteOption;
++	AddItem( dropWeapon );
++	y += 56;
++
++	hostNote.szName = L( "Internet: open UDP port 27015 on the host's router." );
++	hostNote.SetRect( x, y, 640, 30 );
++	hostNote.iFlags |= QMF_INACTIVE;
++	hostNote.colorBase = uiColorHelp;
++	hostNote.SetCharSize( QM_SMALLFONT );
++	AddItem( hostNote );
++	y += 50;
++
++	joinTitle.szName = L( "Join" );
++	joinTitle.SetRect( x, y, 560, 32 );
++	joinTitle.iFlags |= QMF_INACTIVE;
++	joinTitle.SetCharSize( QM_BIGFONT );
++	AddItem( joinTitle );
++	y += 74;
++
++	address.szName = L( "Address of the host" );
++	address.iMaxLength = 63;
++	address.SetRect( x, y, 400, 32 );
++	address.LinkCvar( "ui_coop_address" );
++	AddItem( address );
++
++	newDialog.SetMessage( L( "Start a new campaign? The one you can continue now is replaced at the first checkpoint." ));
++	newDialog.onPositive = VoidCb( &CMenuCoop::StartNew );
++	newDialog.Link( this );
++}
++
++ADD_MENU( menu_coop, CMenuCoop, UI_Coop_Menu );

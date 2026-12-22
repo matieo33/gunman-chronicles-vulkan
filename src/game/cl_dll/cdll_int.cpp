@@ -255,4 +255,14 @@ Called by engine every frame that client .dll is loaded
 void DLLEXPORT HUD_Frame( double time )
 {
 	ServersThink( time );
+
+	// Co-op: tells the server who comes back. Not in HUD_Init, the config file may not have been read then.
+	static bool bDone = false;	// once: the console may take a while to run it
+	if ( !bDone && gEngfuncs.pfnGetCvarString( "coop_id" )[0] == 0 )
+	{
+		char szCommand[64];
+		sprintf( szCommand, "coop_id %08x%08x\nhost_writeconfig\n", (int)gEngfuncs.pfnRandomLong( 0, 0x7fffffff ), (int)gEngfuncs.pfnRandomLong( 0, 0x7fffffff ) );
+		gEngfuncs.pfnClientCmd( szCommand );
+		bDone = true;
+	}
 }

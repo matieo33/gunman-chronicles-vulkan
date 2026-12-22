@@ -19,6 +19,7 @@
 #include "extdll.h"
 #include "util.h"
 #include "cbase.h"
+#include	"gamerules.h"
 #include "monsters.h"
 #include "animation.h"
 #include "scripted.h"
@@ -1345,7 +1346,7 @@ case TASK_GET_PATH_TO_BESTSCENT:
 		{
 			if ( m_hTargetEnt != NULL )
 			{
-				CBaseEntity *pPlayer = UTIL_FindEntityByClassname( NULL, "player" );
+				CBaseEntity *pPlayer = UTIL_NearestPlayer( pev->origin );
 				if ( pPlayer )
 					pev->ideal_yaw = UTIL_VecToYaw( pPlayer->pev->origin - pev->origin );
 			}

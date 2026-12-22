@@ -180,16 +180,20 @@ coop_respawn_delay 0
 coop_respawn_limit 0
 // 1: a player who dies loses a weapon. It stays on the ground for anyone who does not have it.
 coop_drop_weapon 0
+// How much more monsters withstand for every player after the first. 0.5: half as much again.
+coop_monster_health 0.5
 "@ -Encoding ASCII
 }
 # -log server: a log of its own, so that a game can run from the same folder. server.cfg of the game is for deathmatch.
 @"
 @echo off
 cd /d "%~dp0"
-rem Dedicated co-op server. Another map: play_server.bat rust2a. Settings: rewolf\coop.cfg. Players: connect <address of this PC>
+rem Dedicated co-op server. Another map: play_server.bat rust2a. From the last checkpoint: play_server.bat continue. Settings: rewolf\coop.cfg. Players: connect <address of this PC>
 set COOPMAP=%~1
-if "%COOPMAP%"=="" set COOPMAP=rust1
-xash3d.exe -dedicated -rodir "$gameArg" -game rewolf -dev 1 -log server +servercfgfile coop.cfg +exec coop.cfg +map %COOPMAP%
+if "%COOPMAP%"=="" set COOPMAP=city1a
+set COOPSTART=+map %COOPMAP%
+if /i "%COOPMAP%"=="continue" set COOPSTART=+coop_continue
+xash3d.exe -dedicated -rodir "$gameArg" -game rewolf -dev 1 -log server +servercfgfile coop.cfg +exec coop.cfg %COOPSTART%
 "@ | Set-Content "$RunDir\play_server.bat" -Encoding Oem
 Write-Host "Staged $RunDir  (game data: $GameDir read-only)"
 Get-ChildItem "$rw\dlls","$rw\cl_dlls" | ForEach-Object { Write-Host ("  {0}  {1:N0} bytes" -f $_.FullName, $_.Length) }

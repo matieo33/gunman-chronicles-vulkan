@@ -379,6 +379,7 @@ public:
 	virtual void Think( void );
 	virtual void PlayerThink( CBasePlayer *pPlayer );
 	virtual void PlayerSpawn( CBasePlayer *pPlayer );
+	virtual edict_t *GetPlayerSpawnSpot( CBasePlayer *pPlayer );
 	virtual void PlayerKilled( CBasePlayer *pVictim, entvars_t *pKiller, entvars_t *pInflictor );
 	virtual BOOL FPlayerCanRespawn( CBasePlayer *pPlayer );
 
@@ -387,6 +388,28 @@ public:
 };
 
 CBaseEntity *UTIL_EventPlayer( CBaseEntity *pActivator );
+CBaseEntity *UTIL_NearestPlayer( const Vector &vecFrom );
+CBasePlayer *UTIL_NextEventPlayer( CBasePlayer *pPrevious, CBaseEntity *pActivator );
 void CoopSaveLoadouts( const char *pszNextMap );
+void CoopChangeLevel( const char *pszMap, const char *pszLandmark, CBaseEntity *pPlayer );
+void CoopCheckpoint( CBaseEntity *pPlayer );
+void CoopRestartLevel( void );
+BOOL CoopSpawnedInExit( CBaseEntity *pPlayer, CBaseEntity *pExit );
+void CoopTeamMoved( const Vector &vecSpot );
+BOOL CoopIsPlayersEntity( CBaseEntity *pEntity );
+void CoopSaveCampaign( class CSave &save );
+void CoopRestoreCampaign( class CRestore &restore );
+void CoopCameraShow( CBaseEntity *pCamera, BOOL fTakeControl );
+void CoopItemsChanged( void );
+void CoopCameraStart( CBaseEntity *pCamera );
+void CoopCameraEnd( void );
+float CoopMonsterDamage( CBaseEntity *pMonster, entvars_t *pevAttacker, float flDamage );
+
+// coop_lagcomp.cpp
+void LagCompReset( void );
+void LagCompRecord( void );
+void LagCompSetLerp( CBasePlayer *pPlayer, int iMsec );
+void LagCompBegin( CBasePlayer *pPlayer );
+void LagCompEnd( void );
 
 extern DLL_GLOBAL CGameRules*	g_pGameRules;

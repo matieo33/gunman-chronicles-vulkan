@@ -22,6 +22,7 @@
 #include "extdll.h"
 #include "util.h"
 #include "cbase.h"
+#include	"gamerules.h"
 #include "monsters.h"
 #include "schedule.h"
 
@@ -248,11 +249,7 @@ void CCricket::RunAI( void )
 	if ( gpGlobals->time < m_flNextHopTime )
 		return;
 
-	edict_t *pentPlayer = INDEXENT( 1 );
-	if ( FNullEnt( pentPlayer ) )
-		return;
-
-	CBaseEntity *pPlayer = CBaseEntity::Instance( pentPlayer );
+	CBaseEntity *pPlayer = UTIL_NearestPlayer( pev->origin );
 	if ( !pPlayer )
 		return;
 
@@ -403,11 +400,7 @@ Schedule_t *CCricket::GetScheduleOfType( int Type )
 	case SCHED_FAIL:
 		{
 			// hop toward the player, turning 30 degrees too far
-			edict_t *pentPlayer = INDEXENT( 1 );
-			if ( FNullEnt( pentPlayer ) )
-				return CBaseMonster::GetScheduleOfType( SCHED_FAIL );
-
-			CBaseEntity *pPlayer = CBaseEntity::Instance( pentPlayer );
+			CBaseEntity *pPlayer = UTIL_NearestPlayer( pev->origin );
 			if ( !pPlayer )
 				return CBaseMonster::GetScheduleOfType( SCHED_FAIL );
 

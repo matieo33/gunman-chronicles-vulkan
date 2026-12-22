@@ -20,6 +20,7 @@
 #include "extdll.h"
 #include "util.h"
 #include "cbase.h"
+#include	"gamerules.h"
 #include "monsters.h"
 #include "effects.h"
 
@@ -298,7 +299,7 @@ void CRustCamera::RunAI( void )
 
 	if ( vecTarget == g_vecZero )
 	{
-		CBaseEntity *pPlayer = CBaseEntity::Instance( INDEXENT( 1 ) );
+		CBaseEntity *pPlayer = UTIL_NearestPlayer( pev->origin );
 		if ( pPlayer )
 			vecTarget = pPlayer->BodyTarget( pev->origin );
 	}

@@ -264,7 +264,7 @@ void CVehicleTank::BuildVehicleThink( void )
 		}
 		else
 		{
-			m_pPlayer = (CBasePlayer *)UTIL_FindEntityByClassname( NULL, "player" );
+			m_pPlayer = g_pGameRules->IsCoOp() ? NULL : (CBasePlayer *)UTIL_FindEntityByClassname( NULL, "player" );
 			if ( m_pPlayer )
 			{
 				m_pPlayer->m_pVehicle = this;
@@ -329,6 +329,19 @@ void CVehicleTank::WithPlayerThink( void )
 	int iState = 1;
 
 	pev->nextthink = gpGlobals->time;
+
+	// Co-op: the driver left the game, or the map was restored without players
+	if ( !m_pPlayer || !( m_pPlayer->pev->flags & FL_CLIENT ) || m_pPlayer->m_pVehicle != this )
+	{
+		m_pPlayer = NULL;
+		m_iTankMsgs = 0;
+		m_flSpeed = 0;
+		SetVelocity( g_vecZero );
+		SetAvelocity( g_vecZero );
+		SetUse(&CVehicleTank::UseVehicle);
+		SetThink(&CVehicleTank::WithoutPlayerThink);
+		return;
+	}
 
 	if ( m_bStopOnThink == TRUE )
 	{

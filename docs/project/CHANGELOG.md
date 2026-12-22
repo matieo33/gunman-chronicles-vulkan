@@ -3,6 +3,20 @@
 Work before 2026-12-21 (Git history starts that day) is summarised from the archived
 [PLAN.md](../archive/PLAN.md), which has the full reasoning for each fix.
 
+## 2026-12-22: co-op campaign, whole route
+
+Details: [game server](../architecture/GAME_SERVER.md#co-op).
+
+- Level changes in co-op keep doors, monsters and story progress, and the team arrives at the exit it left through instead of the map's start.
+- The opening train keeps going; whoever loads later, joins or respawns there lands on it.
+- Checkpoints: a campaign can be continued on another day, a lost level restarts from the last one, and a player who rejoins gets their gear back.
+- Cutscenes, item scripts, teleports and messages now act on the whole team. The tank comes along to the next level.
+- Lag compensation for shots at monsters. Monsters withstand more with more players.
+- Menu page Multiplayer > Co-op campaign. A warning when players have different builds. `play_server.bat continue`; its default map is now `city1a`.
+- Vulkan draws the weapons of other players.
+- Chat and console show Polish letters.
+- Existing saves do not load with the new `gunman.dll`.
+
 ## 2026-12-22: co-op campaign, respawn options and dedicated server
 
 - New server options: respawning on or off, a delay, a limit per level, and losing a weapon on death that others can pick up. Dead players watch

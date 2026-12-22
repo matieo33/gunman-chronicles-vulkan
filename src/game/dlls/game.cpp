@@ -33,6 +33,8 @@ cvar_t	coop_respawn		= {"coop_respawn","1", FCVAR_SERVER };		// 0: the dead watc
 cvar_t	coop_respawn_delay	= {"coop_respawn_delay","0", FCVAR_SERVER };	// seconds
 cvar_t	coop_respawn_limit	= {"coop_respawn_limit","0", FCVAR_SERVER };	// per player and level, 0: no limit
 cvar_t	coop_drop_weapon	= {"coop_drop_weapon","0", FCVAR_SERVER };	// 1: lose a weapon on death
+cvar_t	coop_monster_health	= {"coop_monster_health","0.5", FCVAR_SERVER };	// how much more monsters withstand for every player after the first
+cvar_t	coop_unlag			= {"coop_unlag","1", FCVAR_SERVER };		// 1: shots hit monsters where the shooter saw them
 
 // multiplayer server rules
 cvar_t	teamplay	= {"mp_teamplay","0" };
@@ -418,6 +420,8 @@ void GameDLLInit( void )
 	CVAR_REGISTER (&coop_respawn_delay);
 	CVAR_REGISTER (&coop_respawn_limit);
 	CVAR_REGISTER (&coop_drop_weapon);
+	CVAR_REGISTER (&coop_unlag);
+	CVAR_REGISTER (&coop_monster_health);
 
 	CVAR_REGISTER (&teamplay);
 	CVAR_REGISTER (&fraglimit);

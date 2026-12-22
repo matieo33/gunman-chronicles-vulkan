@@ -104,7 +104,26 @@
  	}
  
  	// draw cursor
-@@ -1231,7 +1284,7 @@
+@@ -1188,6 +1241,8 @@
+ 
+ ADD_COMMAND( menu_updatedialog, UI_UpdateDialog_f );
+ 
++void UI_Coop_RegisterCvars( void ); // CoopCampaign.cpp
++
+ /*
+ =================
+ UI_Init
+@@ -1206,6 +1261,9 @@
+ 	// show cl_predict dialog
+ 	EngFuncs::CvarRegister( "menu_mp_firsttime2", "1", FCVAR_ARCHIVE );
+ 
++	// here, not when the page opens: the config file is read in between
++	UI_Coop_RegisterCvars();
++
+ 	for( CMenuEntry *entry = s_pEntries; entry; entry = entry->m_pNext )
+ 	{
+ 		if( entry->m_szCommand && entry->m_pfnShow )
+@@ -1231,7 +1289,7 @@
  	const bool czds = UI_IsCZDS();
  	uiStatic.renderPicbuttonText = ( gMenu.m_gameinfo.flags & GFL_RENDER_PICBUTTON_TEXT ) || czds;
  	uiStatic.hideBanners = czds;

@@ -34,12 +34,16 @@ file (`dlls/hl.def`). Shared struct layouts are checked by `scripts/check_abi.py
 | `ui/07_freevgui_fixes` | freevgui load crash, image loading, seek results |
 | `engine/09_crash_dumps_to_logs` | Crash dumps go to `logs/` |
 | `engine/14_unheard_sounds_continue` | `s_mix.c`: a sound out of earshot runs on silently instead of being dropped |
+| `engine/16_accented_letters` | `cl_font.c`: draws Polish and other Latin letters the game font lacks from their base letter and an accent |
+| `engine/17_coop_transitions` | Co-op: level changes that keep the state of the maps (`coop_changelevel`), checkpoints (`coop_save`, `coop_continue`), the pause until everyone has loaded |
 | `ui/10_mainui_renderer_restart` | Video modes offers to restart when the renderer changes (command `vid_restart_renderer` in `engine/03`) |
 | `ui/12_mainui_no_update` | No "Update" button in the Configuration menu |
 | `ui/13_mainui_4k_font` | Font texture page grows to fit large fonts; 4K crashed without it |
+| `ui/18_mainui_coop` | Page `CoopCampaign.cpp` under Multiplayer |
 | `renderer/vk/05_ref_vk_fixes` | Vulkan: loading screens, late-loaded models, view model depth range, light pool, sky names and custom skies, studio events, staging ring, video textures, gamma, VSync, thumbnails |
 | `renderer/gl/08_ref_gl_effects` | OpenGL: post-processing, world lighting, compute ray tracing, decal and texture guards |
 | `renderer/vk/11_ref_vk_post` | Vulkan: the post-processing and world lighting port, water ripples, underwater fog, water seen from below |
+| `renderer/vk/15_ref_vk_player_weapons` | Vulkan: the weapon model attached to another player |
 
 Renderer patches are kept apart; see [where to add code](../rendering/OVERVIEW.md#where-to-add-or-change-code).
 

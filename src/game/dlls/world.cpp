@@ -476,6 +476,8 @@ void SaveGlobalState( SAVERESTOREDATA *pSaveData )
 {
 	CSave saveHelper( pSaveData );
 	gGlobalState.Save( saveHelper );
+	if ( g_pGameRules && g_pGameRules->IsCoOp() )
+		CoopSaveCampaign( saveHelper );
 }
 
 
@@ -483,6 +485,8 @@ void RestoreGlobalState( SAVERESTOREDATA *pSaveData )
 {
 	CRestore restoreHelper( pSaveData );
 	gGlobalState.Restore( restoreHelper );
+	if ( CVAR_GET_FLOAT( "coop" ) )		// no rules yet. Single player sets it to 0 only after this, but its saves have no such data
+		CoopRestoreCampaign( restoreHelper );
 }
 
 

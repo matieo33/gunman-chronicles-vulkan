@@ -29,6 +29,8 @@ extern cvar_t	coop_respawn;
 extern cvar_t	coop_respawn_delay;
 extern cvar_t	coop_respawn_limit;
 extern cvar_t	coop_drop_weapon;
+extern cvar_t	coop_unlag;
+extern cvar_t	coop_monster_health;
 
 // multiplayer server rules
 extern cvar_t	fraglimit;

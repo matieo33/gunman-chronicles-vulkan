@@ -128,6 +128,7 @@ add_library(gunman_server SHARED
   placeholder_object2.cpp
   # not in the retail DLL
   coop_gamerules.cpp
+  coop_lagcomp.cpp
 )
 set_target_properties(gunman_server PROPERTIES OUTPUT_NAME gunman PREFIX "")
 target_compile_definitions(gunman_server PRIVATE VALVE_DLL)

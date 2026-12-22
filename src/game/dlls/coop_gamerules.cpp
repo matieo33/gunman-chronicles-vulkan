@@ -24,9 +24,12 @@
 #include	"dml.h"
 #include	"dmlgrenade.h"
 #include	"spchemicalgun.h"
+#include	"gunman_build_id.h"
 
 extern int gmsgGameMode;
 extern int gmsgScoreInfo;
+
+edict_t *CChangeLevel_FindLandmark( const char *pszName );	// triggers.cpp
 
 static BOOL IsConnectedPlayer( CBaseEntity *pEntity )
 {
@@ -58,6 +61,50 @@ CBaseEntity *UTIL_EventPlayer( CBaseEntity *pActivator )
 	return pAnyone;
 }
 
+// For monsters that look at "the player". Single player: entity 1, as in the original.
+CBaseEntity *UTIL_NearestPlayer( const Vector &vecFrom )
+{
+	if ( !g_pGameRules->IsCoOp() )
+		return CBaseEntity::Instance( INDEXENT( 1 ) );
+
+	CBaseEntity *pNearest = NULL;
+	float flNearest = 0;
+	for ( int i = 1; i <= gpGlobals->maxClients; i++ )
+	{
+		CBaseEntity *pPlayer = UTIL_PlayerByIndex( i );
+		if ( !IsConnectedPlayer( pPlayer ) || !pPlayer->IsAlive() )
+			continue;
+		float flDistance = ( pPlayer->pev->origin - vecFrom ).Length();
+		if ( !pNearest || flDistance < flNearest )
+		{
+			pNearest = pPlayer;
+			flNearest = flDistance;
+		}
+	}
+	return pNearest ? pNearest : UTIL_EventPlayer( NULL );
+}
+
+// The players that an event for "the player" acts on: everyone who is alive in co-op, else one. Start with NULL.
+CBasePlayer *UTIL_NextEventPlayer( CBasePlayer *pPrevious, CBaseEntity *pActivator )
+{
+	if ( !g_pGameRules->IsCoOp() )
+	{
+		if ( pPrevious )
+			return NULL;
+		if ( pActivator && pActivator->IsPlayer() )
+			return (CBasePlayer *)pActivator;
+		return g_pGameRules->IsDeathmatch() ? NULL : (CBasePlayer *)CBaseEntity::Instance( INDEXENT( 1 ) );
+	}
+
+	for ( int i = pPrevious ? pPrevious->entindex() + 1 : 1; i <= gpGlobals->maxClients; i++ )
+	{
+		CBaseEntity *pPlayer = UTIL_PlayerByIndex( i );
+		if ( IsConnectedPlayer( pPlayer ) && pPlayer->IsAlive() )
+			return (CBasePlayer *)pPlayer;
+	}
+	return NULL;
+}
+
 // Players pass through each other, and through each other's shots.
 // The engine asks this for every trace; player movement is handled in pm_shared.c (PM_IgnorePlayers).
 int ShouldCollide( edict_t *pentTouched, edict_t *pentOther )
@@ -81,7 +128,7 @@ int ShouldCollide( edict_t *pentTouched, edict_t *pentOther )
 //=========================================================
 // Loadouts: what each player carries from one map to the next.
 //
-// The engine starts every map afresh when there is more than one slot, so the DLL, which stays loaded, keeps them.
+// The engine restores the maps, but players connect to every map afresh, so the DLL, which stays loaded, keeps these.
 // The entry loadout is taken when the team leaves a map. It is given back on arrival, and again, with full health, when
 // the new map restarts after a mission failure: its items are back then too.
 // The death loadout is taken when a player dies. The player respawns with it, or takes it to the next map.
@@ -109,7 +156,7 @@ typedef struct
 } loadout_t;
 
 // By player slot. A level change reconnects every client: the engine gives them their old slot, found by address, but a
-// new user id. ClientDisconnected runs only for players who really leave.
+// new user id. ClientDisconnected runs only for players who really leave: see g_Absent.
 static loadout_t g_EntryLoadouts[32];
 static loadout_t g_DeathLoadouts[32];	// only for the current map
 static char g_szLoadoutMap[64];			// the map they are for
@@ -434,6 +481,7 @@ typedef struct
 {
 	float	flDeathTime;
 	int		iRespawns;		// used in this level
+	BOOL	fStayDead;		// was dead on leaving, and is back
 	int		iCountdown;		// the number on the screen
 	EHANDLE	hCamera;		// set while watching
 	EHANDLE	hWatched;
@@ -441,6 +489,523 @@ typedef struct
 
 static deadplayer_t g_Dead[32];		// by player slot, only for the current map
 static float g_flTeamRestart;		// 0: somebody is alive or will be
+
+//=========================================================
+// Players who are not here: they left, or the campaign was continued from the checkpoint file and they have not
+// connected yet. They get back what they had, and stay dead if they were.
+//=========================================================
+typedef struct
+{
+	BOOL	fUsed;
+	char	szId[32];		// "coop_id" of the game folder, made up by the client DLL
+	char	szName[32];
+	loadout_t	entry;
+	// only for the current map:
+	loadout_t	current;	// what they had on leaving, or at death
+	BOOL	fDead;
+	float	flDeathTime;
+	int		iRespawns;
+} absent_t;
+
+static absent_t g_Absent[32];
+
+static void SetIdentity( absent_t *pAbsent, CBasePlayer *pPlayer )
+{
+	char *pszInfo = g_engfuncs.pfnGetInfoKeyBuffer( pPlayer->edict() );
+	memset( pAbsent, 0, sizeof( *pAbsent ) );
+	pAbsent->fUsed = TRUE;
+	strncpy( pAbsent->szId, g_engfuncs.pfnInfoKeyValue( pszInfo, "coop_id" ), sizeof( pAbsent->szId ) - 1 );
+	strncpy( pAbsent->szName, STRING( pPlayer->pev->netname ), sizeof( pAbsent->szName ) - 1 );
+}
+
+static absent_t *FreeAbsent( void )
+{
+	for ( int i = 0; i < ARRAYSIZE( g_Absent ); i++ )
+	{
+		if ( !g_Absent[i].fUsed )
+			return &g_Absent[i];
+	}
+	return &g_Absent[ RANDOM_LONG( 0, ARRAYSIZE( g_Absent ) - 1 ) ];
+}
+
+// The same game folder and name, else the same game folder. A name alone proves nothing.
+static absent_t *FindAbsent( CBasePlayer *pPlayer )
+{
+	absent_t who;
+	SetIdentity( &who, pPlayer );
+
+	absent_t *pSameFolder = NULL;
+	for ( int i = 0; i < ARRAYSIZE( g_Absent ); i++ )
+	{
+		absent_t *pAbsent = &g_Absent[i];
+		if ( !pAbsent->fUsed || strcmp( pAbsent->szId, who.szId ) )
+			continue;
+		if ( !strcmp( pAbsent->szName, who.szName ) )
+			return pAbsent;
+		pSameFolder = pAbsent;
+	}
+	return pSameFolder;
+}
+
+//=========================================================
+// Where the team arrives: at the spot of the player who caused the level change, measured from the landmark that both
+// maps have, as in single player. The info_player_start is often thousands of units away from there.
+//=========================================================
+typedef struct
+{
+	BOOL	fValid;
+	char	szMap[64];
+	char	szLandmark[64];		// empty: vecSpot is a place in the map
+	Vector	vecSpot;			// where a standing player's origin is
+	Vector	vecAngles;
+	char	szMover[64];		// globalname of the train that the player stood on
+	Vector	vecOnMover;
+} arrival_t;
+
+static arrival_t g_Arrival;
+static char g_szCheckpointMap[64];	// the map that the checkpoint file is for
+static BOOL g_fNewCampaign;			// nothing saved yet
+static BOOL g_fContinued;			// the globals came from the checkpoint file, the map is about to be
+static BOOL g_fSaveCheckpoint;		// as soon as everyone is there
+static float g_flFirstThink;		// 0: the map has just started
+#define CHECKPOINT_MAX_WAIT	20		// seconds
+
+static Vector StandingOrigin( CBaseEntity *pPlayer )
+{
+	Vector vecOrigin = pPlayer->pev->origin;
+	if ( pPlayer->pev->flags & FL_DUCKING )
+		vecOrigin.z += VEC_DUCK_HULL_MIN.z - VEC_HULL_MIN.z;
+	return vecOrigin;
+}
+
+static CBaseEntity *FindMover( const char *pszGlobalName )
+{
+	if ( !pszGlobalName[0] )
+		return NULL;
+	CBaseEntity *pMover = CBaseEntity::Instance( FIND_ENTITY_BY_STRING( NULL, "globalname", pszGlobalName ) );
+	return ( pMover && !pMover->IsDormant() ) ? pMover : NULL;
+}
+
+static void SetArrival( CBaseEntity *pPlayer, const char *pszMap, const char *pszLandmark )
+{
+	memset( &g_Arrival, 0, sizeof( g_Arrival ) );
+	strncpy( g_Arrival.szMap, pszMap, sizeof( g_Arrival.szMap ) - 1 );
+	strncpy( g_Arrival.szLandmark, pszLandmark, sizeof( g_Arrival.szLandmark ) - 1 );
+	g_Arrival.vecSpot = StandingOrigin( pPlayer );
+	g_Arrival.vecAngles = Vector( 0, pPlayer->pev->v_angle.y, 0 );
+	g_Arrival.fValid = TRUE;
+
+	if ( pszLandmark[0] )
+	{
+		edict_t *pentLandmark = CChangeLevel_FindLandmark( pszLandmark );
+		if ( FNullEnt( pentLandmark ) )
+			g_Arrival.fValid = FALSE;
+		else
+			g_Arrival.vecSpot = g_Arrival.vecSpot - pentLandmark->v.origin;
+	}
+
+	CBaseEntity *pGround = pPlayer->pev->groundentity ? CBaseEntity::Instance( pPlayer->pev->groundentity ) : NULL;
+	if ( pGround && pGround->pev->globalname )
+	{
+		Vector vecForward, vecRight, vecUp;
+		UTIL_MakeVectorsPrivate( pGround->pev->angles, vecForward, vecRight, vecUp );
+		Vector vecOffset = StandingOrigin( pPlayer ) - pGround->pev->origin;
+		strncpy( g_Arrival.szMover, STRING( pGround->pev->globalname ), sizeof( g_Arrival.szMover ) - 1 );
+		g_Arrival.vecOnMover = Vector( DotProduct( vecOffset, vecForward ), DotProduct( vecOffset, vecRight ), DotProduct( vecOffset, vecUp ) );
+	}
+}
+
+static BOOL IsRoomAt( const Vector &vecOrigin, int iHull )
+{
+	TraceResult tr;
+	UTIL_TraceHull( vecOrigin, vecOrigin, ignore_monsters, iHull, NULL, &tr );
+	return !tr.fStartSolid && !tr.fAllSolid;
+}
+
+// city1a, city1b: the info_player_start is above the first node of the track, where the train is only at the beginning.
+// Whoever spawns later would fall down the shaft. Gives the same place on the train where it is now.
+static BOOL FindSpotOnTrain( Vector &vecSpot )
+{
+	CBaseEntity *pTrain = NULL;
+	while ( ( pTrain = UTIL_FindEntityByClassname( pTrain, "func_tracktrain" ) ) != NULL )
+	{
+		if ( pTrain->pev->globalname && !pTrain->IsDormant() )
+			break;
+	}
+	CBaseEntity *pStart = UTIL_FindEntityByClassname( NULL, "info_player_start" );
+	if ( !pTrain || !pStart )
+		return FALSE;
+
+	CBaseEntity *pNode = NULL;
+	while ( ( pNode = UTIL_FindEntityByClassname( pNode, "path_track" ) ) != NULL )
+	{
+		Vector vecOffset = pStart->pev->origin - pNode->pev->origin;
+		if ( vecOffset.Length2D() <= 32 && vecOffset.z > 0 && vecOffset.z <= 128 )
+		{
+			vecSpot = pTrain->pev->origin + Vector( 0, 0, vecOffset.z );
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+
+// Puts the player at the arrival spot. FALSE if there is none, then the player is at the first info_player_start.
+static BOOL PlaceAtArrival( CBasePlayer *pPlayer )
+{
+	CBaseEntity *pMover = g_Arrival.fValid ? FindMover( g_Arrival.szMover ) : NULL;
+	Vector vecTrain;
+	if ( !pMover && FindSpotOnTrain( vecTrain ) )
+	{
+		for ( int i = 1; i <= 37; i += 6 )
+		{
+			if ( IsRoomAt( vecTrain + Vector( 0, 0, i ), human_hull ) )
+			{
+				pPlayer->pev->origin = vecTrain + Vector( 0, 0, i );
+				ALERT( at_console, "Co-op: player %d starts on the train\n", pPlayer->entindex() );
+				return TRUE;
+			}
+		}
+	}
+	if ( !g_Arrival.fValid )
+		return FALSE;
+
+	Vector vecSpot = g_Arrival.vecSpot;
+	if ( pMover )
+	{
+		Vector vecForward, vecRight, vecUp;
+		UTIL_MakeVectorsPrivate( pMover->pev->angles, vecForward, vecRight, vecUp );
+		vecSpot = pMover->pev->origin + vecForward * g_Arrival.vecOnMover.x + vecRight * g_Arrival.vecOnMover.y + vecUp * g_Arrival.vecOnMover.z;
+	}
+	else if ( g_Arrival.szLandmark[0] )
+	{
+		edict_t *pentLandmark = CChangeLevel_FindLandmark( g_Arrival.szLandmark );
+		if ( FNullEnt( pentLandmark ) )
+			return FALSE;
+		vecSpot = vecSpot + pentLandmark->v.origin;
+	}
+
+	pPlayer->pev->angles = g_Arrival.vecAngles;
+	for ( int iUp = 1; iUp <= 19; iUp += 6 )
+	{
+		if ( IsRoomAt( vecSpot + Vector( 0, 0, iUp ), human_hull ) )
+		{
+			pPlayer->pev->origin = vecSpot + Vector( 0, 0, iUp );
+			return TRUE;
+		}
+	}
+
+	Vector vecDucked = vecSpot + VEC_HULL_MIN - VEC_DUCK_HULL_MIN + Vector( 0, 0, 1 );
+	vecDucked.x = vecSpot.x;
+	vecDucked.y = vecSpot.y;
+	if ( IsRoomAt( vecDucked, head_hull ) )
+	{
+		pPlayer->pev->origin = vecDucked;
+		pPlayer->pev->flags |= FL_DUCKING;
+		return TRUE;
+	}
+
+	// Something is in the way: the nearest start
+	CBaseEntity *pStart = NULL, *pNearest = NULL;
+	while ( ( pStart = UTIL_FindEntityByClassname( pStart, "info_player_start" ) ) != NULL )
+	{
+		if ( !pNearest || ( pStart->pev->origin - vecSpot ).Length() < ( pNearest->pev->origin - vecSpot ).Length() )
+			pNearest = pStart;
+	}
+	ALERT( at_console, "Co-op: no room at the arrival spot (%d %d %d)\n", (int)vecSpot.x, (int)vecSpot.y, (int)vecSpot.z );
+	if ( !pNearest )
+		return FALSE;
+	pPlayer->pev->origin = pNearest->pev->origin + Vector( 0, 0, 1 );
+	pPlayer->pev->angles = pNearest->pev->angles;
+	return TRUE;
+}
+
+// A lift that was at the spot may be elsewhere by now: then next to a teammate who stands somewhere
+static void AvoidShaft( CBasePlayer *pPlayer )
+{
+	TraceResult tr;
+	Vector vecSpot = pPlayer->pev->origin;
+	UTIL_TraceLine( vecSpot, vecSpot - Vector( 0, 0, 256 ), ignore_monsters, NULL, &tr );
+	if ( tr.flFraction < 1 )
+		return;
+
+	CBasePlayer *pOther = NULL;
+	while ( ( pOther = UTIL_NextEventPlayer( pOther, NULL ) ) != NULL )
+	{
+		if ( pOther == pPlayer || !( pOther->pev->flags & FL_ONGROUND ) || pOther->pev->movetype != MOVETYPE_WALK )
+			continue;
+		pPlayer->pev->origin = pOther->pev->origin;
+		pPlayer->pev->angles = Vector( 0, pOther->pev->v_angle.y, 0 );
+		pPlayer->pev->flags |= pOther->pev->flags & FL_DUCKING;
+		ALERT( at_console, "Co-op: no floor at the spot, player %d spawns at player %d\n", pPlayer->entindex(), pOther->entindex() );
+		return;
+	}
+}
+
+edict_t *CCoopRules::GetPlayerSpawnSpot( CBasePlayer *pPlayer )
+{
+	edict_t *pentSpot = CHalfLifeRules::GetPlayerSpawnSpot( pPlayer );
+	BOOL fPlaced = PlaceAtArrival( pPlayer );
+	AvoidShaft( pPlayer );
+	if ( fPlaced )
+		ALERT( at_console, "Co-op: player %d arrives at %d %d %d%s\n", pPlayer->entindex(), (int)pPlayer->pev->origin.x,
+			(int)pPlayer->pev->origin.y, (int)pPlayer->pev->origin.z, FindMover( g_Arrival.szMover ) ? " on the train" : "" );
+	return pentSpot;
+}
+
+// An event moved the whole team: whoever respawns, does so there. The way back is usually closed.
+void CoopTeamMoved( const Vector &vecSpot )
+{
+	if ( !g_pGameRules->IsCoOp() )
+		return;
+	Vector vecAngles = g_Arrival.vecAngles;
+	memset( &g_Arrival, 0, sizeof( g_Arrival ) );
+	strncpy( g_Arrival.szMap, STRING( gpGlobals->mapname ), sizeof( g_Arrival.szMap ) - 1 );
+	g_Arrival.vecSpot = vecSpot;
+	g_Arrival.vecAngles = vecAngles;
+	g_Arrival.fValid = TRUE;
+}
+
+// The way back starts close to the arrival spot. Whoever spawns inside it has to step out before it counts, or the team
+// would go back and forth for ever.
+typedef struct
+{
+	float	flSpawnTime;
+	float	flLastTouch;
+	EHANDLE	hExit;
+} spawnexit_t;
+static spawnexit_t g_SpawnExits[33];
+
+BOOL CoopSpawnedInExit( CBaseEntity *pPlayer, CBaseEntity *pExit )
+{
+	if ( !g_pGameRules->IsCoOp() )
+		return FALSE;
+
+	spawnexit_t *pSpawn = &g_SpawnExits[ pPlayer->entindex() ];
+	if ( gpGlobals->time < pSpawn->flSpawnTime + 0.5 )
+		pSpawn->hExit = pExit;
+	else if ( pSpawn->hExit != pExit || gpGlobals->time > pSpawn->flLastTouch + 0.5 )
+		return FALSE;
+	pSpawn->flLastTouch = gpGlobals->time;
+	return TRUE;
+}
+
+//=========================================================
+// Level changes and checkpoints. The engine does the work: see "CO-OP" in sv_save.c.
+//=========================================================
+void CoopChangeLevel( const char *pszMap, const char *pszLandmark, CBaseEntity *pPlayer )
+{
+	SetArrival( pPlayer, pszMap, pszLandmark );
+	CoopSaveLoadouts( pszMap );
+	if ( pszLandmark[0] )
+		SERVER_COMMAND( UTIL_VarArgs( "coop_changelevel \"%s\" \"%s\"\n", pszMap, pszLandmark ) );
+	else
+		CHANGE_LEVEL( (char *)pszMap, NULL );
+}
+
+static void WriteCheckpoint( void )
+{
+	strncpy( g_szCheckpointMap, STRING( gpGlobals->mapname ), sizeof( g_szCheckpointMap ) - 1 );
+	SERVER_COMMAND( g_fNewCampaign ? "coop_save new\n" : "coop_save\n" );
+	g_fNewCampaign = FALSE;
+}
+
+// trigger_autosave
+void CoopCheckpoint( CBaseEntity *pPlayer )
+{
+	for ( int i = 1; i <= gpGlobals->maxClients; i++ )
+	{
+		CBasePlayer *pOther = (CBasePlayer *)UTIL_PlayerByIndex( i );
+		if ( !IsConnectedPlayer( pOther ) )
+			continue;
+
+		loadout_t *pEntry = LoadoutForPlayer( g_EntryLoadouts, pOther );
+		loadout_t *pDeath = LoadoutForPlayer( g_DeathLoadouts, pOther );
+		if ( pOther->IsAlive() )
+			StoreLoadout( pOther, pEntry );
+		else if ( pDeath->fValid )
+			*pEntry = *pDeath;
+		pEntry->fArriving = FALSE;		// full health after a failure
+	}
+	strncpy( g_szLoadoutMap, STRING( gpGlobals->mapname ), sizeof( g_szLoadoutMap ) - 1 );
+
+	// Not on something that moves or in the air: it will be elsewhere then
+	if ( ( pPlayer->pev->flags & FL_ONGROUND ) && pPlayer->pev->movetype == MOVETYPE_WALK
+		&& ( !pPlayer->pev->groundentity || ENTINDEX( pPlayer->pev->groundentity ) == 0 ) )
+		SetArrival( pPlayer, STRING( gpGlobals->mapname ), "" );
+
+	WriteCheckpoint();
+	UTIL_ClientPrintAll( HUD_PRINTNOTIFY, "Checkpoint\n" );
+}
+
+// Mission failure, or everyone is dead
+void CoopRestartLevel( void )
+{
+	ALERT( at_console, "Co-op: restarting %s\n", STRING( gpGlobals->mapname ) );
+	if ( !stricmp( g_szCheckpointMap, STRING( gpGlobals->mapname ) ) )
+		SERVER_COMMAND( "coop_continue\n" );
+	else
+		CHANGE_LEVEL( (char *)STRING( gpGlobals->mapname ), NULL );	// the first map of a campaign
+}
+
+// The checkpoint file, after the global states of the map: one header, then one record for each player.
+typedef struct
+{
+	int		iRecordSize;	// another build may have another format
+	int		iPlayers;
+	char	szMap[64];
+	arrival_t	arrival;
+} coopheader_t;
+
+static TYPEDESCRIPTION g_HeaderSaveData[] = { { FIELD_CHARACTER, "coopheader", 0, sizeof( coopheader_t ), 0 } };
+static TYPEDESCRIPTION g_PlayerSaveData[] = { { FIELD_CHARACTER, "coopplayer", 0, sizeof( absent_t ), 0 } };
+
+void CoopSaveCampaign( CSave &save )
+{
+	static absent_t rgPlayers[64];
+	coopheader_t header;
+	memset( &header, 0, sizeof( header ) );
+	header.iRecordSize = sizeof( absent_t );
+	strncpy( header.szMap, STRING( gpGlobals->mapname ), sizeof( header.szMap ) - 1 );
+	header.arrival = g_Arrival;
+
+	int i;
+	for ( i = 1; i <= gpGlobals->maxClients; i++ )
+	{
+		CBasePlayer *pPlayer = (CBasePlayer *)UTIL_PlayerByIndex( i );
+		loadout_t *pLoadout = IsConnectedPlayer( pPlayer ) ? LoadoutForPlayer( g_EntryLoadouts, pPlayer ) : NULL;
+		if ( !pLoadout || !pLoadout->fValid )
+			continue;
+		absent_t *pRecord = &rgPlayers[ header.iPlayers++ ];
+		SetIdentity( pRecord, pPlayer );
+		pRecord->entry = *pLoadout;
+	}
+	for ( i = 0; i < ARRAYSIZE( g_Absent ); i++ )
+	{
+		if ( g_Absent[i].fUsed && g_Absent[i].entry.fValid )
+			rgPlayers[ header.iPlayers++ ] = g_Absent[i];
+	}
+
+	save.WriteFields( "COOP", &header, g_HeaderSaveData, ARRAYSIZE( g_HeaderSaveData ) );
+	for ( i = 0; i < header.iPlayers; i++ )
+		save.WriteFields( "COOPPLAYER", &rgPlayers[i], g_PlayerSaveData, ARRAYSIZE( g_PlayerSaveData ) );
+	ALERT( at_console, "Co-op: checkpoint with %d players\n", header.iPlayers );
+}
+
+void CoopRestoreCampaign( CRestore &restore )
+{
+	coopheader_t header;
+	memset( &header, 0, sizeof( header ) );
+	memset( g_Absent, 0, sizeof( g_Absent ) );
+	memset( g_EntryLoadouts, 0, sizeof( g_EntryLoadouts ) );
+	g_fContinued = TRUE;
+	g_fNewCampaign = FALSE;
+
+	restore.ReadFields( "COOP", &header, g_HeaderSaveData, ARRAYSIZE( g_HeaderSaveData ) );
+	header.szMap[ sizeof( header.szMap ) - 1 ] = 0;
+	strcpy( g_szLoadoutMap, header.szMap );
+	strcpy( g_szCheckpointMap, header.szMap );
+	g_Arrival = header.arrival;
+	if ( header.iRecordSize != sizeof( absent_t ) )
+	{
+		ALERT( at_console, "Co-op: the checkpoint is from another build, everyone starts with the basic weapons\n" );
+		memset( &g_Arrival, 0, sizeof( g_Arrival ) );
+		return;
+	}
+
+	for ( int i = 0; i < header.iPlayers && i < ARRAYSIZE( g_Absent ); i++ )
+	{
+		absent_t *pAbsent = &g_Absent[i];
+		restore.ReadFields( "COOPPLAYER", pAbsent, g_PlayerSaveData, ARRAYSIZE( g_PlayerSaveData ) );
+		pAbsent->szId[ sizeof( pAbsent->szId ) - 1 ] = 0;
+		pAbsent->szName[ sizeof( pAbsent->szName ) - 1 ] = 0;
+		pAbsent->entry.fArriving = FALSE;	// full health
+		if ( pAbsent->entry.iItems < 0 || pAbsent->entry.iItems > ARRAYSIZE( pAbsent->entry.rgItems ) )
+			memset( pAbsent, 0, sizeof( *pAbsent ) );
+	}
+}
+
+// Players connect to every map afresh, so nothing of theirs belongs in its saved state.
+BOOL CoopIsPlayersEntity( CBaseEntity *pEntity )
+{
+	if ( !g_pGameRules || !g_pGameRules->IsCoOp() )
+		return FALSE;
+	if ( pEntity->IsPlayer() )
+		return TRUE;
+	return ( pEntity->pev->owner && ( pEntity->pev->owner->v.flags & FL_CLIENT ) )
+		|| ( pEntity->pev->aiment && ( pEntity->pev->aiment->v.flags & FL_CLIENT ) );
+}
+
+//=========================================================
+// trigger_camera shows everyone the same
+//=========================================================
+static int g_rgiCameraView[33];		// by player: entity index of the camera
+static int g_iCamera;				// the last one that was started; earlier ones may go on thinking
+
+void CoopCameraStart( CBaseEntity *pCamera )
+{
+	g_iCamera = pCamera->entindex();
+}
+
+// Called every frame, for players who join or respawn meanwhile
+void CoopCameraShow( CBaseEntity *pCamera, BOOL fTakeControl )
+{
+	if ( g_iCamera != pCamera->entindex() )
+		return;
+
+	for ( CBasePlayer *pPlayer = UTIL_NextEventPlayer( NULL, NULL ); pPlayer; pPlayer = UTIL_NextEventPlayer( pPlayer, NULL ) )
+	{
+		int &iView = g_rgiCameraView[ pPlayer->entindex() ];
+		if ( iView == pCamera->entindex() )
+			continue;
+		iView = pCamera->entindex();
+		if ( fTakeControl )
+			pPlayer->EnableControl( FALSE );
+		SET_VIEW( pPlayer->edict(), pCamera->edict() );
+	}
+}
+
+// As in single player, the end of any camera gives the view back
+void CoopCameraEnd( void )
+{
+	g_iCamera = 0;
+	for ( CBasePlayer *pPlayer = UTIL_NextEventPlayer( NULL, NULL ); pPlayer; pPlayer = UTIL_NextEventPlayer( pPlayer, NULL ) )
+	{
+		int &iView = g_rgiCameraView[ pPlayer->entindex() ];
+		if ( !iView )
+			continue;
+		iView = 0;
+		SET_VIEW( pPlayer->edict(), pPlayer->edict() );
+		pPlayer->EnableControl( TRUE );
+	}
+}
+
+// player_giveitems or player_weaponstrip acted on the living. The dead respawn with the same as a teammate, not with what
+// they had before.
+void CoopItemsChanged( void )
+{
+	CBasePlayer *pLiving = g_pGameRules->IsCoOp() ? UTIL_NextEventPlayer( NULL, NULL ) : NULL;
+	for ( int i = 1; pLiving && i <= gpGlobals->maxClients; i++ )
+	{
+		CBasePlayer *pPlayer = (CBasePlayer *)UTIL_PlayerByIndex( i );
+		if ( !IsConnectedPlayer( pPlayer ) || pPlayer->IsAlive() )
+			continue;
+		loadout_t *pLoadout = LoadoutForPlayer( g_DeathLoadouts, pPlayer );
+		StoreLoadout( pLiving, pLoadout );
+		pLoadout->fArriving = FALSE;
+	}
+}
+
+// Monsters withstand more when there are more players (coop_monster_health)
+float CoopMonsterDamage( CBaseEntity *pMonster, entvars_t *pevAttacker, float flDamage )
+{
+	if ( !g_pGameRules || !g_pGameRules->IsCoOp() || !( pMonster->pev->flags & FL_MONSTER ) || !pevAttacker || !( pevAttacker->flags & FL_CLIENT ) )
+		return flDamage;
+
+	int iPlayers = 0;
+	for ( int i = 1; i <= gpGlobals->maxClients; i++ )
+		iPlayers += IsConnectedPlayer( UTIL_PlayerByIndex( i ) ) ? 1 : 0;
+	return flDamage / ( 1 + max( 0, iPlayers - 1 ) * max( 0, coop_monster_health.value ) );
+}
 
 // The view of a dead player. An entity, because the client takes the view angles from one only if it is not a player.
 class CCoopCamera : public CBaseEntity
@@ -565,6 +1130,23 @@ static void ShowRespawnCountdown( CBasePlayer *pPlayer, deadplayer_t *pDead )
 	ClientPrint( pPlayer->pev, HUD_PRINTCENTER, iSeconds ? UTIL_VarArgs( "Respawn in %d", iSeconds ) : "Press fire to respawn" );
 }
 
+// Someone from the last map is not here yet, whose items belong in the checkpoint. The world does not wait for them on the
+// train maps, and not for ever on the others.
+static BOOL IsAnyoneLoading( void )
+{
+	if ( !g_flFirstThink )
+		g_flFirstThink = gpGlobals->time;
+	if ( gpGlobals->time > g_flFirstThink + CHECKPOINT_MAX_WAIT )
+		return FALSE;
+
+	for ( int i = 1; i <= gpGlobals->maxClients && i <= ARRAYSIZE( g_EntryLoadouts ); i++ )
+	{
+		if ( g_EntryLoadouts[i - 1].fValid && !IsConnectedPlayer( UTIL_PlayerByIndex( i ) ) )
+			return TRUE;
+	}
+	return FALSE;
+}
+
 // Every server frame
 void CCoopRules::Think( void )
 {
@@ -600,6 +1182,13 @@ void CCoopRules::Think( void )
 		MoveCamera( pDead );
 	}
 
+	// The engine runs one frame before the players are back, and then waits for them
+	if ( g_fSaveCheckpoint && iPlayers && !IsAnyoneLoading() )
+	{
+		g_fSaveCheckpoint = FALSE;
+		WriteCheckpoint();
+	}
+
 	// Nobody left who could finish the level: as after a mission failure
 	if ( !iPlayers || iOut < iPlayers )
 	{
@@ -613,8 +1202,8 @@ void CCoopRules::Think( void )
 	else if ( gpGlobals->time >= g_flTeamRestart )
 	{
 		g_flTeamRestart = gpGlobals->time + 60;	// once: the engine changes the map after this frame
-		ALERT( at_console, "Co-op: everyone is dead, restarting %s\n", STRING( gpGlobals->mapname ) );
-		CHANGE_LEVEL( (char *)STRING( gpGlobals->mapname ), NULL );
+		ALERT( at_console, "Co-op: everyone is dead\n" );
+		CoopRestartLevel();
 	}
 }
 
@@ -622,6 +1211,12 @@ void CCoopRules::Think( void )
 void CCoopRules::PlayerThink( CBasePlayer *pPlayer )
 {
 	deadplayer_t *pDead = DeadInfo( pPlayer );
+	if ( pDead && pDead->fStayDead )
+	{
+		pPlayer->pev->health = 0;
+		pPlayer->Killed( pPlayer->pev, GIB_NEVER );
+		pDead->fStayDead = FALSE;	// after Killed, see PlayerKilled
+	}
 	if ( pDead && pDead->hCamera != NULL && ( pPlayer->m_afButtonPressed & IN_ATTACK ) && !FPlayerCanRespawn( pPlayer ) )
 		WatchNext( pPlayer );
 }
@@ -658,6 +1253,12 @@ void CoopSaveLoadouts( const char *pszNextMap )
 		ALERT( at_console, "Co-op: player %d leaves for %s with %d items, health %d, armor %d\n", i, pszNextMap,
 			pLoadout->iItems, (int)pLoadout->flHealth, (int)pLoadout->flArmor );
 	}
+
+	for ( int j = 0; j < ARRAYSIZE( g_Absent ); j++ )
+	{
+		if ( g_Absent[j].fUsed && g_Absent[j].current.fValid )
+			g_Absent[j].entry = g_Absent[j].current;
+	}
 }
 
 // Created once per map, before any player spawns
@@ -667,12 +1268,34 @@ CCoopRules::CCoopRules( void )
 	if ( stricmp( g_szLoadoutMap, STRING( gpGlobals->mapname ) ) )
 	{
 		memset( g_EntryLoadouts, 0, sizeof( g_EntryLoadouts ) );
+		memset( g_Absent, 0, sizeof( g_Absent ) );
 		g_szLoadoutMap[0] = 0;
+		g_szCheckpointMap[0] = 0;
+		g_fNewCampaign = TRUE;
+		g_fSaveCheckpoint = FALSE;	// not yet: trying out a map should not cost the last campaign
 	}
+	else
+	{
+		g_fSaveCheckpoint = !g_fContinued && stricmp( g_szCheckpointMap, STRING( gpGlobals->mapname ) );
+	}
+	if ( stricmp( g_Arrival.szMap, STRING( gpGlobals->mapname ) ) )
+		g_Arrival.fValid = FALSE;
+	g_fContinued = FALSE;
+
+	for ( int j = 0; j < ARRAYSIZE( g_Absent ); j++ )
+	{
+		memset( &g_Absent[j].current, 0, sizeof( loadout_t ) );
+		g_Absent[j].fDead = FALSE;
+		g_Absent[j].iRespawns = 0;
+	}
+	memset( g_rgiCameraView, 0, sizeof( g_rgiCameraView ) );
 	memset( g_DeathLoadouts, 0, sizeof( g_DeathLoadouts ) );
 	for ( int i = 0; i < ARRAYSIZE( g_Dead ); i++ )
 		g_Dead[i] = deadplayer_t();
 	g_flTeamRestart = 0;
+	g_flFirstThink = 0;
+	g_iCamera = 0;
+	LagCompReset();
 }
 
 BOOL CCoopRules::IsCoOp( void )
@@ -707,6 +1330,15 @@ void CCoopRules::InitHUD( CBasePlayer *pl )
 
 	UpdateGameMode( pl );
 
+	// see cmake/build_id.cmake
+	const char *pszBuild = g_engfuncs.pfnInfoKeyValue( g_engfuncs.pfnGetInfoKeyBuffer( pl->edict() ), "gunman_build" );
+	if ( strcmp( pszBuild, GUNMAN_BUILD_ID ) )
+	{
+		ALERT( at_console, "Co-op: player %d has build %s, the server has %s\n", pl->entindex(), pszBuild[0] ? pszBuild : "unknown", GUNMAN_BUILD_ID );
+		UTIL_ClientPrintAll( HUD_PRINTTALK, UTIL_VarArgs( "%s has a different version of the game than the server.\nCopy the host's game folder, or things will go wrong.\n",
+			STRING( pl->pev->netname ) ) );
+	}
+
 	SendScore( pl, NULL );
 	for ( int i = 1; i <= gpGlobals->maxClients; i++ )
 	{
@@ -723,12 +1355,30 @@ void CCoopRules::ClientDisconnected( edict_t *pClient )
 		return;
 
 	UTIL_LogPrintf( "\"%s<%i>\" disconnected\n", STRING( pPlayer->pev->netname ), GETPLAYERUSERID( pPlayer->edict() ) );
+
+	loadout_t *pLoadout = LoadoutForPlayer( g_EntryLoadouts, pPlayer );
+	if ( pLoadout && ( pPlayer->pev->flags & FL_CLIENT ) )
+	{
+		// for a return
+		deadplayer_t *pDead = DeadInfo( pPlayer );
+		absent_t *pAbsent = FreeAbsent();
+		SetIdentity( pAbsent, pPlayer );
+		pAbsent->entry = *pLoadout;
+		pAbsent->fDead = !pPlayer->IsAlive() || pDead->fStayDead;
+		pAbsent->flDeathTime = pDead->flDeathTime;
+		pAbsent->iRespawns = pDead->iRespawns;
+		if ( pAbsent->fDead )
+			pAbsent->current = *LoadoutForPlayer( g_DeathLoadouts, pPlayer );
+		else
+			StoreLoadout( pPlayer, &pAbsent->current );
+		ALERT( at_console, "Co-op: keeping %d items for %s\n", pAbsent->current.iItems, pAbsent->szName );
+	}
 	pPlayer->RemoveAllItems( FALSE );
 
 	// the next player in this slot starts afresh
-	loadout_t *pLoadout = LoadoutForPlayer( g_EntryLoadouts, pPlayer );
 	if ( pLoadout )
 	{
+		g_rgiCameraView[ pPlayer->entindex() ] = 0;
 		memset( pLoadout, 0, sizeof( *pLoadout ) );
 		memset( LoadoutForPlayer( g_DeathLoadouts, pPlayer ), 0, sizeof( loadout_t ) );
 		StopWatching( pPlayer );
@@ -771,9 +1421,35 @@ int CCoopRules::PlayerRelationship( CBaseEntity *pPlayer, CBaseEntity *pTarget )
 void CCoopRules::PlayerSpawn( CBasePlayer *pPlayer )
 {
 	StopWatching( pPlayer );
+	g_SpawnExits[ pPlayer->entindex() ].flSpawnTime = gpGlobals->time;
+	g_SpawnExits[ pPlayer->entindex() ].hExit = NULL;
+	g_rgiCameraView[ pPlayer->entindex() ] = 0;
+	if ( pPlayer->pev->flags & FL_DUCKING )
+		pPlayer->pev->view_ofs = VEC_DUCK_VIEW;	// see PlaceAtArrival
 
 	loadout_t *pLoadout = LoadoutForPlayer( g_DeathLoadouts, pPlayer );
-	if ( pLoadout && pLoadout->fValid )
+	loadout_t *pEntry = LoadoutForPlayer( g_EntryLoadouts, pPlayer );
+	absent_t *pAbsent = ( pLoadout && !pLoadout->fValid && !pEntry->fValid ) ? FindAbsent( pPlayer ) : NULL;
+	if ( pAbsent )
+	{
+		deadplayer_t *pDead = DeadInfo( pPlayer );
+		*pEntry = pAbsent->entry;
+		*pLoadout = pAbsent->current;
+		pDead->iRespawns = pAbsent->iRespawns;
+		pDead->flDeathTime = pAbsent->flDeathTime;
+		pDead->iCountdown = -1;
+		pDead->fStayDead = pAbsent->fDead;
+		pAbsent->fUsed = FALSE;
+		ALERT( at_console, "Co-op: player %d is back as %s%s\n", pPlayer->entindex(), pAbsent->szName, pDead->fStayDead ? ", dead" : "" );
+		if ( pDead->fStayDead )
+		{
+			pPlayer->pev->weapons |= (1<<WEAPON_SUIT);
+			return;
+		}
+		if ( !pLoadout->fValid )
+			pLoadout = pEntry;
+	}
+	else if ( pLoadout && pLoadout->fValid )
 		DeadInfo( pPlayer )->iRespawns++;
 	else if ( pLoadout )
 		pLoadout = LoadoutForPlayer( g_EntryLoadouts, pPlayer );
@@ -801,6 +1477,17 @@ void CCoopRules::PlayerSpawn( CBasePlayer *pPlayer )
 
 void CCoopRules::PlayerKilled( CBasePlayer *pVictim, entvars_t *pKiller, entvars_t *pInflictor )
 {
+	if ( DeadInfo( pVictim ) && DeadInfo( pVictim )->fStayDead )
+		return;	// has died before
+
+	// killed during a cutscene: a frozen player could not ask for the respawn
+	if ( g_rgiCameraView[ pVictim->entindex() ] )
+	{
+		g_rgiCameraView[ pVictim->entindex() ] = 0;
+		SET_VIEW( pVictim->edict(), pVictim->edict() );
+		pVictim->EnableControl( TRUE );
+	}
+
 	pVictim->m_iDeaths += 1;
 	SendScore( pVictim, NULL );
 

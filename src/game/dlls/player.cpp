@@ -2889,7 +2889,9 @@ void CBasePlayer::PostThink()
 	}
 
 // do weapon stuff
+	LagCompBegin( this );
 	ItemPostFrame( );
+	LagCompEnd();
 
 // check to see if player landed hard enough to make a sound
 // falling farther than half of the maximum safe distance, but not as far a max safe distance will
@@ -5143,18 +5145,7 @@ LINK_ENTITY_TO_CLASS( player_togglehud, CToggleHud );
 
 void CToggleHud :: Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value )
 {
-	CBasePlayer *pPlayer = NULL;
-
-	if ( pActivator && pActivator->IsPlayer() )
-	{
-		pPlayer = (CBasePlayer *)pActivator;
-	}
-	else if ( !g_pGameRules->IsDeathmatch() )
-	{
-		pPlayer = (CBasePlayer *)CBaseEntity::Instance( g_engfuncs.pfnPEntityOfEntIndex( 1 ) );
-	}
-
-	if ( pPlayer )
+	for ( CBasePlayer *pPlayer = UTIL_NextEventPlayer( NULL, pActivator ); pPlayer; pPlayer = UTIL_NextEventPlayer( pPlayer, pActivator ) )
 	{
 		// city2a toggles "turn_hud_on" once, to end the train ride from city1a that hid the HUD. Without
 		// the ride (map city2a) the toggle would hide it instead, so this name only ever shows it.
@@ -5178,19 +5169,9 @@ LINK_ENTITY_TO_CLASS( player_weaponstrip, CStripWeapons );
 
 void CStripWeapons :: Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value )
 {
-	CBasePlayer *pPlayer = NULL;
-
-	if ( pActivator && pActivator->IsPlayer() )
-	{
-		pPlayer = (CBasePlayer *)pActivator;
-	}
-	else if ( !g_pGameRules->IsDeathmatch() )
-	{
-		pPlayer = (CBasePlayer *)CBaseEntity::Instance( g_engfuncs.pfnPEntityOfEntIndex( 1 ) );
-	}
-
-	if ( pPlayer )
+	for ( CBasePlayer *pPlayer = UTIL_NextEventPlayer( NULL, pActivator ); pPlayer; pPlayer = UTIL_NextEventPlayer( pPlayer, pActivator ) )
 		pPlayer->RemoveAllItems( TRUE );
+	CoopItemsChanged();
 }
 
 
@@ -5223,18 +5204,7 @@ LINK_ENTITY_TO_CLASS( player_giveitems, CGiveItems );
 
 void CGiveItems :: Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value )
 {
-	CBasePlayer *pPlayer = NULL;
-
-	if ( pActivator && pActivator->IsPlayer() )
-	{
-		pPlayer = (CBasePlayer *)pActivator;
-	}
-	else if ( !g_pGameRules->IsDeathmatch() )
-	{
-		pPlayer = (CBasePlayer *)CBaseEntity::Instance( g_engfuncs.pfnPEntityOfEntIndex( 1 ) );
-	}
-
-	if ( pPlayer )
+	for ( CBasePlayer *pPlayer = UTIL_NextEventPlayer( NULL, pActivator ); pPlayer; pPlayer = UTIL_NextEventPlayer( pPlayer, pActivator ) )
 	{
 		gEvilImpulse101 = TRUE;
 
@@ -5271,6 +5241,7 @@ void CGiveItems :: Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE 
 
 		gEvilImpulse101 = FALSE;
 	}
+	CoopItemsChanged();
 }
 
 
@@ -5364,7 +5335,7 @@ void CRevertSaved :: LoadThink( void )
 	if ( g_pGameRules->IsCoOp() )
 	{
 		// "reload" would load the host's single player save, and does not exist on a dedicated server
-		CHANGE_LEVEL( (char *)STRING( gpGlobals->mapname ), NULL );
+		CoopRestartLevel();
 	}
 	else if ( !gpGlobals->deathmatch )
 	{

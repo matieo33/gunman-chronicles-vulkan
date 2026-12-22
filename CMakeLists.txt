@@ -26,9 +26,20 @@ target_compile_options(gunman_common INTERFACE
   /FI "${PROJECT_SOURCE_DIR}/src/compat/gunman64_compat.h")
 target_link_options(gunman_common INTERFACE /DEBUG /MAP)
 
+# See cmake/build_id.cmake
+set(GENERATED_DIR "${CMAKE_BINARY_DIR}/generated")
+add_custom_target(gunman_build_id
+  COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}" "-DOUTPUT=${GENERATED_DIR}/gunman_build_id.h"
+          -P "${PROJECT_SOURCE_DIR}/cmake/build_id.cmake"
+  BYPRODUCTS "${GENERATED_DIR}/gunman_build_id.h"
+  COMMENT "Build id" VERBATIM)
+target_include_directories(gunman_common INTERFACE "${GENERATED_DIR}")
+
 include(cmake/freevgui.cmake)
 add_subdirectory(src/game/dlls)
 add_subdirectory(src/game/cl_dll)
+add_dependencies(gunman_server gunman_build_id)
+add_dependencies(gunman_client gunman_build_id)
 
 enable_testing()
 add_subdirectory(tools)

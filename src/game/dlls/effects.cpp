@@ -15,6 +15,7 @@
 #include "extdll.h"
 #include "util.h"
 #include "cbase.h"
+#include	"gamerules.h"
 #include "monsters.h"
 #include "customentity.h"
 #include "effects.h"
@@ -2062,7 +2063,7 @@ void CMessage::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useT
 {
 	CBaseEntity *pPlayer = NULL;
 
-	if ( pev->spawnflags & SF_MESSAGE_ALL )
+	if ( ( pev->spawnflags & SF_MESSAGE_ALL ) || g_pGameRules->IsCoOp() )
 		UTIL_ShowMessageAll( STRING(pev->message) );
 	else
 	{

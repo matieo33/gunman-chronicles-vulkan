@@ -25,6 +25,7 @@
 #include	"extdll.h"
 #include	"util.h"
 #include	"cbase.h"
+#include	"gamerules.h"
 #include	"monsters.h"
 #include	"schedule.h"
 #include	"animation.h"
@@ -1546,7 +1547,7 @@ int CFriendlyGunner::IRelationship( CBaseEntity *pTarget )
 void CFriendlyGunner::PrescheduleThink( void )
 {
 	// the eye lights up while the player is in front
-	CBaseEntity *pPlayer = (CBaseEntity *)GET_PRIVATE( INDEXENT( 1 ) );
+	CBaseEntity *pPlayer = UTIL_NearestPlayer( pev->origin );
 	if ( pPlayer )
 	{
 		Vector vecForward;

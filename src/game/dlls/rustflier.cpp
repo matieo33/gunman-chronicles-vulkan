@@ -23,6 +23,7 @@
 #include "extdll.h"
 #include "util.h"
 #include "cbase.h"
+#include	"gamerules.h"
 #include "monsters.h"
 #include "weapons.h"
 #include "effects.h"
@@ -613,7 +614,7 @@ void CRustFlier :: Flight( void )
 	{
 		CBaseEntity *pPlayer = NULL;
 
-		pPlayer = UTIL_FindEntityByClassname( NULL, "player" );
+		pPlayer = UTIL_NearestPlayer( pev->origin );
 		// UNDONE: this needs to send different sounds to every player for multiplayer.
 		if (pPlayer)
 		{

@@ -86,18 +86,6 @@ second, so every use has to be reviewed. This is a main reason to add a rules cl
 **What decompiled source means here.** It can be read and changed like ordinary source, so little new reverse engineering is needed. It has never been compared with
 the 32-bit game in multiplayer, and a decompilation mistake would look like a co-op bug [H].
 
-### Legal position
-
-This is not legal advice. See [DEPENDENCIES.md](../project/DEPENDENCIES.md).
-
-- The engine is GPL-3.0-or-later. Distributing an engine binary means offering its source.
-- The Half-Life SDK licence limits use to non-commercial work on Valve games.
-- Gunman's own code, maps, models and sounds belong to their owners. The origin and licence of the decompiled source are not established.
-- Distribute entity **changes** as small patches where possible, and require everyone to own the game. A complete `.ent` file contains the map's original entity text.
-- The combination of GPL engine and SDK-derived game DLL is a known open question in this ecosystem. Get advice before publishing binaries.
-- TWHL forum users say the Sven Co-op team could not officially convert Gunman without the original developers' consent [R]
-  ([thread](https://twhl.info/thread/view/19779); only a search excerpt could be read).
-
 ## 4. What Xash3D FWGS provides
 
 ### Useful capabilities [V]

@@ -1175,6 +1175,8 @@ int CBaseMonster :: TakeDamage( entvars_t *pevInflictor, entvars_t *pevAttacker,
 		m_tLastTimeHurt = gpGlobals->time;
 	}
 
+	flDamage = CoopMonsterDamage( this, pevAttacker, flDamage );
+
 	//!!!LATER - make armor consideration here!
 	flTake = flDamage;
 
