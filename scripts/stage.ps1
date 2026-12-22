@@ -27,7 +27,7 @@ if (-not $GameDir) {
   $asked = $true
 }
 if (-not (Test-GameDir $GameDir)) { throw "Game folder not found: $GameDir\rewolf  (fix `$GameDir in scripts\config.local.ps1 or pass -GameDir)" }
-# The launchers need a full path, and a trailing backslash would escape the closing quote ("D:\" for a drive root).
+# A trailing backslash would escape the closing quote ("D:\" for a drive root).
 $GameDir = (Resolve-Path -LiteralPath $GameDir).ProviderPath.TrimEnd('\')
 if ($GameDir.EndsWith(':')) { $GameDir += "\." }
 if ($asked) {
@@ -129,7 +129,11 @@ if (Test-Path "$rw\controls_modern.cfg") {
 # devmenu.cfg (give* aliases for the F1 menu) is run on every launch because aliases are not saved.
 # $renderer is the ref_*.dll suffix. $rt is rt_force_disable and only means something to Vulkan.
 function New-Launcher([string]$renderer, [string]$title, [string]$rt) {
-$gameArg = $GameDir.Replace('%', '%%')
+# Game and run folder both inside the project: use a relative path, so the launchers survive moving or renaming the project.
+$runFull = (Resolve-Path -LiteralPath $RunDir).ProviderPath.TrimEnd('\')
+$gameArg = if ((Split-Path $runFull -Parent) -eq $Root -and $GameDir.StartsWith("$Root\", [StringComparison]::OrdinalIgnoreCase)) {
+  "%~dp0.." + $GameDir.Substring($Root.Length).Replace('%', '%%')
+} else { $GameDir.Replace('%', '%%') }
 $ref = if ($renderer) { "-ref $renderer " } else { "" }
 # Always written: the video menu can restart any launcher into Vulkan.
 $vkCfg = @"

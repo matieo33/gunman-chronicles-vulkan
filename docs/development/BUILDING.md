@@ -73,7 +73,8 @@ The game folder is the one that contains `rewolf\liblist.gam`. `run\` is not one
 3. `gamedata\` in the project, so `gamedata\rewolf` exists. Git ignores it. Copy your own install there; never commit it.
 4. It asks, and saves the answer in `config.local.ps1`. In a non-interactive shell it stops instead.
 
-The launchers keep the full path, so stage again after moving the game or the project.
+With the game in `gamedata\`, the launchers use a relative path and keep working when the project folder is moved or renamed. With a game
+folder elsewhere they keep its full path, so stage again after moving the game.
 
 ### Files the retail game does not have
 
@@ -84,6 +85,8 @@ Remake and are not in this repository. Put them in the game folder's `rewolf` (f
 ## Clean build
 
 Delete `build\` and `external\xash3d-fwgs\build\`. Never delete `run\`: it holds saves and settings.
+
+After moving or renaming the project folder no cleaning is needed: the next build starts from scratch by itself.
 
 ## Problems
 
