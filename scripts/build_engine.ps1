@@ -1,4 +1,4 @@
-# Build the engine, renderer and menu with upstream's waf and collect the results in build\engine.
+# Build the engine, both renderers and menu with upstream's waf and collect the results in build\engine.
 param([ValidateSet("release","debug")][string]$Type = "release")
 . "$PSScriptRoot\common.ps1"
 $ErrorActionPreference = "Stop"
@@ -20,7 +20,7 @@ try {
 } finally { Pop-Location }
 
 New-Item -ItemType Directory -Force $out | Out-Null
-$files = @("engine\xash.dll", "game_launch\xash3d.exe", "ref\vk\ref_vk.dll", "3rdparty\mainui\menu.dll",
+$files = @("engine\xash.dll", "game_launch\xash3d.exe", "ref\gl\ref_gl.dll", "ref\vk\ref_vk.dll", "3rdparty\mainui\menu.dll",
            "filesystem\filesystem_stdio.dll", "ref\vk\shaders\rt.meat") | ForEach-Object { Join-Path "$EngineDir\build" $_ }
 $files += Get-ChildItem "$EngineDir\build\ref\vk" -Recurse -Filter *.spv | ForEach-Object { $_.FullName }
 $files += "$SdlDir\lib\x64\SDL2.dll"

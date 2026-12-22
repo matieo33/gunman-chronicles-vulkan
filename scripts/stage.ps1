@@ -38,7 +38,7 @@ New-Item -ItemType Directory -Force $RunDir | Out-Null
 foreach ($f in "$BuildDir\engine\xash.dll", "$BuildDir\x64\bin\Release\gunman.dll", "$BuildDir\x64\bin\Release\client.dll") {
   if (-not (Test-Path $f)) { throw "Not built yet: $f (run scripts\build.ps1 -Target all)" }
 }
-# Engine, renderer, menu, SDL2.dll and shaders. ref_vk loads *.spv and rt.meat by bare name, so they belong in the run folder root.
+# Engine, both renderers, menu, SDL2.dll and Vulkan shaders. ref_vk loads *.spv and rt.meat by bare name, so they belong in the run folder root.
 Copy-Item "$BuildDir\engine\*" $RunDir -Force
 
 $rw = Join-Path $RunDir "rewolf"
@@ -84,8 +84,16 @@ if (Test-Path "$rw\controls_modern.cfg") {
 # First launch only: window size args and the modern key binds. Afterwards video/controls changes made in the menus are saved and kept.
 # -quietlog (engine patch): hides chatter/repeats in engine.log and the console; the full output goes to engine_verbose.log. Remove it from the bat for the raw log.
 # devmenu.cfg (F1-F10 test keys, give* aliases) is run on every launch because aliases are not saved.
-function New-Launcher([string]$rt, [string]$title) {
+# $renderer is the ref_*.dll suffix. $rt is rt_force_disable and only means something to Vulkan.
+function New-Launcher([string]$renderer, [string]$title, [string]$rt) {
 $gameArg = $GameDir.Replace('%', '%%')
+$vkCfg = if ($renderer -eq "vk") { @"
+
+if exist rewolf\vk.cfg findstr /v /b /c:"rt_force_disable" rewolf\vk.cfg > rewolf\vk.cfg.tmp
+if not exist rewolf\vk.cfg.tmp echo // vk.cfg> rewolf\vk.cfg.tmp
+>> rewolf\vk.cfg.tmp echo rt_force_disable "$rt"
+move /y rewolf\vk.cfg.tmp rewolf\vk.cfg > nul
+"@ } else { "" }
 @"
 @echo off
 cd /d "%~dp0"
@@ -93,12 +101,8 @@ rem $title. Original game folder is read-only (-rodir); engine log -> engine.log
 if not exist rewolf mkdir rewolf
 set FIRSTARGS=
 if not exist rewolf\.first_run set FIRSTARGS=-windowed -width 1280 -height 720 +exec controls_modern.cfg
-if not exist rewolf\.first_run echo done> rewolf\.first_run
-if exist rewolf\vk.cfg findstr /v /b /c:"rt_force_disable" rewolf\vk.cfg > rewolf\vk.cfg.tmp
-if not exist rewolf\vk.cfg.tmp echo // vk.cfg> rewolf\vk.cfg.tmp
->> rewolf\vk.cfg.tmp echo rt_force_disable "$rt"
-move /y rewolf\vk.cfg.tmp rewolf\vk.cfg > nul
-xash3d.exe -rodir "$gameArg" -game rewolf -ref vk %FIRSTARGS% -console -dev 2 -log -quietlog +exec controls_always.cfg +exec devmenu.cfg +exec graphics.cfg %*
+if not exist rewolf\.first_run echo done> rewolf\.first_run$vkCfg
+xash3d.exe -rodir "$gameArg" -game rewolf -ref $renderer %FIRSTARGS% -console -dev 2 -log -quietlog +exec controls_always.cfg +exec devmenu.cfg +exec graphics.cfg %*
 set RC=%errorlevel%
 if "%RC%"=="0" exit /b 0
 echo.
@@ -106,8 +110,9 @@ echo Game exited with code %RC%. See engine.log in this folder.
 pause
 "@
 }
-Set-Content "$RunDir\play_vulkan.bat" (New-Launcher "0" "Vulkan, ray tracing ON if the GPU supports it") -Encoding Oem
+Set-Content "$RunDir\play_opengl.bat" (New-Launcher "gl" "OpenGL") -Encoding Oem
+Set-Content "$RunDir\play_vulkan.bat" (New-Launcher "vk" "Vulkan, ray tracing ON if the GPU supports it" "0") -Encoding Oem
 # Raster (non-ray-traced): RT needs per-map .rad light files that Gunman lacks ("The map will be completely black").
-Set-Content "$RunDir\play_vulkan_raster.bat" (New-Launcher "1" "Vulkan, plain raster (ray tracing force-disabled)") -Encoding Oem
+Set-Content "$RunDir\play_vulkan_raster.bat" (New-Launcher "vk" "Vulkan, plain raster (ray tracing force-disabled)" "1") -Encoding Oem
 Write-Host "Staged $RunDir  (game data: $GameDir read-only)"
 Get-ChildItem "$rw\dlls","$rw\cl_dlls" | ForEach-Object { Write-Host ("  {0}  {1:N0} bytes" -f $_.FullName, $_.Length) }

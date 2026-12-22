@@ -1,8 +1,6 @@
-diff --git a/3rdparty/mainui/BaseMenu.cpp b/3rdparty/mainui/BaseMenu.cpp
-index a1f773c..b94c4b8 100755
 --- a/3rdparty/mainui/BaseMenu.cpp
 +++ b/3rdparty/mainui/BaseMenu.cpp
-@@ -58,13 +58,13 @@ const char	*uiSounds[] = {
+@@ -58,13 +58,13 @@
  
  // they match default WON colors.lst now, except alpha
  // a1ba: made uiColorHelp brighter so it's easier to read
@@ -23,10 +21,12 @@ index a1f773c..b94c4b8 100755
  unsigned int uiColorWhite       = 0xFFFFFFFF; // 255, 255, 255, 255 // useful for bitmaps
  unsigned int uiColorDkGrey      = 0x80404040; // 64,  64,  64,  128 // shadow and grayed items
  unsigned int uiColorBlack       = 0x80000000; //  0,   0,   0,  128 // some controls background
-@@ -215,6 +215,41 @@ void UI_FillRect( int x, int y, int width, int height, const unsigned int color
- 	EngFuncs::FillRGBA( x, y, width, height, r, g, b, a );
- }
+@@ -213,6 +213,41 @@
+ 	UnpackRGBA( r, g, b, a, color );
  
+ 	EngFuncs::FillRGBA( x, y, width, height, r, g, b, a );
++}
++
 +/*
 +=================
 +UI_DrawArrow
@@ -60,12 +60,10 @@ index a1f773c..b94c4b8 100755
 +			UI_FillRect( ax + i, ay + ( ah - rh ) / 2, 1, rh, color );
 +		}
 +	}
-+}
-+
+ }
+ 
  /*
- =================
- UI_DrawRectangleExt
-@@ -691,6 +726,7 @@ void UI_UpdateMenu( float flTime )
+@@ -691,6 +726,7 @@
  
  	// advance global time
  	uiStatic.realTime = flTime * 1000;
@@ -73,7 +71,7 @@ index a1f773c..b94c4b8 100755
  
  	// let's use engine credits "feature" for drawing client windows
  	if( uiStatic.client.IsActive( ))
-@@ -714,14 +750,31 @@ void UI_UpdateMenu( float flTime )
+@@ -714,12 +750,29 @@
  			if( UI_StartBackGroundMap( ))
  				return;
  
@@ -84,8 +82,8 @@ index a1f773c..b94c4b8 100755
  		}
  
  		uiStatic.firstDraw = false;
- 	}
- 
++	}
++
 +	// menu music: plays in the main menu (with or without the 3D background map), not in a real game
 +	{
 +		static bool musicOn = false;
@@ -103,12 +101,10 @@ index a1f773c..b94c4b8 100755
 +			}
 +		}
 +		else musicOn = false;
-+	}
-+
- 	// draw cursor
- 	UI_DrawMouseCursor();
+ 	}
  
-@@ -1231,7 +1284,7 @@ void UI_Init( void )
+ 	// draw cursor
+@@ -1231,7 +1284,7 @@
  	const bool czds = UI_IsCZDS();
  	uiStatic.renderPicbuttonText = ( gMenu.m_gameinfo.flags & GFL_RENDER_PICBUTTON_TEXT ) || czds;
  	uiStatic.hideBanners = czds;
@@ -117,11 +113,9 @@ index a1f773c..b94c4b8 100755
  
  	// trying to load colors.lst
  	UI_ApplyCustomColors ();
-diff --git a/3rdparty/mainui/BaseMenu.h b/3rdparty/mainui/BaseMenu.h
-index bc66d06..2ea3bdc 100755
 --- a/3rdparty/mainui/BaseMenu.h
 +++ b/3rdparty/mainui/BaseMenu.h
-@@ -92,6 +92,7 @@ typedef struct
+@@ -92,6 +92,7 @@
  	HFont hDefaultFont;
  	HFont hSmallFont;
  	HFont hBigFont;
@@ -129,7 +123,7 @@ index bc66d06..2ea3bdc 100755
  	HFont hConsoleFont;
  	HFont hBoldFont;
  	HFont hLightBlur;
-@@ -198,6 +199,11 @@ inline void UI_DrawPic( Point pos, Size size, const unsigned int color, const ch
+@@ -198,6 +199,11 @@
  	UI_DrawPic( pos, size, color, img, eRenderMode );
  }
  void UI_FillRect( int x, int y, int w, int h, const unsigned int color );
@@ -141,11 +135,9 @@ index bc66d06..2ea3bdc 100755
  inline void UI_FillRect( Point pos, Size size, const unsigned int color )
  {
  	UI_FillRect( pos.x, pos.y, size.w, size.h, color );
-diff --git a/3rdparty/mainui/controls/BackgroundBitmap.cpp b/3rdparty/mainui/controls/BackgroundBitmap.cpp
-index 058c5df..2a37043 100644
 --- a/3rdparty/mainui/controls/BackgroundBitmap.cpp
 +++ b/3rdparty/mainui/controls/BackgroundBitmap.cpp
-@@ -65,7 +65,9 @@ void CMenuBackgroundBitmap::VidInit()
+@@ -65,7 +65,9 @@
  
  void CMenuBackgroundBitmap::DrawInGameBackground()
  {
@@ -156,7 +148,7 @@ index 058c5df..2a37043 100644
  }
  
  void CMenuBackgroundBitmap::DrawColor()
-@@ -343,7 +345,7 @@ void CMenuBackgroundBitmap::UpdatePreference()
+@@ -343,7 +345,7 @@
  
  	// Enable logo.avi only for WON background, disable otherwise
  	if( s_state == DRAW_WON )
@@ -165,11 +157,9 @@ index 058c5df..2a37043 100644
  	else
  		s_bEnableLogoMovie = false;
  
-diff --git a/3rdparty/mainui/controls/CheckBox.cpp b/3rdparty/mainui/controls/CheckBox.cpp
-index 77d013b..62e45d6 100644
 --- a/3rdparty/mainui/controls/CheckBox.cpp
 +++ b/3rdparty/mainui/controls/CheckBox.cpp
-@@ -132,45 +132,25 @@ void CMenuCheckBox::Draw( void )
+@@ -132,45 +132,25 @@
  		EngFuncs::DrawConsoleString( coord, szStatusText );
  	}
  
@@ -178,7 +168,12 @@ index 77d013b..62e45d6 100644
 -		UI_DrawPic( m_scPos, m_scSize, uiColorWhite, szGrayedPic );
 -		return; // grayed
 -	}
--
++		const bool grayed = ( iFlags & QMF_GRAYED ) != 0;
++		const bool focus = !grayed && this == m_pParent->ItemAtCursor();
++		const int bw = Q_max( 2, (int)( 2 * uiStatic.scaleX ));
++		const int ba = grayed ? 90 : 255;
++		const unsigned int edge = focus ? PackRGBA( 140, 225, 255, ba ) : PackRGBA( 70, 120, 160, ba );
+ 
 -	if((( iFlags & QMF_MOUSEONLY ) && !( iFlags & QMF_HASMOUSEFOCUS ))
 -	   || ( this != m_pParent->ItemAtCursor() ) )
 -	{
@@ -187,12 +182,6 @@ index 77d013b..62e45d6 100644
 -		else UI_DrawPic( m_scPos, m_scSize, colorBase, szCheckPic );
 -		return; // no focus
 -	}
-+		const bool grayed = ( iFlags & QMF_GRAYED ) != 0;
-+		const bool focus = !grayed && this == m_pParent->ItemAtCursor();
-+		const int bw = Q_max( 2, (int)( 2 * uiStatic.scaleX ));
-+		const int ba = grayed ? 90 : 255;
-+		const unsigned int edge = focus ? PackRGBA( 140, 225, 255, ba ) : PackRGBA( 70, 120, 160, ba );
-+
 +		UI_FillRect( m_scPos, m_scSize, PackRGBA( 8, 16, 32, grayed ? 120 : 210 ));
 +		UI_FillRect( m_scPos.x, m_scPos.y, m_scSize.w, bw, edge );
 +		UI_FillRect( m_scPos.x, m_scPos.y + m_scSize.h - bw, m_scSize.w, bw, edge );
@@ -229,11 +218,9 @@ index 77d013b..62e45d6 100644
  	}
  }
  
-diff --git a/3rdparty/mainui/controls/DropDown.cpp b/3rdparty/mainui/controls/DropDown.cpp
-index c7b9ce8..062ff34 100644
 --- a/3rdparty/mainui/controls/DropDown.cpp
 +++ b/3rdparty/mainui/controls/DropDown.cpp
-@@ -240,7 +240,8 @@ void CMenuDropDown::Draw()
+@@ -240,7 +240,8 @@
  	// arrow
  	CImage &arrow = m_isOpen ? m_ArrowOpened : m_ArrowClosed;
  	Point arrowPoint( arrowX, selectedPos.y + (selectedSize.h - m_ArrowSize.h)/2 );
@@ -243,11 +230,9 @@ index c7b9ce8..062ff34 100644
  }
  
  void CMenuDropDownStr::UpdateEditable()
-diff --git a/3rdparty/mainui/controls/Framework.cpp b/3rdparty/mainui/controls/Framework.cpp
-index 194bf94..b245ae9 100644
 --- a/3rdparty/mainui/controls/Framework.cpp
 +++ b/3rdparty/mainui/controls/Framework.cpp
-@@ -49,6 +49,20 @@ void CMenuFramework::Draw()
+@@ -49,6 +49,20 @@
  	static CMenuBaseItem *lastItem;
  	CMenuBaseItem *item;
  
@@ -268,7 +253,7 @@ index 194bf94..b245ae9 100644
  	BaseClass::Draw();
  
  	item = ItemAtCursor();
-@@ -66,16 +80,14 @@ void CMenuFramework::Draw()
+@@ -66,16 +80,14 @@
  	// WON-styled goes here, let's leave it here...
  	if( item && item == lastItem && !FBitSet( item->iFlags, QMF_NOTIFY ) && item->szStatusText != NULL )
  	{
@@ -293,15 +278,12 @@ index 194bf94..b245ae9 100644
  	}
  	else statusFadeTime = uiStatic.realTime;
  }
-@@ -226,37 +238,56 @@ CMenuFramework::CMenuBannerBitmap::CMenuBannerBitmap()
+@@ -226,37 +238,56 @@
  	SetRect( UI_BANNER_POSX, UI_BANNER_POSY, UI_BANNER_WIDTH, UI_BANNER_HEIGHT );
  }
  
--void CMenuFramework::CMenuBannerBitmap::SetPicture(const char *pic)
 +static const char *Banner_TitleFromPic( const char *pic )
- {
--	if( uiStatic.lowmemory || uiStatic.hideBanners )
--		return;
++{
 +	static const struct { const char *key, *title; } titles[] = {
 +		{ "head_advanced", "Advanced controls" }, { "head_advoptions", "Game options" }, { "head_audio", "Audio" },
 +		{ "head_config", "Configuration" }, { "head_controls", "Controls" }, { "head_creategame", "Create server" },
@@ -324,10 +306,10 @@ index 194bf94..b245ae9 100644
 +
 +	return nullptr;
 +}
- 
--	image.Load( pic );
-+void CMenuFramework::CMenuBannerBitmap::SetPicture(const char *pic)
-+{
++
+ void CMenuFramework::CMenuBannerBitmap::SetPicture(const char *pic)
+ {
+-	if( uiStatic.lowmemory || uiStatic.hideBanners )
 +	// the old glowing bitmap titles are replaced by crisp text
 +	szName = Banner_TitleFromPic( pic );
 +	if( !szName )
@@ -337,14 +319,21 @@ index 194bf94..b245ae9 100644
 +		if( !strncmp( base, "head_", 5 )) base += 5;
 +		szName = base;
 +	}
- }
- 
- void CMenuFramework::CMenuBannerBitmap::Draw( Point pt, Size sz )
- {
--	if( uiStatic.hideBanners )
++}
++
++void CMenuFramework::CMenuBannerBitmap::Draw( Point pt, Size sz )
++{
 +	if( uiStatic.hideBanners || !szName || !szName[0] )
  		return;
  
+-	image.Load( pic );
+-}
+-
+-void CMenuFramework::CMenuBannerBitmap::Draw( Point pt, Size sz )
+-{
+-	if( uiStatic.hideBanners )
+-		return;
+-
 -	if( image.IsValid() )
 -	{
 -		UI_DrawPic( pt, sz, uiColorWhite, image, QM_DRAWADDITIVE );
@@ -373,11 +362,9 @@ index 194bf94..b245ae9 100644
  }
  
  void CMenuFramework::CMenuBannerBitmap::Draw()
-diff --git a/3rdparty/mainui/controls/Framework.h b/3rdparty/mainui/controls/Framework.h
-index f1db70e..8d474d1 100644
 --- a/3rdparty/mainui/controls/Framework.h
 +++ b/3rdparty/mainui/controls/Framework.h
-@@ -27,6 +27,7 @@ GNU General Public License for more details.
+@@ -27,6 +27,7 @@
  class CMenuFramework : public CMenuBaseWindow
  {
  public:
@@ -385,11 +372,9 @@ index f1db70e..8d474d1 100644
  	typedef CMenuBaseWindow BaseClass;
  
  	CMenuFramework( const char *name = "Unnamed Framework" );
-diff --git a/3rdparty/mainui/controls/MovieBanner.cpp b/3rdparty/mainui/controls/MovieBanner.cpp
-index f40becb..dd8322e 100755
 --- a/3rdparty/mainui/controls/MovieBanner.cpp
 +++ b/3rdparty/mainui/controls/MovieBanner.cpp
-@@ -20,6 +20,11 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+@@ -20,6 +20,11 @@
  #include "MovieBanner.h"
  #include "BackgroundBitmap.h"
  
@@ -401,7 +386,7 @@ index f40becb..dd8322e 100755
  // In WON menus the background is always 640x480
  const float splashWidth = 640.0f;
  const float splashHeight = 480.0f;
-@@ -29,7 +34,7 @@ void CMenuMovieBanner::VidInit()
+@@ -29,7 +34,7 @@
  	// decoration, must not take keyboard focus
  	SetBits( iFlags, QMF_INACTIVE );
  
@@ -410,7 +395,7 @@ index f40becb..dd8322e 100755
  
  	float xScale, yScale;
  	float xOffset = 0, yOffset = 0;
-@@ -47,14 +52,14 @@ void CMenuMovieBanner::VidInit()
+@@ -47,14 +52,14 @@
  			xScale = ScreenWidth / splashWidth;
  			yScale = xScale;
  
@@ -427,7 +412,7 @@ index f40becb..dd8322e 100755
  		}
  	}
  
-@@ -78,11 +83,15 @@ void CMenuMovieBanner::Draw()
+@@ -78,11 +83,15 @@
  	if( !CMenuBackgroundBitmap::ShouldDrawLogoMovie() )
  		return;
  
@@ -444,11 +429,9 @@ index f40becb..dd8322e 100755
 -	EngFuncs::DrawLogo( "logo.avi", m_scPos.x, m_scPos.y, m_scSize.w, m_scSize.h );
 +	EngFuncs::DrawLogo( LogoName(), m_scPos.x, m_scPos.y, m_scSize.w, m_scSize.h );
  }
-diff --git a/3rdparty/mainui/controls/PicButton.cpp b/3rdparty/mainui/controls/PicButton.cpp
-index 7a7f822..2067072 100644
 --- a/3rdparty/mainui/controls/PicButton.cpp
 +++ b/3rdparty/mainui/controls/PicButton.cpp
-@@ -219,6 +219,86 @@ void CMenuPicButton::DrawButton( int r, int g, int b, int a, wrect_t *rects, int
+@@ -219,6 +219,86 @@
  	EngFuncs::PIC_DrawAdditive( m_scPos, uiStatic.buttons_draw_size.Scale(), &rects[state] );
  }
  
@@ -535,7 +518,7 @@ index 7a7f822..2067072 100644
  /*
  =================
  CMenuPicButton::Draw
-@@ -226,6 +306,12 @@ CMenuPicButton::Draw
+@@ -226,6 +306,12 @@
  */
  void CMenuPicButton::Draw( )
  {
@@ -548,11 +531,9 @@ index 7a7f822..2067072 100644
  	int state = BUTTON_NOFOCUS;
  
  	if( iFlags & (QMF_HASMOUSEFOCUS|QMF_HASKEYBOARDFOCUS))
-diff --git a/3rdparty/mainui/controls/PicButton.h b/3rdparty/mainui/controls/PicButton.h
-index abd475f..da6937c 100644
 --- a/3rdparty/mainui/controls/PicButton.h
 +++ b/3rdparty/mainui/controls/PicButton.h
-@@ -44,7 +44,15 @@ public:
+@@ -44,7 +44,15 @@
  
  	bool bEnableTransitions;
  	bool bPulse;
@@ -568,11 +549,9 @@ index abd475f..da6937c 100644
  	bool bRollOver;
  
  	void CheckWindowChanged( void );
-diff --git a/3rdparty/mainui/controls/Slider.cpp b/3rdparty/mainui/controls/Slider.cpp
-index 1159ec9..050b67f 100644
 --- a/3rdparty/mainui/controls/Slider.cpp
 +++ b/3rdparty/mainui/controls/Slider.cpp
-@@ -195,12 +195,17 @@ void CMenuSlider::Draw( void )
+@@ -195,12 +195,17 @@
  		* ( m_scSize.w - m_iSliderOutlineWidth - (m_scCenterBox.w) );
  
  
@@ -596,11 +575,9 @@ index 1159ec9..050b67f 100644
  
  	textHeight = m_scPos.y - (m_scChSize * 1.5f);
  	UI_DrawString( font, m_scPos.x, textHeight, m_scSize.w, m_scChSize, szName, uiColorHelp, m_scChSize, eTextAlignment, textflags | ETF_FORCECOL );
-diff --git a/3rdparty/mainui/controls/SpinControl.cpp b/3rdparty/mainui/controls/SpinControl.cpp
-index 1302605..b59baac 100644
 --- a/3rdparty/mainui/controls/SpinControl.cpp
 +++ b/3rdparty/mainui/controls/SpinControl.cpp
-@@ -178,8 +178,8 @@ void CMenuSpinControl::Draw( void )
+@@ -178,8 +178,8 @@
  		UI::Scissor::PushScissor( scCenterPos, scCenterBox );
  		UI_DrawString( font, scCenterPos, scCenterBox, m_szDisplay, uiColorDkGrey, m_scChSize, eTextAlignment, textflags | ETF_FORCECOL );
  		UI::Scissor::PopScissor();
@@ -611,7 +588,7 @@ index 1302605..b59baac 100644
  		return; // grayed
  	}
  
-@@ -188,8 +188,8 @@ void CMenuSpinControl::Draw( void )
+@@ -188,8 +188,8 @@
  		UI::Scissor::PushScissor( scCenterPos, scCenterBox );
  		UI_DrawString( font, scCenterPos, scCenterBox, m_szDisplay, colorBase, m_scChSize, eTextAlignment, textflags );
  		UI::Scissor::PopScissor();
@@ -622,7 +599,7 @@ index 1302605..b59baac 100644
  		return;		// No focus
  	}
  
-@@ -202,8 +202,8 @@ void CMenuSpinControl::Draw( void )
+@@ -202,8 +202,8 @@
  		UI::Scissor::PushScissor( scCenterPos, scCenterBox );
  		UI_DrawString( font, scCenterPos, scCenterBox, m_szDisplay, colorFocus, m_scChSize, eTextAlignment, textflags );
  		UI::Scissor::PopScissor();
@@ -633,7 +610,7 @@ index 1302605..b59baac 100644
  	}
  	else if( eFocusAnimation == QM_PULSEIFFOCUS )
  	{
-@@ -214,8 +214,8 @@ void CMenuSpinControl::Draw( void )
+@@ -214,8 +214,8 @@
  		UI::Scissor::PushScissor( scCenterPos, scCenterBox );
  		UI_DrawString( font, scCenterPos, scCenterBox, m_szDisplay, color, m_scChSize, eTextAlignment, textflags );
  		UI::Scissor::PopScissor();
@@ -644,11 +621,9 @@ index 1302605..b59baac 100644
  	}
  }
  
-diff --git a/3rdparty/mainui/controls/Table.cpp b/3rdparty/mainui/controls/Table.cpp
-index 391b363..68dd7be 100644
 --- a/3rdparty/mainui/controls/Table.cpp
 +++ b/3rdparty/mainui/controls/Table.cpp
-@@ -700,8 +700,8 @@ void CMenuTable::Draw()
+@@ -700,8 +700,8 @@
  	// draw the arrows
  	if( iFlags & QMF_GRAYED )
  	{
@@ -659,7 +634,7 @@ index 391b363..68dd7be 100644
  	}
  	else
  	{
-@@ -715,8 +715,8 @@ void CMenuTable::Draw()
+@@ -715,8 +715,8 @@
  
  		if(this != m_pParent->ItemAtCursor())
  		{
@@ -670,7 +645,7 @@ index 391b363..68dd7be 100644
  		}
  		else
  		{
-@@ -726,8 +726,8 @@ void CMenuTable::Draw()
+@@ -726,8 +726,8 @@
  
  			if( eFocusAnimation == QM_HIGHLIGHTIFFOCUS )
  			{
@@ -681,7 +656,7 @@ index 391b363..68dd7be 100644
  			}
  			else if( eFocusAnimation == QM_PULSEIFFOCUS )
  			{
-@@ -735,8 +735,8 @@ void CMenuTable::Draw()
+@@ -735,8 +735,8 @@
  
  				color = PackAlpha( colorBase, 255 * (0.5f + 0.5f * sin( (float)uiStatic.realTime / UI_PULSE_DIVISOR )));
  
@@ -692,11 +667,9 @@ index 391b363..68dd7be 100644
  			}
  		}
  	}
-diff --git a/3rdparty/mainui/font/FontManager.cpp b/3rdparty/mainui/font/FontManager.cpp
-index e319369..43185be 100644
 --- a/3rdparty/mainui/font/FontManager.cpp
 +++ b/3rdparty/mainui/font/FontManager.cpp
-@@ -30,8 +30,8 @@ GNU General Public License for more details.
+@@ -30,8 +30,8 @@
  #include "BitmapFont.h"
  #include "utflib.h"
  
@@ -707,18 +680,15 @@ index e319369..43185be 100644
  #define DEFAULT_WEIGHT   500
  
  CFontManager *g_FontMgr;
-@@ -84,6 +84,8 @@ void CFontManager::VidInit( void )
+@@ -83,6 +83,8 @@
+ 			.Create();
  		uiStatic.hBigFont     = CFontBuilder( DEFAULT_MENUFONT, UI_BIG_CHAR_HEIGHT * scale, DEFAULT_WEIGHT )
  			.SetHandleNum( QM_BIGFONT )
- 			.Create();
-+		uiStatic.hTitleFont   = CFontBuilder( DEFAULT_MENUFONT, 96 * scale, 800 )
 +			.Create();
++		uiStatic.hTitleFont   = CFontBuilder( DEFAULT_MENUFONT, 96 * scale, 800 )
+ 			.Create();
  		uiStatic.hBoldFont = CFontBuilder( DEFAULT_MENUFONT, UI_MED_CHAR_HEIGHT * scale, 1000 )
  			.SetHandleNum( QM_BOLDFONT )
- 			.Create();
-diff --git a/3rdparty/mainui/menus/GraphicsExperimental.cpp b/3rdparty/mainui/menus/GraphicsExperimental.cpp
-new file mode 100644
-index 0000000..9ef1a51
 --- /dev/null
 +++ b/3rdparty/mainui/menus/GraphicsExperimental.cpp
 @@ -0,0 +1,123 @@
@@ -845,9 +815,6 @@ index 0000000..9ef1a51
 +}
 +
 +ADD_MENU( menu_graphicsexp, CMenuGraphicsExp, UI_GraphicsExp_Menu );
-diff --git a/3rdparty/mainui/menus/GraphicsFx.cpp b/3rdparty/mainui/menus/GraphicsFx.cpp
-new file mode 100644
-index 0000000..50058ea
 --- /dev/null
 +++ b/3rdparty/mainui/menus/GraphicsFx.cpp
 @@ -0,0 +1,225 @@
@@ -1076,11 +1043,9 @@ index 0000000..50058ea
 +}
 +
 +ADD_MENU( menu_graphicsfx, CMenuGraphicsFx, UI_GraphicsFx_Menu );
-diff --git a/3rdparty/mainui/menus/Main.cpp b/3rdparty/mainui/menus/Main.cpp
-index 843aa9f..69acac8 100644
 --- a/3rdparty/mainui/menus/Main.cpp
 +++ b/3rdparty/mainui/menus/Main.cpp
-@@ -38,10 +38,46 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+@@ -38,10 +38,46 @@
  #define ART_CLOSEBTN_F	"gfx/shell/cls_f"
  #define ART_CLOSEBTN_D	"gfx/shell/cls_d"
  
@@ -1128,7 +1093,7 @@ index 843aa9f..69acac8 100644
  
  	bool KeyDown( int key ) override;
  
-@@ -51,6 +87,7 @@ private:
+@@ -51,6 +87,7 @@
  	void _Init() override;
  	void _VidInit( ) override;
  	void Think() override;
@@ -1136,7 +1101,7 @@ index 843aa9f..69acac8 100644
  
  	void VidInit(bool connected);
  
-@@ -61,6 +98,7 @@ private:
+@@ -61,6 +98,7 @@
  
  	CMenuAnimatedBanner animatedBanner;
  	CMenuMovieBanner movieBanner;
@@ -1144,7 +1109,7 @@ index 843aa9f..69acac8 100644
  
  	CMenuPicButton	console;
  	CMenuPicButton	resumeGame;
-@@ -172,7 +210,6 @@ void CMenuMain::_Init( void )
+@@ -172,7 +210,6 @@
  
  	// console
  	console.SetNameAndStatus( L( "GameUI_Console" ), L( "Show console" ) );
@@ -1152,7 +1117,7 @@ index 843aa9f..69acac8 100644
  	console.SetPicture( PC_CONSOLE );
  	console.SetVisibility( gpGlobals->developer );
  	SET_EVENT_MULTI( console.onReleased,
-@@ -183,36 +220,29 @@ void CMenuMain::_Init( void )
+@@ -183,36 +220,29 @@
  
  	resumeGame.SetNameAndStatus( L( "GameUI_GameMenu_ResumeGame" ), L( "StringsList_188" ) );
  	resumeGame.SetPicture( PC_RESUME_GAME );
@@ -1189,7 +1154,7 @@ index 843aa9f..69acac8 100644
  
  	if( UI_IsCZDS( ))
  	{
-@@ -223,17 +253,14 @@ void CMenuMain::_Init( void )
+@@ -223,17 +253,14 @@
  
  	customGame.SetNameAndStatus( L( "GameUI_ChangeGame" ), L( "StringsList_530" ) );
  	customGame.SetPicture( PC_CUSTOM_GAME );
@@ -1207,7 +1172,7 @@ index 843aa9f..69acac8 100644
  	quit.onReleased = VoidCb( &CMenuMain::QuitDialogCb );
  
  	quitButton.SetPicture( ART_CLOSEBTN_N, ART_CLOSEBTN_F, ART_CLOSEBTN_D );
-@@ -246,6 +273,15 @@ void CMenuMain::_Init( void )
+@@ -246,6 +273,15 @@
  	minimizeBtn.eFocusAnimation = QM_HIGHLIGHTIFFOCUS;
  	minimizeBtn.onReleased.SetCommand( false, "minimize\n" );
  
@@ -1223,16 +1188,16 @@ index 843aa9f..69acac8 100644
  	const bool mpOnly = gMenu.m_gameinfo.gamemode == GAME_MULTIPLAYER_ONLY;
  	const bool hasStartMap = gMenu.m_gameinfo.startmap[0] != 0;
  
-@@ -284,6 +320,8 @@ void CMenuMain::_Init( void )
+@@ -283,6 +319,8 @@
+ 	{
  		AddItem( movieBanner );
  	}
- 
-+	AddItem( panel );
 +
++	AddItem( panel );
+ 
  	dialog.Link( this );
  
- 	AddItem( banner );
-@@ -310,10 +348,8 @@ void CMenuMain::_Init( void )
+@@ -310,10 +348,8 @@
  	if ( bCustomGame )
  		AddItem( customGame );
  
@@ -1244,7 +1209,7 @@ index 843aa9f..69acac8 100644
  }
  
  /*
-@@ -323,76 +359,11 @@ UI_Main_Init
+@@ -323,76 +359,11 @@
  */
  void CMenuMain::VidInit( bool connected )
  {
@@ -1322,7 +1287,7 @@ index 843aa9f..69acac8 100644
  
  	// now figure out what's visible
  	resumeGame.SetVisibility( connected );
-@@ -400,7 +371,7 @@ void CMenuMain::VidInit( bool connected )
+@@ -400,7 +371,7 @@
  
  	if( connected && single )
  	{
@@ -1331,7 +1296,7 @@ index 843aa9f..69acac8 100644
  		saveRestore.SetPicture( PC_SAVE_LOAD_GAME );
  		saveRestore.onReleased = UI_SaveLoad_Menu;
  	}
-@@ -410,6 +381,52 @@ void CMenuMain::VidInit( bool connected )
+@@ -410,6 +381,52 @@
  		saveRestore.SetPicture( PC_LOAD_GAME );
  		saveRestore.onReleased = UI_LoadGame_Menu;
  	}
@@ -1384,11 +1349,9 @@ index 843aa9f..69acac8 100644
  }
  
  void CMenuMain::_VidInit()
-diff --git a/3rdparty/mainui/menus/Video.cpp b/3rdparty/mainui/menus/Video.cpp
-index d5216cb..e297a96 100644
 --- a/3rdparty/mainui/menus/Video.cpp
 +++ b/3rdparty/mainui/menus/Video.cpp
-@@ -24,6 +24,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+@@ -24,6 +24,9 @@
  
  #define ART_BANNER		"gfx/shell/head_video"
  
@@ -1398,11 +1361,22 @@ index d5216cb..e297a96 100644
  class CMenuVideo : public CMenuFramework
  {
  public:
-diff --git a/3rdparty/mainui/menus/VideoOptions.cpp b/3rdparty/mainui/menus/VideoOptions.cpp
-index 69dd50a..2eb0d8e 100644
+@@ -46,6 +49,12 @@
+ 		menu_video->AddItem( menu_video->banner );
+ 		menu_video->AddButton( L( "Video options" ), L( "Set video options such as screen size, gamma and image quality." ), PC_VID_OPT, UI_VidOptions_Menu, QMF_NOTIFY );
+ 		menu_video->AddButton( L( "Video modes" ), L( "Set video modes and configure 3D accelerators." ), PC_VID_MODES, UI_VidModes_Menu, QMF_NOTIFY );
++		// these pages drive ref_gl cvars only. Switching renderer needs a restart, so checking once is enough
++		if( !stricmp( EngFuncs::GetCvarString( "r_refdll_loaded" ), "gl" ))
++		{
++			menu_video->AddButton( L( "Graphics effects" ), L( "Quality presets and switches for lighting, shadows, reflections and post-processing effects." ), PC_VID_OPT, UI_GraphicsFx_Menu, QMF_NOTIFY );
++			menu_video->AddButton( L( "Experimental" ), L( "Ray traced shadows, ambient occlusion and reflections, and probe bounce lighting. Off by default." ), PC_VID_OPT, UI_GraphicsExp_Menu, QMF_NOTIFY );
++		}
+ 		menu_video->AddButton( L( "Done" ), L( "Go back to the previous menu" ), PC_DONE, VoidCb( &CMenuFramework::Hide ), QMF_NOTIFY );
+ 	}
+ 
 --- a/3rdparty/mainui/menus/VideoOptions.cpp
 +++ b/3rdparty/mainui/menus/VideoOptions.cpp
-@@ -380,6 +380,16 @@ void CMenuVidOptions::Reload()
+@@ -380,6 +380,16 @@
  		filtering.SetInactive( true );
  	}
  

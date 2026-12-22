@@ -1,0 +1,2433 @@
+--- a/ref/gl/gl_backend.c
++++ b/ref/gl/gl_backend.c
+@@ -587,7 +587,7 @@
+ 	case VID_LEVELSHOT:
+ 	case VID_MINISHOT:
+ 		flags |= IMAGE_RESAMPLE;
+-		height = shot_type == VID_MINISHOT ? 200 : 480;
++		height = shot_type == VID_MINISHOT ? 360 : 480; // was 200: save thumbnails looked blurry when enlarged by the menu
+ 		width = Q_rint( height * ((double)r_shot->width / r_shot->height ));
+ 		break;
+ 	case VID_MAPSHOT:
+--- a/ref/gl/gl_context.c
++++ b/ref/gl/gl_context.c
+@@ -84,6 +84,11 @@
+ 
+ static void Mod_BrushUnloadTextures( model_t *mod )
+ {
++	// external bsp models (e.g. the spawnable tank) load textures by name and so share
++	// them with the world; freeing them here would pull the floor out from under the next map
++	if( !FBitSet( mod->flags, MODEL_WORLD ) && mod->name[0] != '*' )
++		return;
++
+ 	for( int i = 0; i < mod->numtextures; i++ )
+ 	{
+ 		texture_t *tx = mod->textures[i];
+@@ -422,6 +427,7 @@
+ 	if( R_HasEnabledVBO( ))
+ 		R_GenerateVBO();
+ 	R_ResetRipples();
++	GL_RT_NewMap();
+ 
+ 	if( gEngfuncs.drawFuncs->R_NewMap != NULL )
+ 		gEngfuncs.drawFuncs->R_NewMap();
+--- a/ref/gl/gl_decals.c
++++ b/ref/gl/gl_decals.c
+@@ -409,6 +409,15 @@
+ 	float	decalWorldScale[2];
+ 	vec3_t	textureSpaceBasis[3];
+ 
++	// surfaces of models loaded at runtime may have no polygons built: nothing to project onto
++	if( !surf->polys )
++	{
++		if( pVertCount )
++			*pVertCount = 0;
++
++		return g_DecalClipVerts[0];
++	}
++
+ 	// figure out where the decal maps onto the surface.
+ 	R_SetupDecalClip( pDecal, surf, texture, textureSpaceBasis, decalWorldScale );
+ 
+--- a/ref/gl/gl_fbo.c
++++ b/ref/gl/gl_fbo.c
+@@ -15,6 +15,14 @@
+ 
+ #include "gl_local.h"
+ 
++#ifndef GL_UNSIGNED_INT_24_8
++#define GL_UNSIGNED_INT_24_8 0x84FA
++#endif
++
++static GLuint post_depth;       // scene depth(+stencil) as a texture, used by SSAO
++static int post_depth_w, post_depth_h;
++static qboolean post_depth_failed;
++
+ #if !XASH_GLES || !XASH_GL_STATIC
+ static void GL_FreeRenderTarget( gl_rendertarget_t *target )
+ {
+@@ -127,6 +135,16 @@
+ {
+ 	GL_FreeRenderTarget( &tr.targets.msaa );
+ 	GL_FreeRenderTarget( &tr.targets.scene );
++	GL_FreeRenderTarget( &tr.targets.bloom[0] );
++	GL_FreeRenderTarget( &tr.targets.bloom[1] );
++	GL_FreeRenderTarget( &tr.targets.ao[0] );
++	GL_FreeRenderTarget( &tr.targets.ao[1] );
++	GL_FreeRenderTarget( &tr.targets.world );
++	if( post_depth )
++	{
++		pglDeleteTextures( 1, &post_depth );
++		post_depth = 0;
++	}
+ 	GL_FreeRenderTarget( &tr.targets.screen );
+ 	glState.sceneTargetDrawn = false;
+ }
+@@ -198,7 +216,7 @@
+ {
+ 	int width, height;
+ 	float scale = bound( 0.1f, r_scene_scale.value, 8.0f );
+-	qboolean wanted = scale != 1.0f;
++	qboolean wanted = scale != 1.0f || r_post.value != 0.0f;
+ 
+ 	GL_GetWindowSize( &width, &height );
+ 
+@@ -223,7 +241,9 @@
+ 
+ 	if( GL_RenderTargetsActive( ) && tr.targets.scene.width == scene_width && tr.targets.scene.height == scene_height
+ 		&& tr.targets.screen.width == width && tr.targets.screen.height == height
+-		&& tr.targets.msaa.samples == samples )
++		&& tr.targets.msaa.samples == samples
++		&& ( !tr.targets.bloom[0].fbo ) == ( !r_post.value )
++		&& ( !post_depth ) == ( !r_post.value ) || ( GL_RenderTargetsActive() && post_depth_failed && r_post.value && tr.targets.scene.width == scene_width && tr.targets.scene.height == scene_height && tr.targets.screen.width == width && tr.targets.screen.height == height && tr.targets.msaa.samples == samples ))
+ 	{
+ 		pglBindFramebuffer( GL_FRAMEBUFFER, tr.targets.screen.fbo );
+ 		glState.sceneTargetDrawn = false;
+@@ -231,6 +251,7 @@
+ 	}
+ 
+ 	GL_FreeRenderTargets();
++	post_depth_failed = false;
+ 
+ 	if( tr.targets.failed )
+ 		return;
+@@ -255,16 +276,89 @@
+ 		return;
+ 	}
+ 
++	if( r_post.value )
++	{
++		int bw = Q_max( 1, width / 4 ), bh = Q_max( 1, height / 4 );
++
++		if( !GL_CreateRenderTarget( &tr.targets.bloom[0], "*fbo_bloom0", bw, bh, 0, RT_COLOR_TEXTURE )
++			|| !GL_CreateRenderTarget( &tr.targets.bloom[1], "*fbo_bloom1", bw, bh, 0, RT_COLOR_TEXTURE ))
++		{
++			GL_FreeRenderTarget( &tr.targets.bloom[0] );
++			GL_FreeRenderTarget( &tr.targets.bloom[1] );
++			gEngfuncs.Con_Printf( S_WARN "r_post: can't create bloom targets, bloom disabled\n" );
++		}
++	}
++
++	if( r_post.value )
++	{
++		// scene depth as a texture for SSAO
++		const gl_rendertarget_t *sc = &tr.targets.scene;
++		GLenum st;
++
++		pglGenTextures( 1, &post_depth );
++		GL_SelectTexture( XASH_TEXTURE0 );
++		pglBindTexture( GL_TEXTURE_2D, post_depth );
++		glState.currentTextures[0] = -1;
++		pglTexImage2D( GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, sc->width, sc->height, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, NULL );
++		pglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST );
++		pglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST );
++		pglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE );
++		pglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE );
++
++		pglBindFramebuffer( GL_FRAMEBUFFER, sc->fbo );
++		pglFramebufferRenderbuffer( GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, 0 );
++		pglFramebufferRenderbuffer( GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, 0 );
++		pglFramebufferTexture2D( GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, post_depth, 0 );
++		st = pglCheckFramebufferStatus( GL_FRAMEBUFFER );
++
++		if( st != GL_FRAMEBUFFER_COMPLETE )
++		{
++			// go back to the renderbuffer depth
++			pglFramebufferTexture2D( GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, 0, 0 );
++			if( sc->depth )
++			{
++				pglFramebufferRenderbuffer( GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, sc->depth );
++				if( glState.stencilEnabled )
++					pglFramebufferRenderbuffer( GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, sc->depth );
++			}
++			pglDeleteTextures( 1, &post_depth );
++			post_depth = 0;
++			post_depth_failed = true;
++			gEngfuncs.Con_Printf( S_WARN "r_post: can't use scene depth as texture (0x%x), ambient occlusion disabled\n", st );
++		}
++		else
++		{
++			int aw = sc->width, ah = sc->height;
++			post_depth_w = sc->width;
++			post_depth_h = sc->height;
++
++			if( !GL_CreateRenderTarget( &tr.targets.ao[0], "*fbo_ao0", aw, ah, 0, RT_COLOR_TEXTURE )
++				|| !GL_CreateRenderTarget( &tr.targets.ao[1], "*fbo_ao1", aw, ah, 0, RT_COLOR_TEXTURE ))
++			{
++				GL_FreeRenderTarget( &tr.targets.ao[0] );
++				GL_FreeRenderTarget( &tr.targets.ao[1] );
++				gEngfuncs.Con_Printf( S_WARN "r_post: can't create AO targets, ambient occlusion disabled\n" );
++			}
++
++			if( !GL_CreateRenderTarget( &tr.targets.world, "*fbo_world", aw, ah, 0, RT_COLOR_TEXTURE ))
++			{
++				GL_FreeRenderTarget( &tr.targets.world );
++				gEngfuncs.Con_Printf( S_WARN "r_post: can't create world-lighting target, those effects are off\n" );
++			}
++		}
++		pglBindFramebuffer( GL_FRAMEBUFFER, 0 );
++	}
++
+ 	gEngfuncs.Con_Reportf( "%s: scene %dx%d (%dx MSAA), screen %dx%d\n", __func__, scene_width, scene_height, samples, width, height );
+ 
+ 	pglBindFramebuffer( GL_FRAMEBUFFER, tr.targets.screen.fbo );
+ }
+ 
+-static void GL_DrawTargetQuad( const gl_rendertarget_t *rt, int x, int y, int width, int height, GLint filter )
++static void GL_DrawQuadImpl( const gl_rendertarget_t *rt, GLuint raw, int x, int y, int width, int height, GLint filter )
+ {
+ 	matrix4x4 m;
+ 
+-	if( !rt->texnum )
++	if( !raw && !rt->texnum )
+ 	{
+ 		gEngfuncs.Con_Printf( S_ERROR "%s: render target has no color texture\n", __func__ );
+ 		return;
+@@ -287,9 +381,19 @@
+ 	pglDisable( GL_FOG );
+ 	pglColor4f( 1.0f, 1.0f, 1.0f, 1.0f );
+ 
+-	GL_Bind( XASH_TEXTURE0, rt->texnum );
+-	pglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter );
+-	pglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter );
++	if( raw )
++	{
++		GL_SelectTexture( XASH_TEXTURE0 );
++		pglBindTexture( GL_TEXTURE_2D, raw );
++		glState.currentTextures[0] = -1;
++		glState.currentTextureTargets[0] = GL_TEXTURE_2D;
++	}
++	else
++	{
++		GL_Bind( XASH_TEXTURE0, rt->texnum );
++		pglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter );
++		pglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter );
++	}
+ 	pglTexEnvi( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE );
+ 
+ 	pglBegin( GL_QUADS );
+@@ -306,11 +410,26 @@
+ 	pglTexEnvi( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE );
+ }
+ 
+-static void GL_BlitTarget( const gl_rendertarget_t *src, GLuint dst_fbo, int dst_x, int dst_y, int dst_width, int dst_height, GLenum filter )
++static void GL_DrawTargetQuad( const gl_rendertarget_t *rt, int x, int y, int width, int height, GLint filter )
++{
++	GL_DrawQuadImpl( rt, 0, x, y, width, height, filter );
++}
++
++static void GL_DrawQuadRaw( GLuint tex, int x, int y, int width, int height )
++{
++	GL_DrawQuadImpl( NULL, tex, x, y, width, height, GL_NEAREST );
++}
++
++static void GL_BlitTargetMask( const gl_rendertarget_t *src, GLuint dst_fbo, int dst_x, int dst_y, int dst_width, int dst_height, GLenum filter, GLbitfield mask )
+ {
+ 	pglBindFramebuffer( GL_READ_FRAMEBUFFER, src->fbo );
+ 	pglBindFramebuffer( GL_DRAW_FRAMEBUFFER, dst_fbo );
+-	pglBlitFramebuffer( 0, 0, src->width, src->height, dst_x, dst_y, dst_x + dst_width, dst_y + dst_height, GL_COLOR_BUFFER_BIT, filter );
++	pglBlitFramebuffer( 0, 0, src->width, src->height, dst_x, dst_y, dst_x + dst_width, dst_y + dst_height, mask, filter );
++}
++
++static void GL_BlitTarget( const gl_rendertarget_t *src, GLuint dst_fbo, int dst_x, int dst_y, int dst_width, int dst_height, GLenum filter )
++{
++	GL_BlitTargetMask( src, dst_fbo, dst_x, dst_y, dst_width, dst_height, filter, GL_COLOR_BUFFER_BIT );
+ }
+ 
+ /*
+@@ -346,6 +465,991 @@
+ 		return;
+ 
+ 	pglBindFramebuffer( GL_FRAMEBUFFER, 0 );
++}
++
++
++/*
++=============================================================================
++
++POST PROCESSING  (bloom, grade, vignette, sharpen)
++
++=============================================================================
++*/
++CVAR_DEFINE_AUTO( r_post, "1", FCVAR_GLCONFIG, "enable post-processing of the 3D scene (needs shader objects and FBO)" );
++static CVAR_DEFINE_AUTO( r_bloom, "0.45", FCVAR_GLCONFIG, "bloom strength (0 = off)" );
++static CVAR_DEFINE_AUTO( r_bloom_threshold, "0.62", FCVAR_GLCONFIG, "brightness above which things glow" );
++static CVAR_DEFINE_AUTO( r_exposure, "0.95", FCVAR_GLCONFIG, "scene brightness multiplier" );
++static CVAR_DEFINE_AUTO( r_contrast, "1.06", FCVAR_GLCONFIG, "scene contrast" );
++static CVAR_DEFINE_AUTO( r_saturation, "1.10", FCVAR_GLCONFIG, "scene colour saturation" );
++static CVAR_DEFINE_AUTO( r_vignette, "0.35", FCVAR_GLCONFIG, "darkened screen corners" );
++static CVAR_DEFINE_AUTO( r_ssao, "0.9", FCVAR_GLCONFIG, "screen-space ambient occlusion strength (0 = off)" );
++static CVAR_DEFINE_AUTO( r_ssao_radius, "28", FCVAR_GLCONFIG, "ambient occlusion radius in world units" );
++static CVAR_DEFINE_AUTO( r_fxaa, "1", FCVAR_GLCONFIG, "FXAA edge smoothing of the 3D scene" );
++static CVAR_DEFINE_AUTO( r_dlights_post, "1", FCVAR_GLCONFIG, "per-pixel dynamic lights (muzzle flashes, explosions) with shadows and highlights; use with r_dynamic 0" );
++static CVAR_DEFINE_AUTO( r_dlights_intensity, "1.1", FCVAR_GLCONFIG, "brightness of per-pixel dynamic lights" );
++static CVAR_DEFINE_AUTO( r_dlights_spec, "0.25", FCVAR_GLCONFIG, "shininess of per-pixel dynamic lights" );
++static CVAR_DEFINE_AUTO( r_bump, "0.5", FCVAR_GLCONFIG, "bump-style relief shading on textures derived from their brightness (0 = off)" );
++static CVAR_DEFINE_AUTO( r_adapt, "1.0", FCVAR_GLCONFIG, "eye adaptation strength: bright flash when leaving dark areas (0 = off)" );
++static CVAR_DEFINE_AUTO( r_adapt_key, "0.13", FCVAR_GLCONFIG, "scene brightness that looks neutral for eye adaptation" );
++static CVAR_DEFINE_AUTO( r_adapt_debug, "0", 0, "print measured scene brightness and adapted exposure" );
++CVAR_DEFINE_AUTO( r_smoke, "1.7", FCVAR_GLCONFIG, "smoke density multiplier, makes smoke hide what is behind it" );
++static CVAR_DEFINE_AUTO( r_flashlight, "1", FCVAR_GLCONFIG, "flashlight as a proper cone of light instead of a glowing spot" );
++static CVAR_DEFINE_AUTO( r_world, "1", FCVAR_GLCONFIG, "world lighting effects pass: sun, light shafts, colour bounce, reflections, volumetric light, motion blur" );
++static CVAR_DEFINE_AUTO( r_shafts, "0.6", FCVAR_GLCONFIG, "sun light shafts through gaps and past edges (outdoors)" );
++static CVAR_DEFINE_AUTO( r_sunglow, "1.0", FCVAR_GLCONFIG, "sun disc and glow in the sky" );
++static CVAR_DEFINE_AUTO( r_sunshadow, "0.4", FCVAR_GLCONFIG, "sharp contact shadows and sun highlights outdoors" );
++static CVAR_DEFINE_AUTO( r_bounce, "0.6", FCVAR_GLCONFIG, "soft coloured light bounce into dark areas" );
++static CVAR_DEFINE_AUTO( r_ssr, "0.12", FCVAR_GLCONFIG, "reflections on smooth floors" );
++static CVAR_DEFINE_AUTO( r_skypunch, "0.25", FCVAR_GLCONFIG, "sky contrast and colour boost" );
++static CVAR_DEFINE_AUTO( r_volumetric, "1.0", FCVAR_GLCONFIG, "glowing air around flashlights, muzzle flashes and explosions" );
++static CVAR_DEFINE_AUTO( r_motionblur, "0.5", FCVAR_GLCONFIG, "camera motion blur while turning (0 = off)" );
++static CVAR_DEFINE_AUTO( r_dof, "0", FCVAR_GLCONFIG, "depth of field strength (0 = off)" );
++static CVAR_DEFINE_AUTO( r_dof_focus, "0", FCVAR_GLCONFIG, "depth of field focus distance in units, 0 = whatever is under the crosshair" );
++static CVAR_DEFINE_AUTO( r_sharpen, "0.15", FCVAR_GLCONFIG, "sharpening amount" );
++
++static CVAR_DEFINE_AUTO( r_quality, "2", FCVAR_GLCONFIG, "graphics quality preset: 0 low, 1 medium, 2 high, 3 ultra, 4 custom" );
++static CVAR_DEFINE_AUTO( r_gfx_version, "0", FCVAR_GLCONFIG, "internal: graphics settings migration" );
++
++static const struct { const char *name; float v[4]; } gfx_presets[] =
++{
++	// name               low   med   high  ultra
++	{ "r_post",           { 0.0f, 1.0f, 1.0f, 1.0f }},
++	{ "r_bloom",          { 0.0f, 0.3f, 0.45f, 0.6f }},
++	{ "r_ssao",           { 0.0f, 0.0f, 0.9f, 1.0f }},
++	{ "r_fxaa",           { 0.0f, 1.0f, 1.0f, 1.0f }},
++	{ "r_sharpen",        { 0.0f, 0.1f, 0.15f, 0.2f }},
++	{ "r_dlights_post",   { 0.0f, 1.0f, 1.0f, 1.0f }},
++	{ "r_dynamic",        { 1.0f, 0.0f, 0.0f, 0.0f }},
++	{ "r_flashlight",     { 0.0f, 1.0f, 1.0f, 1.0f }},
++	{ "r_bump",           { 0.0f, 0.3f, 0.5f, 0.7f }},
++	{ "r_adapt",          { 0.0f, 0.6f, 1.0f, 1.0f }},
++	{ "r_world",          { 0.0f, 0.0f, 1.0f, 1.0f }},
++	{ "r_shafts",         { 0.0f, 0.0f, 0.6f, 0.9f }},
++	{ "r_sunglow",        { 0.0f, 0.0f, 1.0f, 1.0f }},
++	{ "r_sunshadow",      { 0.0f, 0.0f, 0.4f, 0.6f }},
++	{ "r_bounce",         { 0.0f, 0.0f, 0.6f, 0.8f }},
++	{ "r_ssr",            { 0.0f, 0.0f, 0.12f, 0.2f }},
++	{ "r_skypunch",       { 0.0f, 0.0f, 0.25f, 0.3f }},
++	{ "r_volumetric",     { 0.0f, 0.0f, 1.0f, 1.3f }},
++	{ "r_motionblur",     { 0.0f, 0.0f, 0.5f, 0.7f }},
++	{ "r_dof",            { 0.0f, 0.0f, 0.0f, 0.0f }},
++	{ "r_smoke",          { 1.0f, 1.7f, 1.7f, 1.7f }},
++	{ "gl_anisotropy",    { 2.0f, 4.0f, 16.0f, 16.0f }},
++};
++
++static void GL_ApplyGfxPreset( int q )
++{
++	int i;
++
++	q = bound( 0, q, 3 );
++	for( i = 0; i < (int)( sizeof( gfx_presets ) / sizeof( gfx_presets[0] )); i++ )
++		gEngfuncs.Cvar_SetValue( gfx_presets[i].name, gfx_presets[i].v[q] );
++	gEngfuncs.Cvar_SetValue( "r_quality", q );
++}
++
++static void GL_GfxPreset_f( void )
++{
++	if( gEngfuncs.Cmd_Argc() < 2 )
++	{
++		gEngfuncs.Con_Printf( "usage: gfx_preset <0 low | 1 medium | 2 high | 3 ultra>\n" );
++		return;
++	}
++	GL_ApplyGfxPreset( Q_atoi( gEngfuncs.Cmd_Argv( 1 )));
++}
++
++void GL_PostRegisterCvars( void )
++{
++	gEngfuncs.Cvar_RegisterVariable( &r_post );
++	gEngfuncs.Cvar_RegisterVariable( &r_bloom );
++	gEngfuncs.Cvar_RegisterVariable( &r_bloom_threshold );
++	gEngfuncs.Cvar_RegisterVariable( &r_exposure );
++	gEngfuncs.Cvar_RegisterVariable( &r_contrast );
++	gEngfuncs.Cvar_RegisterVariable( &r_saturation );
++	gEngfuncs.Cvar_RegisterVariable( &r_vignette );
++	gEngfuncs.Cvar_RegisterVariable( &r_sharpen );
++	gEngfuncs.Cvar_RegisterVariable( &r_quality );
++	gEngfuncs.Cvar_RegisterVariable( &r_gfx_version );
++	gEngfuncs.Cvar_RegisterVariable( &r_smoke );
++	gEngfuncs.Cvar_RegisterVariable( &r_flashlight );
++	gEngfuncs.Cvar_RegisterVariable( &r_world );
++	gEngfuncs.Cvar_RegisterVariable( &r_shafts );
++	gEngfuncs.Cvar_RegisterVariable( &r_sunglow );
++	gEngfuncs.Cvar_RegisterVariable( &r_sunshadow );
++	gEngfuncs.Cvar_RegisterVariable( &r_bounce );
++	gEngfuncs.Cvar_RegisterVariable( &r_ssr );
++	gEngfuncs.Cvar_RegisterVariable( &r_skypunch );
++	gEngfuncs.Cvar_RegisterVariable( &r_volumetric );
++	gEngfuncs.Cvar_RegisterVariable( &r_motionblur );
++	gEngfuncs.Cvar_RegisterVariable( &r_dof );
++	gEngfuncs.Cvar_RegisterVariable( &r_dof_focus );
++	gEngfuncs.Cvar_RegisterVariable( &r_bump );
++	gEngfuncs.Cvar_RegisterVariable( &r_adapt );
++	gEngfuncs.Cvar_RegisterVariable( &r_adapt_key );
++	gEngfuncs.Cvar_RegisterVariable( &r_adapt_debug );
++	gEngfuncs.Cvar_RegisterVariable( &r_dlights_post );
++	gEngfuncs.Cvar_RegisterVariable( &r_dlights_intensity );
++	gEngfuncs.Cvar_RegisterVariable( &r_dlights_spec );
++	gEngfuncs.Cvar_RegisterVariable( &r_ssao );
++	gEngfuncs.Cvar_RegisterVariable( &r_ssao_radius );
++	gEngfuncs.Cvar_RegisterVariable( &r_fxaa );
++	GL_RT_RegisterCvars();
++
++	gEngfuncs.Cmd_AddCommand( "gfx_preset", GL_GfxPreset_f, "apply a graphics quality preset (0 low, 1 medium, 2 high, 3 ultra)" );
++
++	// one-time migration: start from the High preset, from then on the in-game settings page owns these values
++	if( r_gfx_version.value < 3.0f )
++	{
++		GL_ApplyGfxPreset( 2 );
++		gEngfuncs.Cvar_SetValue( "gl_vsync", 1.0f );
++		gEngfuncs.Cvar_SetValue( "r_gfx_version", 3.0f );
++	}
++}
++
++static const char *post_vs =
++	"varying vec2 uv;\n"
++	"void main(){ gl_Position = ftransform(); uv = gl_MultiTexCoord0.xy; }\n";
++
++static const char *post_fs_bright =
++	"varying vec2 uv; uniform sampler2D tex; uniform float thresh;\n"
++	"void main(){ vec3 c = texture2D(tex, uv).rgb; float l = max(c.r, max(c.g, c.b));\n"
++	"  float k = clamp((l - thresh) / (1.0 - thresh + 0.001), 0.0, 1.0); gl_FragColor = vec4(c * k, 1.0); }\n";
++
++static const char *post_fs_blur =
++	"varying vec2 uv; uniform sampler2D tex; uniform vec2 dir;\n"
++	"void main(){ vec3 c = texture2D(tex, uv).rgb * 0.227027;\n"
++	"  c += (texture2D(tex, uv + dir * 1.3846).rgb + texture2D(tex, uv - dir * 1.3846).rgb) * 0.3162162;\n"
++	"  c += (texture2D(tex, uv + dir * 3.2308).rgb + texture2D(tex, uv - dir * 3.2308).rgb) * 0.0702703;\n"
++	"  gl_FragColor = vec4(c, 1.0); }\n";
++
++static const char *post_fs_ssao =
++	"varying vec2 uv; uniform sampler2D depthtex; uniform vec2 tanfov; uniform vec2 zp; uniform float radius; uniform vec2 dtexel;\n"
++	"float lin(float d){ float z = d * 2.0 - 1.0; return 2.0 * zp.x * zp.y / (zp.y + zp.x - z * (zp.y - zp.x)); }\n"
++	"float depthAt(vec2 p){ float d = texture2D(depthtex, p).r; if (d < 0.3 || d > 0.99999) return 100000.0; return lin(d); }\n"
++	"vec3 posAt(vec2 p, float L){ vec2 n = p * 2.0 - 1.0; return vec3(n * tanfov * L, L); }\n"
++	"void main(){\n"
++	"  float d0 = texture2D(depthtex, uv).r;\n"
++	"  if (d0 < 0.3 || d0 > 0.99999) { gl_FragColor = vec4(1.0); return; }\n"
++	"  float L = lin(d0); vec3 P = posAt(uv, L);\n"
++	"  float lx1 = depthAt(uv + vec2(dtexel.x, 0.0)), lx0 = depthAt(uv - vec2(dtexel.x, 0.0));\n"
++	"  float ly1 = depthAt(uv + vec2(0.0, dtexel.y)), ly0 = depthAt(uv - vec2(0.0, dtexel.y));\n"
++	"  vec3 dx = abs(lx1 - L) < abs(L - lx0) ? posAt(uv + vec2(dtexel.x, 0.0), lx1) - P : P - posAt(uv - vec2(dtexel.x, 0.0), lx0);\n"
++	"  vec3 dy = abs(ly1 - L) < abs(L - ly0) ? posAt(uv + vec2(0.0, dtexel.y), ly1) - P : P - posAt(uv - vec2(0.0, dtexel.y), ly0);\n"
++	"  vec3 N = normalize(cross(dx, dy)); if (dot(N, P) > 0.0) N = -N;\n"
++	"  float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));\n"
++	"  float occ = 0.0;\n"
++	"  for (int i = 0; i < 12; i++) {\n"
++	"    float fi = float(i);\n"
++	"    float zc = 1.0 - 2.0 * (fi + 0.5) / 12.0; float rr = sqrt(max(0.0, 1.0 - zc * zc));\n"
++	"    float phi = fi * 2.39996 + noise * 6.2831;\n"
++	"    vec3 v = vec3(rr * cos(phi), rr * sin(phi), zc);\n"
++	"    if (dot(v, N) < 0.0) v = -v;\n"
++	"    float s = (fi + 1.0) / 12.0; s = 0.15 + 0.85 * s * s;\n"
++	"    vec3 S = P + v * radius * s;\n"
++	"    if (S.z < 1.0) continue;\n"
++	"    vec2 suv = (S.xy / S.z) / tanfov * 0.5 + 0.5;\n"
++	"    float Ls = depthAt(suv);\n"
++	"    float bias = 1.0 + 0.004 * L;\n"
++	"    float range = smoothstep(0.0, 1.0, radius / max(abs(L - Ls), 0.001));\n"
++	"    occ += (Ls < S.z - bias ? 1.0 : 0.0) * range;\n"
++	"  }\n"
++	"  float ao = clamp(1.0 - occ / 12.0 * 1.3, 0.0, 1.0);\n"
++	"  gl_FragColor = vec4(ao, ao, ao, 1.0); }\n";
++
++static const char *post_fs_aoblur =
++	"varying vec2 uv; uniform sampler2D tex; uniform sampler2D depthtex; uniform vec2 dir; uniform vec2 zp;\n"
++	"float lin(float d){ float z = d * 2.0 - 1.0; return 2.0 * zp.x * zp.y / (zp.y + zp.x - z * (zp.y - zp.x)); }\n"
++	"void main(){\n"
++	"  float dc = texture2D(depthtex, uv).r; float Lc = lin(dc);\n"
++	"  float sum = 0.0, wsum = 0.0;\n"
++	"  for (int i = -3; i <= 3; i++) {\n"
++	"    vec2 o = uv + dir * float(i);\n"
++	"    float Ld = lin(texture2D(depthtex, o).r);\n"
++	"    float w = max(0.0, 1.0 - abs(Ld - Lc) / (Lc * 0.04 + 2.0)) * (1.0 - abs(float(i)) * 0.12);\n"
++	"    sum += texture2D(tex, o).r * w; wsum += w; }\n"
++	"  float a = sum / max(wsum, 0.0001);\n"
++	"  gl_FragColor = vec4(a, a, a, 1.0); }\n";
++
++static const char *post_fs_comp =
++	"varying vec2 uv; uniform sampler2D scene; uniform sampler2D bloomtex; uniform sampler2D aotex; uniform sampler2D depthtex; uniform vec2 zp; uniform vec2 texel; uniform vec2 tanfov;\n"
++	"uniform float bloom, exposure, contrast, saturation, vignette, sharpen, aoamt, fxaa, nlights, dlspec, bump, dazzle; uniform vec2 edir;\n"
++	"uniform vec4 lpos[8]; uniform vec4 lcol[8]; uniform vec4 ldir[8];\n"
++	"float lin(float d){ float z = d * 2.0 - 1.0; return 2.0 * zp.x * zp.y / (zp.y + zp.x - z * (zp.y - zp.x)); }\n"
++	"vec3 posAt(vec2 p){ float L = lin(texture2D(depthtex, p).r); return vec3((p * 2.0 - 1.0) * tanfov * L, L); }\n"
++	"vec3 dynlights(vec2 p, vec3 base, vec2 g){\n"
++	"  float d0 = texture2D(depthtex, p).r; if (d0 < 0.3 || d0 > 0.99999) return vec3(0.0);\n"
++	"  vec3 P = posAt(p);\n"
++	"  vec3 a1 = posAt(p + vec2(texel.x, 0.0)), a0 = posAt(p - vec2(texel.x, 0.0)), b1 = posAt(p + vec2(0.0, texel.y)), b0 = posAt(p - vec2(0.0, texel.y));\n"
++	"  vec3 dx = abs(a1.z - P.z) < abs(P.z - a0.z) ? a1 - P : P - a0; vec3 dy = abs(b1.z - P.z) < abs(P.z - b0.z) ? b1 - P : P - b0;\n"
++	"  vec3 N = normalize(cross(dx, dy)); if (dot(N, P) > 0.0) N = -N;\n"
++	"  N = normalize(N - (normalize(dx) * g.x + normalize(dy) * g.y) * bump * 3.0);\n"
++	"  vec3 V = normalize(-P); vec3 acc = vec3(0.0);\n"
++	"  for (int i = 0; i < 8; i++) {\n"
++	"    if (float(i) >= nlights) break;\n"
++	"    vec3 dv = lpos[i].xyz - P; float dist = length(dv); float R = lpos[i].w;\n"
++	"    if (dist >= R || dist < 0.001) continue;\n"
++	"    vec3 Ld = dv / dist; float att = 1.0 - dist / R; att *= att;\n"
++	"    if (lcol[i].w > 0.5) att *= 0.5 * smoothstep(ldir[i].w, ldir[i].w + 0.08, dot(-Ld, ldir[i].xyz)) * smoothstep(0.0, 24.0, dist);\n"
++	"    float diff = clamp(dot(N, Ld) * 0.8 + 0.2, 0.0, 1.0);\n"
++	"    float vis = 1.0; float eyed = length(lpos[i].xyz); float sh = smoothstep(40.0, 240.0, eyed);\n"
++	"    for (int s = 1; s <= 8; s++) {\n"
++	"      vec3 Q = P + dv * (float(s) / 9.0); if (Q.z < 1.0) break;\n"
++	"      vec2 q = (Q.xy / Q.z) / tanfov * 0.5 + 0.5;\n"
++	"      if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) break;\n"
++	"      float dq = texture2D(depthtex, q).r; if (dq < 0.3 || dq > 0.99999) continue;\n"
++	"      float Lq = lin(dq);\n"
++	"      if (Lq < Q.z - 3.0 && Q.z - Lq < dist * 0.5 + 12.0) { vis = 1.0 - 0.6 * sh; break; }\n"
++	"    }\n"
++	"    float spec = pow(max(dot(N, normalize(Ld + V)), 0.0), 24.0) * dlspec;\n"
++	"    acc += lcol[i].rgb * att * vis * (diff * (vec3(0.3) + base * 1.4) + spec);\n"
++	"  }\n"
++	"  return acc / (1.0 + acc * 0.8); }\n"
++	"float V(vec2 p){ float d = texture2D(depthtex, p).r; if (d < 0.3) return -50.0 - 500.0 * (0.3 - d); if (d > 0.99999) return 100000.0;\n"
++	"  float z = d * 2.0 - 1.0; return 2.0 * zp.x * zp.y / (zp.y + zp.x - z * (zp.y - zp.x)); }\n"
++	"float edge(vec2 p){ float c = V(p); float m = 0.0;\n"
++	"  m = max(m, abs(V(p + vec2(texel.x, 0.0)) - c) - (0.02 * abs(c) + 1.0)); m = max(m, abs(V(p - vec2(texel.x, 0.0)) - c) - (0.02 * abs(c) + 1.0));\n"
++	"  m = max(m, abs(V(p + vec2(0.0, texel.y)) - c) - (0.02 * abs(c) + 1.0)); m = max(m, abs(V(p - vec2(0.0, texel.y)) - c) - (0.02 * abs(c) + 1.0));\n"
++	"  return m > 0.0 ? 1.0 : 0.0; }\n"
++	"vec3 fx(vec2 p){\n"
++	"  vec3 luma = vec3(0.299, 0.587, 0.114);\n"
++	"  vec3 nw = texture2D(scene, p + vec2(-1.0, -1.0) * texel).rgb, ne = texture2D(scene, p + vec2(1.0, -1.0) * texel).rgb;\n"
++	"  vec3 sw = texture2D(scene, p + vec2(-1.0, 1.0) * texel).rgb, se = texture2D(scene, p + vec2(1.0, 1.0) * texel).rgb;\n"
++	"  vec3 m = texture2D(scene, p).rgb;\n"
++	"  float lnw = dot(nw, luma), lne = dot(ne, luma), lsw = dot(sw, luma), lse = dot(se, luma), lm = dot(m, luma);\n"
++	"  float lmin = min(lm, min(min(lnw, lne), min(lsw, lse))), lmax = max(lm, max(max(lnw, lne), max(lsw, lse)));\n"
++	"  vec2 dir = vec2(-((lnw + lne) - (lsw + lse)), ((lnw + lsw) - (lne + lse)));\n"
++	"  float red = max((lnw + lne + lsw + lse) * 0.03125, 1.0 / 128.0);\n"
++	"  float rcp = 1.0 / (min(abs(dir.x), abs(dir.y)) + red);\n"
++	"  dir = min(vec2(4.0), max(vec2(-4.0), dir * rcp)) * texel;\n"
++	"  vec3 a = 0.5 * (texture2D(scene, p + dir * (1.0 / 3.0 - 0.5)).rgb + texture2D(scene, p + dir * (2.0 / 3.0 - 0.5)).rgb);\n"
++	"  vec3 b = a * 0.5 + 0.25 * (texture2D(scene, p + dir * -0.5).rgb + texture2D(scene, p + dir * 0.5).rgb);\n"
++	"  float lb = dot(b, luma);\n"
++	"  return (lb < lmin || lb > lmax) ? a : b; }\n"
++	"void main(){\n"
++	"  vec3 c = (fxaa > 0.5 && edge(uv) > 0.5) ? fx(uv) : texture2D(scene, uv).rgb;\n"
++	"  if (sharpen > 0.0) {\n"
++	"    vec3 n = texture2D(scene, uv + vec2(texel.x, 0.0)).rgb + texture2D(scene, uv - vec2(texel.x, 0.0)).rgb\n"
++	"           + texture2D(scene, uv + vec2(0.0, texel.y)).rgb + texture2D(scene, uv - vec2(0.0, texel.y)).rgb;\n"
++	"    c += (c - n * 0.25) * sharpen; }\n"
++	"  c *= mix(1.0, texture2D(aotex, uv).r, aoamt);\n"
++	"  vec2 g = vec2(0.0); float dm = texture2D(depthtex, uv).r;\n"
++	"  if (bump > 0.0 && dm > 0.3 && dm < 0.99999 && edge(uv) < 0.5) {\n"
++	"    vec3 lw = vec3(0.299, 0.587, 0.114); vec2 o = texel * 1.5;\n"
++	"    g = vec2(dot(texture2D(scene, uv + vec2(o.x, 0.0)).rgb - texture2D(scene, uv - vec2(o.x, 0.0)).rgb, lw), dot(texture2D(scene, uv + vec2(0.0, o.y)).rgb - texture2D(scene, uv - vec2(0.0, o.y)).rgb, lw));\n"
++	"    g = clamp(g, -0.25, 0.25);\n"
++	"    c *= 1.0 + clamp(dot(g, edir) * bump * 1.4, -0.3, 0.3); }\n"
++	"  if (nlights > 0.5) c += dynlights(uv, c, g);\n"
++	"  c += texture2D(bloomtex, uv).rgb * bloom;\n"
++	"  c *= exposure;\n"
++	"  c = mix(c, vec3(dot(c, vec3(0.333)) + 0.15), clamp(dazzle * 0.3, 0.0, 0.4));\n"
++	"  c = (c - 0.5) * contrast + 0.5;\n"
++	"  float gs = dot(c, vec3(0.299, 0.587, 0.114)); c = mix(vec3(gs), c, saturation);\n"
++	"  vec2 d = uv - 0.5; c *= 1.0 - dot(d, d) * vignette * 1.6;\n"
++	"  gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0); }\n";
++
++static const char *post_fs_world =
++	"varying vec2 uv;\n"
++	"uniform sampler2D scene; uniform sampler2D depthtex; uniform sampler2D lowtex;\n"
++	"uniform vec2 zp; uniform vec2 texel; uniform vec2 tanfov;\n"
++	"uniform vec3 sunv; uniform vec3 suncol; uniform vec3 upv; uniform vec3 mr; uniform vec3 mu; uniform vec3 mf;\n"
++	"uniform float skyk, shafts, sunglow, sunshadow, bounce, ssr, skypunch, vol, mblur, dof, doffocus, nlights;\n"
++	"uniform vec4 lpos[8]; uniform vec4 lcol[8]; uniform vec4 ldir[8];\n"
++	"uniform sampler2D rtmask; uniform sampler2D rtrefl; uniform sampler3D gitex;\n"
++	"uniform float rtsh, rtrf, gion, gistr, gispace; uniform vec3 corg, cright, cup, cfwd, gidims;\n"
++	"const vec3 lum = vec3(0.299, 0.587, 0.114);\n"
++	"float lin(float d){ float z = d * 2.0 - 1.0; return 2.0 * zp.x * zp.y / (zp.y + zp.x - z * (zp.y - zp.x)); }\n"
++	"vec3 posAt(vec2 p){ float L = lin(texture2D(depthtex, p).r); return vec3((p * 2.0 - 1.0) * tanfov * L, L); }\n"
++	"vec2 toUV(vec3 Q){ return (Q.xy / Q.z) / tanfov * 0.5 + 0.5; }\n"
++	"float rtVis(vec2 p, float L){\n"
++	"  float s = texture2D(rtmask, p).r; float w = 1.0;\n"
++	"  for (int i = 0; i < 4; i++) {\n"
++	"    vec2 o = i == 0 ? vec2(1.5, 0.0) : (i == 1 ? vec2(-1.5, 0.0) : (i == 2 ? vec2(0.0, 1.5) : vec2(0.0, -1.5)));\n"
++	"    vec2 q = p + o * texel;\n"
++	"    float Lq = lin(texture2D(depthtex, q).r);\n"
++	"    float wq = abs(Lq - L) < 0.03 * L + 2.0 ? 1.0 : 0.0;\n"
++	"    s += texture2D(rtmask, q).r * wq; w += wq;\n"
++	"  }\n"
++	"  return s / w; }\n"
++	"vec4 giFetch(vec3 cell, float face){\n"
++	"  return texture3D(gitex, vec3((cell.x * 6.0 + face + 0.5) / (gidims.x * 6.0), (cell.y + 0.5) / gidims.y, (cell.z + 0.5) / gidims.z)); }\n"
++	"vec3 giSample(vec3 Pw, vec3 Nw){\n"
++	"  vec3 g = Pw / gispace - 0.5; vec3 f = floor(g); vec3 t = g - f; vec3 wn = Nw * Nw;\n"
++	"  float fx = Nw.x > 0.0 ? 0.0 : 1.0; float fy = Nw.y > 0.0 ? 2.0 : 3.0; float fz = Nw.z > 0.0 ? 4.0 : 5.0;\n"
++	"  vec3 acc = vec3(0.0); float ws = 0.0;\n"
++	"  for (int i = 0; i < 8; i++) {\n"
++	"    float fi = float(i);\n"
++	"    vec3 o = vec3(mod(fi, 2.0), mod(floor(fi / 2.0), 2.0), floor(fi / 4.0));\n"
++	"    vec3 cell = mod(f + o, gidims);\n"
++	"    vec4 a = giFetch(cell, fx); vec4 b = giFetch(cell, fy); vec4 c2 = giFetch(cell, fz);\n"
++	"    float w = (o.x > 0.5 ? t.x : 1.0 - t.x) * (o.y > 0.5 ? t.y : 1.0 - t.y) * (o.z > 0.5 ? t.z : 1.0 - t.z) * a.a;\n"
++	"    acc += (a.rgb * wn.x + b.rgb * wn.y + c2.rgb * wn.z) * w; ws += w;\n"
++	"  }\n"
++	"  return ws > 0.001 ? acc / ws : vec3(0.0); }\n"
++	"vec3 normalAt(vec2 p, vec3 P){\n"
++	"  vec3 a1 = posAt(p + vec2(texel.x, 0.0)), a0 = posAt(p - vec2(texel.x, 0.0)), b1 = posAt(p + vec2(0.0, texel.y)), b0 = posAt(p - vec2(0.0, texel.y));\n"
++	"  vec3 dx = abs(a1.z - P.z) < abs(P.z - a0.z) ? a1 - P : P - a0; vec3 dy = abs(b1.z - P.z) < abs(P.z - b0.z) ? b1 - P : P - b0;\n"
++	"  vec3 N = normalize(cross(dx, dy)); if (dot(N, P) > 0.0) N = -N; return N; }\n"
++	"void main(){\n"
++	"  vec3 c = texture2D(scene, uv).rgb;\n"
++	"  float d0 = texture2D(depthtex, uv).r;\n"
++	"  bool isSky = d0 > 0.99999; bool isVM = d0 < 0.3;\n"
++	"  vec3 rd = normalize(vec3((uv * 2.0 - 1.0) * tanfov, 1.0));\n"
++	"  float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));\n"
++	"\n"
++	"  if (mblur > 0.0 && !isVM) {\n"
++	"    vec3 pv = vec3(dot(mr, rd), dot(mu, rd), dot(mf, rd));\n"
++	"    if (pv.z > 0.1) {\n"
++	"      vec2 v = (uv - (pv.xy / pv.z / tanfov * 0.5 + 0.5)) * mblur;\n"
++	"      float len = length(v);\n"
++	"      if (len > 0.0006) {\n"
++	"        if (len > 0.05) v *= 0.05 / len;\n"
++	"        vec3 acc = c; float w = 1.0;\n"
++	"        for (int i = 0; i < 8; i++) {\n"
++	"          vec2 q = uv + v * ((float(i) + jit) / 8.0 - 0.5);\n"
++	"          if (texture2D(depthtex, q).r > 0.3) { acc += texture2D(scene, q).rgb; w += 1.0; }\n"
++	"        }\n"
++	"        c = acc / w;\n"
++	"      }\n"
++	"    }\n"
++	"  }\n"
++	"\n"
++	"  if (isSky) {\n"
++	"    if (skypunch > 0.0) c = mix(vec3(dot(c, lum)), c, 1.0 + skypunch) * (1.0 + skypunch * 0.15);\n"
++	"    float s = max(dot(rd, sunv), 0.0);\n"
++	"    c += suncol * skyk * sunglow * (pow(s, 700.0) * 5.0 + pow(s, 24.0) * 0.3);\n"
++	"  } else if (!isVM) {\n"
++	"    vec3 P = posAt(uv);\n"
++	"    vec3 N = normalAt(uv, P);\n"
++	"    if (bounce > 0.0) {\n"
++	"      vec3 lf = texture2D(lowtex, uv).rgb;\n"
++	"      c += lf * bounce * 0.22 * (1.0 - clamp(dot(c, lum) * 1.6, 0.0, 1.0));\n"
++	"    }\n"
++	"    if (gion > 0.5) {\n"
++	"      vec3 Pw = corg + cright * P.x + cup * P.y + cfwd * P.z;\n"
++	"      vec3 Nw = cright * N.x + cup * N.y + cfwd * N.z;\n"
++	"      vec3 dd = abs(Pw - corg) / (gidims * gispace);\n"
++	"      float gfade = 1.0 - smoothstep(0.36, 0.48, max(dd.x, max(dd.y, dd.z)));\n"
++	"      vec3 irr = giSample(Pw, Nw);\n"
++	"      c += irr * (c * 0.7 + 0.05) * gistr * gfade * (1.0 - clamp(dot(c, lum) * 1.2, 0.0, 1.0));\n"
++	"    }\n"
++	"    if ((sunshadow > 0.0 || rtsh > 0.5) && skyk > 0.01) {\n"
++	"      float ndl = dot(N, sunv);\n"
++	"      if (ndl > 0.05) {\n"
++	"        float occ = 0.0; float vis = 1.0;\n"
++	"        if (rtsh > 0.5) {\n"
++	"          vis = rtVis(uv, P.z);\n"
++	"        } else {\n"
++	"        for (int s = 1; s <= 12; s++) {\n"
++	"          vec3 Q = P + sunv * (float(s) * 7.0 + 3.0); if (Q.z < 1.0) break;\n"
++	"          vec2 q = toUV(Q); if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) break;\n"
++	"          float dq = texture2D(depthtex, q).r; if (dq < 0.3 || dq > 0.99999) continue;\n"
++	"          float Lq = lin(dq);\n"
++	"          if (Lq < Q.z - 2.0 && Q.z - Lq < 60.0) occ += 1.0;\n"
++	"        }\n"
++	"        vis = 1.0 - smoothstep(0.0, 5.0, occ);\n"
++	"        }\n"
++	"        float k = (rtsh > 0.5 ? 1.0 : sunshadow) * skyk;\n"
++	"        c *= 1.0 - k * 0.45 * (1.0 - vis) * smoothstep(0.05, 0.4, ndl);\n"
++	"        c += c * suncol * ndl * vis * 0.15 * k;\n"
++	"      }\n"
++	"    }\n"
++	"    if (ssr > 0.0 || rtrf > 0.5) {\n"
++	"      float up = dot(N, upv);\n"
++	"      float vdn = clamp(dot(-rd, N), 0.0, 1.0);\n"
++	"      float fres = pow(1.0 - vdn, 3.0);\n"
++	"      float l0 = dot(c, lum);\n"
++	"      float var = abs(dot(texture2D(scene, uv + vec2(texel.x * 2.0, 0.0)).rgb - texture2D(scene, uv - vec2(texel.x * 2.0, 0.0)).rgb, lum))\n"
++	"                + abs(dot(texture2D(scene, uv + vec2(0.0, texel.y * 2.0)).rgb - texture2D(scene, uv - vec2(0.0, texel.y * 2.0)).rgb, lum));\n"
++	"      float gloss = 1.0 - smoothstep(0.012, 0.05, var);\n"
++	"      if (up > 0.7 && fres > 0.02 && gloss > 0.05) {\n"
++	"        vec3 R = reflect(rd, N);\n"
++	"        vec3 hitc = vec3(0.0); float hitw = 0.0;\n"
++	"        if (rtrf > 0.5) { vec4 rr = texture2D(rtrefl, uv); hitc = rr.rgb; hitw = rr.a; }\n"
++	"        else for (int i = 1; i <= 24; i++) {\n"
++	"          float t = 6.0 * float(i) + 0.5 * float(i * i);\n"
++	"          vec3 Q = P + R * t; if (Q.z < 1.0) break;\n"
++	"          vec2 q = toUV(Q); if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) break;\n"
++	"          float dq = texture2D(depthtex, q).r; if (dq < 0.3) continue;\n"
++	"          float Lq = lin(dq);\n"
++	"          if (Lq < Q.z && Q.z - Lq < 18.0 + 0.08 * t) {\n"
++	"            vec2 e = min(q, 1.0 - q); float edgef = clamp(min(e.x, e.y) * 8.0, 0.0, 1.0);\n"
++	"            hitc = texture2D(scene, q).rgb; hitw = edgef * (1.0 - float(i) / 26.0); break; }\n"
++	"        }\n"
++	"        float sk = rtrf > 0.5 ? max(ssr, 0.12) : ssr;\n"
++	"        c = mix(c, hitc, clamp(fres * gloss * sk * hitw * 1.5, 0.0, 0.3));\n"
++	"      }\n"
++	"    }\n"
++	"  }\n"
++	"\n"
++	"  if (shafts > 0.0 && sunv.z > 0.05 && skyk > 0.01) {\n"
++	"    vec2 sunuv = toUV(sunv);\n"
++	"    vec2 stp = (sunuv - uv) * 0.6 / 28.0;\n"
++	"    vec2 p = uv + stp * jit; float acc = 0.0, decay = 1.0;\n"
++	"    for (int i = 0; i < 28; i++) {\n"
++	"      acc += (texture2D(depthtex, p).r > 0.99999 ? 1.0 : 0.0) * decay; decay *= 0.955; p += stp;\n"
++	"    }\n"
++	"    float face = pow(max(dot(rd, sunv), 0.0), 2.0);\n"
++	"    c += suncol * (acc / 28.0) * shafts * skyk * face * 0.7;\n"
++	"  }\n"
++	"\n"
++	"  if (vol > 0.0 && nlights > 0.5) {\n"
++	"    float L = isSky ? 700.0 : (isVM ? 120.0 : lin(d0));\n"
++	"    float tmax = min(L / rd.z, 700.0);\n"
++	"    vec3 acc = vec3(0.0);\n"
++	"    for (int s = 0; s < 12; s++) {\n"
++	"      vec3 X = rd * (tmax * (float(s) + jit) / 12.0);\n"
++	"      for (int i = 0; i < 8; i++) {\n"
++	"        if (float(i) >= nlights) break;\n"
++	"        vec3 dv = X - lpos[i].xyz; float dist = length(dv); float R = lpos[i].w;\n"
++	"        if (dist < R) {\n"
++	"          float a = 1.0 - dist / R;\n"
++	"          if (lcol[i].w > 0.5) {\n"
++	"            float cs = dot(dv / max(dist, 0.001), ldir[i].xyz);\n"
++	"            acc += lcol[i].rgb * a * a * smoothstep(ldir[i].w, ldir[i].w + 0.06, cs) * 0.35 * smoothstep(0.0, 40.0, dist);\n"
++	"          } else acc += lcol[i].rgb * a * a * 0.12;\n"
++	"        }\n"
++	"      }\n"
++	"    }\n"
++	"    vec3 va = acc * (tmax / 12.0) * vol * 0.0016; c += va / (1.0 + va * 2.0);\n"
++	"  }\n"
++	"\n"
++	"  if (dof > 0.0 && !isVM) {\n"
++	"    float focus = doffocus > 1.0 ? doffocus : lin(texture2D(depthtex, vec2(0.5)).r);\n"
++	"    float L = isSky ? 3000.0 : lin(d0);\n"
++	"    float coc = clamp(abs(L - focus) / (focus + 40.0) * dof, 0.0, 1.0);\n"
++	"    if (coc > 0.02) {\n"
++	"      vec3 acc = c; float w = 1.0;\n"
++	"      for (int i = 0; i < 12; i++) {\n"
++	"        float a = float(i) * 2.39996 + jit * 6.28; float r = sqrt((float(i) + 0.5) / 12.0) * coc * 9.0;\n"
++	"        vec2 q = uv + vec2(cos(a), sin(a)) * r * texel;\n"
++	"        if (texture2D(depthtex, q).r > 0.3) { acc += texture2D(scene, q).rgb; w += 1.0; }\n"
++	"      }\n"
++	"      c = mix(c, acc / w, min(1.0, coc * 1.5));\n"
++	"    }\n"
++	"  }\n"
++	"  gl_FragColor = vec4(c, 1.0);\n"
++	"}\n";
++
++static GLhandleARB post_prog[6]; // bright, blur, composite, ssao, aoblur, world
++static qboolean post_world_failed;
++static qboolean post_failed;
++
++static GLhandleARB GL_PostBuild( const char *name, const char *vs, const char *fs )
++{
++	GLhandleARB prog, sh[2];
++	const char *src[2] = { vs, fs };
++	GLenum type[2] = { GL_VERTEX_SHADER_ARB, GL_FRAGMENT_SHADER_ARB };
++	GLint ok;
++	int i;
++
++	prog = pglCreateProgramObjectARB();
++
++	for( i = 0; i < 2; i++ )
++	{
++		sh[i] = pglCreateShaderObjectARB( type[i] );
++		pglShaderSourceARB( sh[i], 1, &src[i], NULL );
++		pglCompileShaderARB( sh[i] );
++		pglGetObjectParameterivARB( sh[i], GL_OBJECT_COMPILE_STATUS_ARB, &ok );
++		if( !ok )
++		{
++			char log[1024] = { 0 };
++			pglGetInfoLogARB( sh[i], sizeof( log ) - 1, NULL, log );
++			gEngfuncs.Con_Printf( S_ERROR "post shader %s (%s) failed: %s\n", name, i ? "fragment" : "vertex", log );
++			return 0;
++		}
++		pglAttachObjectARB( prog, sh[i] );
++	}
++
++	pglLinkProgramARB( prog );
++	pglGetObjectParameterivARB( prog, GL_OBJECT_LINK_STATUS_ARB, &ok );
++	if( !ok )
++	{
++		char log[1024] = { 0 };
++		pglGetInfoLogARB( prog, sizeof( log ) - 1, NULL, log );
++		gEngfuncs.Con_Printf( S_ERROR "post shader %s link failed: %s\n", name, log );
++		return 0;
++	}
++
++	return prog;
++}
++
++qboolean GL_PerPixelDlights( void )
++{
++	// true while dynamic lights are drawn by the post pass (then vanilla r_dynamic stays off)
++	return r_post.value && r_dlights_post.value && post_depth && !post_failed;
++}
++
++static qboolean GL_PostReady( void )
++{
++	if( !r_post.value || post_failed || !GL_Support( GL_SHADER_OBJECTS_EXT ))
++		return false;
++
++	if( !post_prog[0] )
++	{
++		int i;
++
++		post_prog[0] = GL_PostBuild( "bright", post_vs, post_fs_bright );
++		post_prog[1] = GL_PostBuild( "blur", post_vs, post_fs_blur );
++		post_prog[2] = GL_PostBuild( "composite", post_vs, post_fs_comp );
++		post_prog[3] = GL_PostBuild( "ssao", post_vs, post_fs_ssao );
++		post_prog[4] = GL_PostBuild( "aoblur", post_vs, post_fs_aoblur );
++
++		post_prog[5] = GL_PostBuild( "world", post_vs, post_fs_world );
++		if( !post_prog[5] )
++		{
++			post_world_failed = true;
++			gEngfuncs.Con_Printf( S_WARN "r_world: world-lighting shader unavailable, those effects are off\n" );
++		}
++
++		for( i = 0; i < 5; i++ )
++		{
++			if( !post_prog[i] )
++			{
++				post_failed = true;
++				memset( post_prog, 0, sizeof( post_prog ));
++				gEngfuncs.Con_Printf( S_ERROR "r_post: shaders unavailable, post-processing disabled\n" );
++				return false;
++			}
++		}
++		gEngfuncs.Con_Printf( "r_post: post-processing shaders ready (bloom, SSAO, FXAA)\n" );
++	}
++
++	return true;
++}
++
++#define U1F( p, n, v )  pglUniform1fARB( pglGetUniformLocationARB(( p ), ( n )), ( v ))
++#define U1I( p, n, v )  pglUniform1iARB( pglGetUniformLocationARB(( p ), ( n )), ( v ))
++#define U2F( p, n, a, b ) pglUniform2fARB( pglGetUniformLocationARB(( p ), ( n )), ( a ), ( b ))
++
++// bind a raw (non-engine) texture to a unit and make the engine's state cache forget about it
++static void GL_BindRawTexture( int tmu, GLuint tex )
++{
++	GL_SelectTexture( tmu );
++	pglBindTexture( GL_TEXTURE_2D, tex );
++	glState.currentTextures[tmu] = -1;
++	glState.currentTextureTargets[tmu] = GL_TEXTURE_2D;
++}
++
++qboolean post_sky_seen;
++static float adapt_exposure = 1.0f, adapt_dazzle;
++static float adapt_level = -1.0f;   // brightness the "eye" is adjusted to
++static float adapt_cur = 0.0f, adapt_meas = -1.0f;      // last measured scene brightness
++static double adapt_last;
++static int adapt_frame;
++
++static void GL_MeasureScene( void )
++{
++	gl_rendertarget_t *b1 = &tr.targets.bloom[1];
++	static byte *buf;
++	static int bufsize;
++	int need, x, y, n = 0;
++	float sum = 0.0f;
++
++	if(( adapt_frame++ & 7 ) || !b1->fbo )
++		return;
++
++	// shrink the scene into the quarter-size target, then average a sparse grid of it on the CPU
++	GL_BlitTarget( &tr.targets.scene, b1->fbo, 0, 0, b1->width, b1->height, GL_LINEAR );
++
++	need = b1->width * b1->height * 4;
++	if( need > bufsize )
++	{
++		buf = Mem_Realloc( r_temppool, buf, need );
++		bufsize = need;
++	}
++
++	pglBindFramebuffer( GL_READ_FRAMEBUFFER, b1->fbo );
++	pglPixelStorei( GL_PACK_ALIGNMENT, 1 );
++	pglReadPixels( 0, 0, b1->width, b1->height, GL_RGBA, GL_UNSIGNED_BYTE, buf );
++
++	for( y = 2; y < b1->height; y += 6 )
++	{
++		for( x = 2; x < b1->width; x += 6 )
++		{
++			const byte *px = buf + ( y * b1->width + x ) * 4;
++			float l = ( px[0] * 0.299f + px[1] * 0.587f + px[2] * 0.114f ) / 255.0f;
++			sum += log( Q_min( l, 0.45f ) + 0.02f ); // log average, hot spots like torches count for little
++			n++;
++		}
++	}
++
++	if( n )
++		adapt_cur = exp( sum / n ) - 0.02f;
++}
++
++// returns the exposure multiplier and bloom boost from eye adaptation
++static void GL_UpdateAdapt( float *expo, float *dazzle )
++{
++	double now = gp_host->realtime;
++	float dt = bound( 0.0f, (float)( now - adapt_last ), 0.1f );
++	float key = Q_max( 0.02f, r_adapt_key.value ), cur, e, rate;
++
++	adapt_last = now;
++	*expo = 1.0f;
++	*dazzle = 0.0f;
++
++	if( r_adapt.value <= 0.0f )
++	{
++		adapt_level = -1.0f;
++		return;
++	}
++
++	GL_MeasureScene();
++	// smooth the measurement over time so a torch or muzzle flash passing by does not trigger anything
++	if( adapt_meas < 0.0f ) adapt_meas = adapt_cur;
++	adapt_meas += ( adapt_cur - adapt_meas ) * ( 1.0f - exp( -dt * 1.2f ));
++	cur = Q_max( adapt_meas, 0.01f );
++
++	if( adapt_level < 0.0f )
++		adapt_level = cur;
++
++	// eyes adjust to light quickly and to darkness slowly
++	rate = cur > adapt_level ? 0.9f : 0.35f;
++	adapt_level += ( cur - adapt_level ) * ( 1.0f - exp( -dt * rate ));
++
++	e = pow( key / adapt_level, 0.4f );
++	e = bound( 0.9f, e, 1.4f );
++	*expo = 1.0f + ( e - 1.0f ) * r_adapt.value * 0.85f;
++
++	// stepping from dark into light: blown-out look until the eyes catch up
++	*dazzle = bound( 0.0f, cur / adapt_level - 1.0f, 2.0f ) * r_adapt.value * 0.85f;
++	*expo *= 1.0f + 0.6f * Q_min( *dazzle, 1.5f );
++
++	if( r_adapt_debug.value )
++		gEngfuncs.Con_Printf( "adapt: scene %.3f eye %.3f exposure %.2f dazzle %.2f\n", cur, adapt_level, *expo, *dazzle );
++}
++
++static float post_lpos[8][4], post_lcol[8][4], post_ldir[8][4], post_edir[2] = { -0.6f, 0.8f };
++static int post_nl;
++static float post_skyk;
++static float prev_r[3], prev_u[3], prev_f[3];
++static qboolean prev_valid;
++static double post_last_time;
++
++// closest active dynamic lights in the shader's view space (x right, y up, z forward)
++static void GL_GatherLights( void )
++{
++		float dist2[8];
++		int k;
++
++		post_nl = 0;
++
++		if( r_dlights_post.value && post_depth )
++		{
++			for( k = 0; k < MAX_DLIGHTS; k++ )
++			{
++				const dlight_t *dl = &gp_dlights[k];
++				vec3_t v;
++				float d2, fade;
++				int j, slot;
++
++				if( dl->die < gp_cl->time || dl->radius <= 1.0f || dl->dark )
++					continue;
++
++				Matrix4x4_VectorTransform( RI.worldviewMatrix, dl->origin, v );
++				d2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
++
++				// keep the closest 8
++				slot = post_nl;
++				if( post_nl == 8 )
++				{
++					int farthest = 0;
++					for( j = 1; j < 8; j++ ) if( dist2[j] > dist2[farthest] ) farthest = j;
++					if( d2 >= dist2[farthest] ) continue;
++					slot = farthest;
++				}
++				else post_nl++;
++
++				fade = r_dlights_intensity.value * ( 1.0f / 255.0f );
++				post_lpos[slot][0] = v[0]; post_lpos[slot][1] = v[1]; post_lpos[slot][2] = -v[2]; post_lpos[slot][3] = dl->radius;
++				post_lcol[slot][0] = dl->color.r * fade; post_lcol[slot][1] = dl->color.g * fade; post_lcol[slot][2] = dl->color.b * fade; post_lcol[slot][3] = 0.0f;
++				post_ldir[slot][0] = post_ldir[slot][1] = post_ldir[slot][3] = 0.0f; post_ldir[slot][2] = 1.0f;
++				dist2[slot] = d2;
++
++				// the player's flashlight is a lamp at the spot being looked at: turn it into a cone from the eye
++				if( r_flashlight.value && dl->key == gp_cl->playernum + 1 )
++				{
++					float ox = 1.5f, oy = -2.5f, dx = v[0] - ox, dy = v[1] - oy, dz = -v[2], dl2 = sqrt( dx * dx + dy * dy + dz * dz );
++
++					if( dl2 > 1.0f )
++					{
++						post_lpos[slot][0] = ox; post_lpos[slot][1] = oy; post_lpos[slot][2] = 0.0f; post_lpos[slot][3] = 700.0f;
++						post_lcol[slot][0] *= 0.8f; post_lcol[slot][1] *= 0.8f; post_lcol[slot][2] *= 0.8f; post_lcol[slot][3] = 1.0f;
++						post_ldir[slot][0] = dx / dl2; post_ldir[slot][1] = dy / dl2; post_ldir[slot][2] = dz / dl2; post_ldir[slot][3] = 0.84f;
++						dist2[slot] = 0.0f;
++					}
++				}
++			}
++		}
++}
++
++static void GL_RunPost( const gl_rendertarget_t *screen )
++{
++	const gl_rendertarget_t *scene = &tr.targets.scene;
++	gl_rendertarget_t *b0 = &tr.targets.bloom[0], *b1 = &tr.targets.bloom[1];
++	gl_rendertarget_t *a0 = &tr.targets.ao[0], *a1 = &tr.targets.ao[1];
++	const qboolean haveBloom = b0->fbo && b1->fbo && r_bloom.value > 0.0f;
++	const qboolean aoTargets = post_depth && a0->fbo && a1->fbo;
++	qboolean haveAO;
++	int rtflags = 0;
++	rt_frame_t rf;
++	float zfar = Q_max( 256.0f, RI.farClip );
++	float tanx = tan( RI.rvp.fov_x * M_PI_F / 360.0f ), tany = tan( RI.rvp.fov_y * M_PI_F / 360.0f );
++	const gl_rendertarget_t *world = &tr.targets.world;
++	const gl_rendertarget_t *src = scene;
++	const qboolean haveWorld = post_depth && world->fbo && b0->fbo && b1->fbo && post_prog[5] && !post_world_failed && r_world.value;
++	double now = gp_host->realtime;
++	float wdt = bound( 0.0f, (float)( now - post_last_time ), 0.25f );
++	int i;
++
++	post_last_time = now;
++	memset( &rf, 0, sizeof( rf ));
++	GL_GatherLights();
++
++	// sun direction in view space, sky visibility (smoothed), previous camera orientation
++	{
++		vec3_t sv, toSun, sc;
++		float sunv[3], upv[3], mr[3], mu[3], mf[3], mx, mbscale;
++		float skytarget = post_sky_seen ? 1.0f : 0.0f;
++
++		post_sky_seen = false;
++		post_skyk += ( skytarget - post_skyk ) * ( 1.0f - exp( -wdt * 3.0f ));
++		VectorCopy( gp_movevars->skyvec, sv );
++
++		if( VectorLength( sv ) < 0.01f ) VectorSet( toSun, 0.35f, 0.25f, 0.9f );
++		else VectorNegate( sv, toSun );
++		VectorNormalize( toSun );
++		if( toSun[2] < 0.0f ) VectorNegate( toSun, toSun );
++
++		VectorCopy( gp_movevars->skycolor, sc );
++		mx = Q_max( sc[0], Q_max( sc[1], sc[2] ));
++		if( mx < 1.0f ) VectorSet( sc, 1.0f, 0.92f, 0.75f );
++		else VectorScale( sc, 1.0f / mx, sc );
++
++		sunv[0] = DotProduct( toSun, RI.vright ); sunv[1] = DotProduct( toSun, RI.vup ); sunv[2] = DotProduct( toSun, RI.vforward );
++		upv[0] = RI.vright[2]; upv[1] = RI.vup[2]; upv[2] = RI.vforward[2];
++
++		if( post_skyk > 0.3f && ( sunv[0] != 0.0f || sunv[1] != 0.0f ))
++		{
++			float l = sqrt( sunv[0] * sunv[0] + sunv[1] * sunv[1] );
++			post_edir[0] = sunv[0] / l; post_edir[1] = sunv[1] / l;
++		}
++		else
++		{
++			post_edir[0] = -0.6f; post_edir[1] = 0.8f;
++		}
++
++		if( !prev_valid ) { VectorCopy( RI.vright, prev_r ); VectorCopy( RI.vup, prev_u ); VectorCopy( RI.vforward, prev_f ); }
++		mr[0] = DotProduct( RI.vright, prev_r ); mr[1] = DotProduct( RI.vup, prev_r ); mr[2] = DotProduct( RI.vforward, prev_r );
++		mu[0] = DotProduct( RI.vright, prev_u ); mu[1] = DotProduct( RI.vup, prev_u ); mu[2] = DotProduct( RI.vforward, prev_u );
++		mf[0] = DotProduct( RI.vright, prev_f ); mf[1] = DotProduct( RI.vup, prev_f ); mf[2] = DotProduct( RI.vforward, prev_f );
++		mbscale = ( wdt > 0.0005f && !gp_cl->paused && prev_valid ) ? r_motionblur.value * bound( 0.0f, 1.0f / ( 75.0f * wdt ), 2.5f ) : 0.0f;
++
++		VectorCopy( RI.vright, prev_r ); VectorCopy( RI.vup, prev_u ); VectorCopy( RI.vforward, prev_f );
++		prev_valid = true;
++
++		if( post_depth && ( r_rt_shadows.value > 0.5f || r_rt_ao.value > 0.5f || r_rt_reflect.value > 0.5f || r_probe_gi.value > 0.5f ))
++		{
++			rf.depth = post_depth;
++			rf.scene = scene->texnum ? R_GetTexture( scene->texnum )->texnum : 0;
++			rf.width = post_depth_w;
++			rf.height = post_depth_h;
++			rf.tanx = tanx;
++			rf.tany = tany;
++			rf.znear = 4.0f;
++			rf.zfar = zfar;
++			rf.aoradius = r_ssao_radius.value;
++			rf.skyk = post_skyk;
++			VectorCopy( RI.rvp.vieworigin, rf.org );
++			VectorCopy( RI.vright, rf.right );
++			VectorCopy( RI.vup, rf.up );
++			VectorCopy( RI.vforward, rf.fwd );
++			VectorCopy( toSun, rf.tosun );
++			rtflags = GL_RT_Frame( &rf );
++		}
++
++		if( haveWorld )
++		{
++			// low-frequency colour of the scene (quarter size, blurred) for the bounce light
++			GL_BlitTarget( scene, b0->fbo, 0, 0, b0->width, b0->height, GL_LINEAR );
++			pglUseProgramObjectARB( post_prog[1] );
++			U1I( post_prog[1], "tex", 0 );
++			for( i = 0; i < 2; i++ )
++			{
++				pglBindFramebuffer( GL_FRAMEBUFFER, b1->fbo );
++				U2F( post_prog[1], "dir", 2.0f / b0->width, 0.0f );
++				GL_DrawTargetQuad( b0, 0, 0, b1->width, b1->height, GL_LINEAR );
++
++				pglBindFramebuffer( GL_FRAMEBUFFER, b0->fbo );
++				U2F( post_prog[1], "dir", 0.0f, 2.0f / b0->height );
++				GL_DrawTargetQuad( b1, 0, 0, b0->width, b0->height, GL_LINEAR );
++			}
++
++			pglBindFramebuffer( GL_FRAMEBUFFER, world->fbo );
++			pglUseProgramObjectARB( post_prog[5] );
++			U1I( post_prog[5], "scene", 0 );
++			U1I( post_prog[5], "depthtex", 1 );
++			U1I( post_prog[5], "lowtex", 2 );
++			U2F( post_prog[5], "zp", 4.0f, zfar );
++			U2F( post_prog[5], "texel", 1.0f / scene->width, 1.0f / scene->height );
++			U2F( post_prog[5], "tanfov", tanx, tany );
++			pglUniform3fARB( pglGetUniformLocationARB( post_prog[5], "sunv" ), sunv[0], sunv[1], sunv[2] );
++			pglUniform3fARB( pglGetUniformLocationARB( post_prog[5], "suncol" ), sc[0], sc[1], sc[2] );
++			pglUniform3fARB( pglGetUniformLocationARB( post_prog[5], "upv" ), upv[0], upv[1], upv[2] );
++			pglUniform3fARB( pglGetUniformLocationARB( post_prog[5], "mr" ), mr[0], mr[1], mr[2] );
++			pglUniform3fARB( pglGetUniformLocationARB( post_prog[5], "mu" ), mu[0], mu[1], mu[2] );
++			pglUniform3fARB( pglGetUniformLocationARB( post_prog[5], "mf" ), mf[0], mf[1], mf[2] );
++			U1F( post_prog[5], "skyk", post_skyk );
++			U1F( post_prog[5], "shafts", r_shafts.value );
++			U1F( post_prog[5], "sunglow", r_sunglow.value );
++			U1F( post_prog[5], "sunshadow", r_sunshadow.value );
++			U1F( post_prog[5], "bounce", r_bounce.value );
++			U1F( post_prog[5], "ssr", r_ssr.value );
++			U1F( post_prog[5], "skypunch", r_skypunch.value );
++			U1F( post_prog[5], "vol", r_volumetric.value );
++			U1F( post_prog[5], "mblur", mbscale );
++			U1F( post_prog[5], "dof", r_dof.value );
++			U1F( post_prog[5], "doffocus", r_dof_focus.value );
++			U1F( post_prog[5], "nlights", (float)post_nl );
++			GL_RT_SetWorldUniforms( post_prog[5], rtflags, &rf );
++			if( post_nl )
++			{
++				pglUniform4fvARB( pglGetUniformLocationARB( post_prog[5], "lpos" ), post_nl, &post_lpos[0][0] );
++				pglUniform4fvARB( pglGetUniformLocationARB( post_prog[5], "lcol" ), post_nl, &post_lcol[0][0] );
++				pglUniform4fvARB( pglGetUniformLocationARB( post_prog[5], "ldir" ), post_nl, &post_ldir[0][0] );
++			}
++
++			GL_BindRawTexture( XASH_TEXTURE1, post_depth );
++			GL_Bind( XASH_TEXTURE2, b0->texnum );
++			pglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR );
++			pglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
++
++			GL_DrawTargetQuad( scene, 0, 0, world->width, world->height, GL_LINEAR );
++
++			pglUseProgramObjectARB( 0 );
++			GL_SelectTexture( XASH_TEXTURE2 );
++			GL_CleanUpTextureUnits( 1 );
++			GL_SelectTexture( XASH_TEXTURE0 );
++			src = world;
++		}
++	}
++
++	haveAO = aoTargets && ( r_ssao.value > 0.0f || FBitSet( rtflags, RT_HAVE_AO ));
++
++	if( haveBloom )
++	{
++		// bright pass into the quarter-size target
++		pglBindFramebuffer( GL_FRAMEBUFFER, b0->fbo );
++		pglUseProgramObjectARB( post_prog[0] );
++		U1I( post_prog[0], "tex", 0 );
++		U1F( post_prog[0], "thresh", bound( 0.0f, r_bloom_threshold.value, 0.98f ));
++		GL_DrawTargetQuad( src, 0, 0, b0->width, b0->height, GL_LINEAR );
++
++		// two blur iterations, horizontal then vertical
++		pglUseProgramObjectARB( post_prog[1] );
++		U1I( post_prog[1], "tex", 0 );
++		for( i = 0; i < 2; i++ )
++		{
++			pglBindFramebuffer( GL_FRAMEBUFFER, b1->fbo );
++			U2F( post_prog[1], "dir", 1.0f / b0->width, 0.0f );
++			GL_DrawTargetQuad( b0, 0, 0, b1->width, b1->height, GL_LINEAR );
++
++			pglBindFramebuffer( GL_FRAMEBUFFER, b0->fbo );
++			U2F( post_prog[1], "dir", 0.0f, 1.0f / b0->height );
++			GL_DrawTargetQuad( b1, 0, 0, b0->width, b0->height, GL_LINEAR );
++		}
++	}
++
++	if( haveAO )
++	{
++		// ambient occlusion at scene resolution from the scene depth (or the ray traced result), then a depth-aware blur
++		pglBindFramebuffer( GL_FRAMEBUFFER, a0->fbo );
++		if( FBitSet( rtflags, RT_HAVE_AO ) && GL_RT_AOTexture( ))
++		{
++			pglUseProgramObjectARB( 0 );
++			GL_DrawQuadRaw( GL_RT_AOTexture( ), 0, 0, a0->width, a0->height );
++		}
++		else
++		{
++			pglUseProgramObjectARB( post_prog[3] );
++			U1I( post_prog[3], "depthtex", 0 );
++			U2F( post_prog[3], "tanfov", tanx, tany );
++			U2F( post_prog[3], "zp", 4.0f, zfar );
++			U1F( post_prog[3], "radius", Q_max( 1.0f, r_ssao_radius.value ));
++			U2F( post_prog[3], "dtexel", 1.0f / post_depth_w, 1.0f / post_depth_h );
++			GL_DrawQuadRaw( post_depth, 0, 0, a0->width, a0->height );
++		}
++
++		pglUseProgramObjectARB( post_prog[4] );
++		U1I( post_prog[4], "tex", 0 );
++		U1I( post_prog[4], "depthtex", 1 );
++		U2F( post_prog[4], "zp", 4.0f, zfar );
++		for( i = 0; i < 2; i++ )
++		{
++			GL_BindRawTexture( XASH_TEXTURE1, post_depth );
++			pglBindFramebuffer( GL_FRAMEBUFFER, a1->fbo );
++			U2F( post_prog[4], "dir", 1.0f / a0->width, 0.0f );
++			GL_DrawTargetQuad( a0, 0, 0, a1->width, a1->height, GL_LINEAR );
++
++			GL_BindRawTexture( XASH_TEXTURE1, post_depth );
++			pglBindFramebuffer( GL_FRAMEBUFFER, a0->fbo );
++			U2F( post_prog[4], "dir", 0.0f, 1.0f / a0->height );
++			GL_DrawTargetQuad( a1, 0, 0, a0->width, a0->height, GL_LINEAR );
++		}
++	}
++
++	{
++		float ae, adz;
++		GL_UpdateAdapt( &ae, &adz );
++		adapt_exposure = ae;
++		adapt_dazzle = adz;
++	}
++
++	// composite into the screen target
++	pglBindFramebuffer( GL_FRAMEBUFFER, screen->fbo );
++	pglUseProgramObjectARB( post_prog[2] );
++	U1I( post_prog[2], "scene", 0 );
++	U1I( post_prog[2], "bloomtex", 1 );
++	U1I( post_prog[2], "aotex", 2 );
++	U1I( post_prog[2], "depthtex", 3 );
++	U2F( post_prog[2], "zp", 4.0f, zfar );
++	U2F( post_prog[2], "texel", 1.0f / scene->width, 1.0f / scene->height );
++	U1F( post_prog[2], "bloom", haveBloom ? r_bloom.value * ( 1.0f + 1.8f * Q_min( adapt_dazzle, 1.5f )) : 0.0f );
++	U1F( post_prog[2], "bump", r_bump.value );
++	U1F( post_prog[2], "dazzle", Q_min( adapt_dazzle, 1.5f ));
++	U1F( post_prog[2], "exposure", r_exposure.value * adapt_exposure );
++	U1F( post_prog[2], "contrast", r_contrast.value );
++	U1F( post_prog[2], "saturation", r_saturation.value );
++	U1F( post_prog[2], "vignette", r_vignette.value );
++	U1F( post_prog[2], "sharpen", r_sharpen.value );
++	U1F( post_prog[2], "aoamt", haveAO ? ( FBitSet( rtflags, RT_HAVE_AO ) ? 1.0f : bound( 0.0f, r_ssao.value, 1.0f )) : 0.0f );
++	U1F( post_prog[2], "fxaa", r_fxaa.value ? 1.0f : 0.0f );
++	U2F( post_prog[2], "tanfov", tanx, tany );
++	U1F( post_prog[2], "dlspec", r_dlights_spec.value );
++	U1F( post_prog[2], "nlights", (float)post_nl );
++	if( post_nl )
++	{
++		pglUniform4fvARB( pglGetUniformLocationARB( post_prog[2], "lpos" ), post_nl, &post_lpos[0][0] );
++		pglUniform4fvARB( pglGetUniformLocationARB( post_prog[2], "lcol" ), post_nl, &post_lcol[0][0] );
++		pglUniform4fvARB( pglGetUniformLocationARB( post_prog[2], "ldir" ), post_nl, &post_ldir[0][0] );
++	}
++	U2F( post_prog[2], "edir", post_edir[0], post_edir[1] );
++
++	GL_Bind( XASH_TEXTURE1, haveBloom ? b0->texnum : tr.blackTexture );
++	pglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR );
++	pglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
++	GL_Bind( XASH_TEXTURE2, haveAO ? a0->texnum : tr.whiteTexture );
++	pglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR );
++	pglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
++
++	if( post_depth )
++		GL_BindRawTexture( XASH_TEXTURE3, post_depth );
++
++	GL_DrawTargetQuad( src, 0, 0, screen->width, screen->height, GL_LINEAR );
++
++	pglUseProgramObjectARB( 0 );
++	GL_SelectTexture( XASH_TEXTURE3 );
++	GL_CleanUpTextureUnits( 1 );
++	GL_SelectTexture( XASH_TEXTURE0 );
+ }
+ 
+ /*
+@@ -368,9 +1472,13 @@
+ 		GLint filter = gl_fbo_nearest.value ? GL_NEAREST : GL_LINEAR;
+ 
+ 		if( tr.targets.msaa.fbo )
+-			GL_BlitTarget( &tr.targets.msaa, tr.targets.scene.fbo, 0, 0, tr.targets.scene.width, tr.targets.scene.height, GL_NEAREST );
+-
+-		if( GL_Support( GL_FRAMEBUFFER_BLIT_EXT ))
++			GL_BlitTargetMask( &tr.targets.msaa, tr.targets.scene.fbo, 0, 0, tr.targets.scene.width, tr.targets.scene.height, GL_NEAREST, GL_COLOR_BUFFER_BIT | ( post_depth ? GL_DEPTH_BUFFER_BIT : 0 ));
++
++		if( GL_PostReady( ))
++		{
++			GL_RunPost( screen );
++		}
++		else if( GL_Support( GL_FRAMEBUFFER_BLIT_EXT ))
+ 		{
+ 			GL_BlitTarget( &tr.targets.scene, screen->fbo, 0, 0, screen->width, screen->height, filter );
+ 		}
+--- a/ref/gl/gl_local.h
++++ b/ref/gl/gl_local.h
+@@ -203,6 +203,9 @@
+ 	gl_rendertarget_t msaa;   // 3D passes when multisampling, resolved into scene
+ 	gl_rendertarget_t scene;  // 3D passes, sized by r_scene_scale
+ 	gl_rendertarget_t screen; // 2D pass, sized like the window
++	gl_rendertarget_t bloom[2]; // post-process: blurred bright areas, quarter size
++	gl_rendertarget_t ao[2];    // post-process: ambient occlusion
++	gl_rendertarget_t world;    // post-process: scene with world lighting effects applied
+ 	qboolean failed;
+ } gl_rendertargets_t;
+ 
+@@ -491,6 +494,8 @@
+ void R_AddSkyBoxSurface( msurface_t *fa );
+ void R_ClearSkyBox( void );
+ void R_DrawSkyBox( void );
++extern qboolean post_sky_seen;
++extern convar_t r_smoke;
+ void R_DrawClouds( void );
+ void R_UnloadSkybox( void );
+ void R_ResetRipples( void );
+@@ -816,6 +821,28 @@
+ extern convar_t r_ripple_spawntime;
+ extern convar_t r_large_lightmaps;
+ extern convar_t r_scene_scale;
++extern convar_t r_post;
++void GL_PostRegisterCvars( void );
++
++// gl_rt.c: experimental ray tracing on compute shaders
++enum { RT_HAVE_SHADOW = BIT( 0 ), RT_HAVE_AO = BIT( 1 ), RT_HAVE_REFL = BIT( 2 ), RT_HAVE_GI = BIT( 3 ) };
++typedef struct
++{
++	GLuint	depth;		// scene depth texture
++	GLuint	scene;		// scene colour texture (GL name)
++	int	width, height;
++	float	tanx, tany, znear, zfar;
++	float	aoradius;
++	float	skyk;
++	vec3_t	org, right, up, fwd;
++	vec3_t	tosun;		// world space direction towards the sun
++} rt_frame_t;
++extern convar_t r_rt_shadows, r_rt_ao, r_rt_reflect, r_probe_gi;
++void GL_RT_RegisterCvars( void );
++void GL_RT_NewMap( void );
++int GL_RT_Frame( const rt_frame_t *f );
++GLuint GL_RT_AOTexture( void );
++void GL_RT_SetWorldUniforms( GLhandleARB prog, int flags, const rt_frame_t *f );
+ 
+ //
+ // engine shared convars
+@@ -829,3 +856,6 @@
+ 
+ 
+ #endif // GL_LOCAL_H
++
++qboolean GL_PerPixelDlights( void );
++#define GL_DynLightsOn() ( r_dynamic->value || !GL_PerPixelDlights() )
+--- a/ref/gl/gl_opengl.c
++++ b/ref/gl/gl_opengl.c
+@@ -1252,6 +1252,7 @@
+ 	gEngfuncs.Cvar_RegisterVariable( &r_vbo_detail );
+ 	gEngfuncs.Cvar_RegisterVariable( &r_large_lightmaps );
+ 	gEngfuncs.Cvar_RegisterVariable( &r_scene_scale );
++	GL_PostRegisterCvars();
+ 
+ 	gEngfuncs.Cvar_RegisterVariable( &gl_extensions );
+ 	gEngfuncs.Cvar_RegisterVariable( &gl_texture_nearest );
+--- a/ref/gl/gl_rsurf.c
++++ b/ref/gl/gl_rsurf.c
+@@ -1202,7 +1202,7 @@
+ 	}
+ 
+ 	// render dynamic lightmaps
+-	if( r_dynamic->value )
++	if( GL_DynLightsOn() )
+ 	{
+ 		LM_InitBlock();
+ 
+@@ -1455,7 +1455,7 @@
+ 
+ static qboolean R_CheckLightMap( msurface_t *fa )
+ {
+-	if( unlikely( !r_dynamic->value ))
++	if( unlikely( !GL_DynLightsOn() ))
+ 		return false;
+ 
+ 	if( fa->dlightframe == tr.framecount )
+@@ -3758,7 +3758,10 @@
+ 		R_DrawTriangleOutlines();
+ 
+ 		if( skychain )
++		{
++			post_sky_seen = true;
+ 			R_DrawSkyBox();
++		}
+ 	}
+ 
+ 	end = gEngfuncs.pfnTime();
+--- /dev/null
++++ b/ref/gl/gl_rt.c
+@@ -0,0 +1,985 @@
++/*
++gl_rt.c - experimental ray tracing on compute shaders
++
++A bounding volume hierarchy of the world brush geometry is built on the CPU the first time an
++effect needs it and uploaded to shader storage buffers. Compute shaders then trace rays from
++the scene depth buffer: sun shadows, ambient occlusion, floor reflections, and a grid of light
++probes that gathers bounce light. Everything is off unless one of the r_rt_* / r_probe_gi cvars is set.
++*/
++
++#include "gl_local.h"
++#include <math.h>
++
++CVAR_DEFINE_AUTO( r_rt_shadows, "0", FCVAR_GLCONFIG, "ray traced sun shadows (needs OpenGL 4.3 compute shaders)" );
++CVAR_DEFINE_AUTO( r_rt_ao, "0", FCVAR_GLCONFIG, "ray traced ambient occlusion, replaces the screen-space one" );
++CVAR_DEFINE_AUTO( r_rt_reflect, "0", FCVAR_GLCONFIG, "ray traced reflections on floors" );
++CVAR_DEFINE_AUTO( r_probe_gi, "0", FCVAR_GLCONFIG, "light probe bounce lighting traced against the map" );
++CVAR_DEFINE_AUTO( r_probe_gi_strength, "0.8", FCVAR_GLCONFIG, "strength of probe bounce lighting" );
++CVAR_DEFINE_AUTO( r_rt_quality, "1", FCVAR_GLCONFIG, "ray tracing quality: 0 = 2 rays per pixel, 1 = 4, 2 = 8" );
++CVAR_DEFINE_AUTO( r_rt_supported, "0", 0, "set by the renderer: 1 = compute shaders ready, -1 = not available" );
++static CVAR_DEFINE_AUTO( r_rt_debug, "0", 0, "print ray tracing timings and state" );
++
++// ---- GL entry points that the rest of the renderer doesn't load ----
++#define GL_COMPUTE_SHADER_RT          0x91B9
++#define GL_SHADER_STORAGE_BUFFER_RT   0x90D2
++#define GL_STATIC_DRAW_RT             0x88E4
++#define GL_BARRIER_TEXTURE_FETCH      0x00000008
++#define GL_BARRIER_IMAGE_ACCESS       0x00000020
++#define GL_BARRIER_SSBO               0x00002000
++#define GL_RGBA8_RT                   0x8058
++#define GL_RGBA16F_RT                 0x881A
++#define GL_R8_RT                      0x8229
++#define GL_WRITE_ONLY_RT              0x88B9
++#define GL_READ_WRITE_RT              0x88BA
++#define GL_LINK_STATUS_RT             0x8B82
++#define GL_COMPILE_STATUS_RT          0x8B81
++
++static void ( APIENTRY *rt_glDispatchCompute )( GLuint, GLuint, GLuint );
++static void ( APIENTRY *rt_glBindImageTexture )( GLuint, GLuint, GLint, GLboolean, GLint, GLenum, GLenum );
++static void ( APIENTRY *rt_glMemoryBarrier )( GLbitfield );
++static void ( APIENTRY *rt_glBindBufferBase )( GLenum, GLuint, GLuint );
++static void ( APIENTRY *rt_glGenBuffers )( GLsizei, GLuint * );
++static void ( APIENTRY *rt_glBindBuffer )( GLenum, GLuint );
++static void ( APIENTRY *rt_glBufferData )( GLenum, GLsizeiptrARB, const void *, GLenum );
++static void ( APIENTRY *rt_glDeleteBuffers )( GLsizei, const GLuint * );
++static void ( APIENTRY *rt_glTexStorage2D )( GLenum, GLsizei, GLenum, GLsizei, GLsizei );
++static void ( APIENTRY *rt_glTexStorage3D )( GLenum, GLsizei, GLenum, GLsizei, GLsizei, GLsizei );
++static void ( APIENTRY *rt_glActiveTexture )( GLenum );
++static void ( APIENTRY *rt_glGetProgramiv )( GLuint, GLenum, GLint * );
++static void ( APIENTRY *rt_glGetProgramInfoLog )( GLuint, GLsizei, GLsizei *, char * );
++
++#define PROBE_NX 32
++#define PROBE_NY 16
++#define PROBE_NZ 32
++#define PROBE_SPACING 48.0f
++
++enum { PROG_SHADOW, PROG_AO, PROG_REFL, PROG_PROBE, PROG_COUNT };
++
++static struct
++{
++	qboolean	checked, ok;
++	GLhandleARB	prog[PROG_COUNT];
++	qboolean	prog_failed[PROG_COUNT];
++
++	// geometry
++	qboolean	bvh_built, bvh_failed;
++	GLuint		buf_nodes, buf_tris;
++	int		num_tris, num_nodes;
++
++	// outputs
++	GLuint		tex_shadow, tex_ao, tex_refl, tex_probe;
++	int		tex_w, tex_h;
++	qboolean	probe_ready;
++	int		frame;
++	int		have;	// effects produced this frame
++	float		gibase[3];
++} rt;
++
++// ---------------------------------------------------------------------------------------------
++// GLSL
++// ---------------------------------------------------------------------------------------------
++
++static const char *rt_cs_common =
++	"#version 430\n"
++	"layout(local_size_x = 8, local_size_y = 8) in;\n"
++	"layout(std430, binding = 0) readonly buffer NodeBuf { vec4 nodes[]; };\n"
++	"layout(std430, binding = 1) readonly buffer TriBuf { vec4 tris[]; };\n"
++	"uniform sampler2D depthtex;\n"
++	"uniform ivec2 size;\n"
++	"uniform vec2 zp;\n"
++	"uniform vec2 tanfov;\n"
++	"uniform vec3 corg;\n"
++	"uniform vec3 cright;\n"
++	"uniform vec3 cup;\n"
++	"uniform vec3 cfwd;\n"
++	"uniform int nrays;\n"
++	"float lin(float d){ float z = d * 2.0 - 1.0; return 2.0 * zp.x * zp.y / (zp.y + zp.x - z * (zp.y - zp.x)); }\n"
++	"float ign(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }\n"
++	"vec3 viewPos(ivec2 px){\n"
++	"  px = clamp(px, ivec2(0), size - ivec2(1));\n"
++	"  float L = lin(texelFetch(depthtex, px, 0).r);\n"
++	"  vec2 uv = (vec2(px) + 0.5) / vec2(size);\n"
++	"  return vec3((uv * 2.0 - 1.0) * tanfov * L, L); }\n"
++	"vec3 viewNormal(ivec2 px, vec3 P){\n"
++	"  vec3 a1 = viewPos(px + ivec2(1, 0)), a0 = viewPos(px - ivec2(1, 0)), b1 = viewPos(px + ivec2(0, 1)), b0 = viewPos(px - ivec2(0, 1));\n"
++	"  vec3 dx = abs(a1.z - P.z) < abs(P.z - a0.z) ? a1 - P : P - a0;\n"
++	"  vec3 dy = abs(b1.z - P.z) < abs(P.z - b0.z) ? b1 - P : P - b0;\n"
++	"  vec3 N = normalize(cross(dx, dy)); if (dot(N, P) > 0.0) N = -N; return N; }\n"
++	"vec3 toWorldPos(vec3 P){ return corg + cright * P.x + cup * P.y + cfwd * P.z; }\n"
++	"vec3 toWorldDir(vec3 D){ return cright * D.x + cup * D.y + cfwd * D.z; }\n"
++	"bool rayBox(vec3 ro, vec3 inv, vec3 bmin, vec3 bmax, float tmax){\n"
++	"  vec3 t0 = (bmin - ro) * inv, t1 = (bmax - ro) * inv;\n"
++	"  vec3 tn = min(t0, t1), tf = max(t0, t1);\n"
++	"  float a = max(max(tn.x, tn.y), max(tn.z, 0.0));\n"
++	"  float b = min(min(tf.x, tf.y), min(tf.z, tmax));\n"
++	"  return a <= b; }\n"
++	"bool rayTri(vec3 ro, vec3 rd, vec3 v0, vec3 e1, vec3 e2, float tmax, out float t){\n"
++	"  vec3 pv = cross(rd, e2); float det = dot(e1, pv);\n"
++	"  if (abs(det) < 1e-9) return false;\n"
++	"  float idet = 1.0 / det; vec3 tv = ro - v0;\n"
++	"  float u = dot(tv, pv) * idet; if (u < 0.0 || u > 1.0) return false;\n"
++	"  vec3 qv = cross(tv, e1); float v = dot(rd, qv) * idet; if (v < 0.0 || u + v > 1.0) return false;\n"
++	"  t = dot(e2, qv) * idet; return t > 0.01 && t < tmax; }\n"
++	"// returns true on a hit; with anyhit set stops at the first one, otherwise finds the closest\n"
++	"bool traceRay(vec3 ro, vec3 rd, float tmax, bool anyhit, out float tbest, out uint tribest){\n"
++	"  vec3 sg = vec3(rd.x < 0.0 ? -1.0 : 1.0, rd.y < 0.0 ? -1.0 : 1.0, rd.z < 0.0 ? -1.0 : 1.0);\n"
++	"  vec3 inv = sg / max(abs(rd), vec3(1e-8));\n"
++	"  int stack[48]; int sp = 0; int cur = 0; bool hit = false;\n"
++	"  tbest = tmax; tribest = 0u;\n"
++	"  for (int guard = 0; guard < 4096; guard++) {\n"
++	"    vec4 n0 = nodes[cur * 2], n1 = nodes[cur * 2 + 1];\n"
++	"    if (rayBox(ro, inv, n0.xyz, n1.xyz, tbest)) {\n"
++	"      uint cnt = floatBitsToUint(n1.w), first = floatBitsToUint(n0.w);\n"
++	"      if (cnt > 0u) {\n"
++	"        for (uint i = 0u; i < cnt; i++) {\n"
++	"          uint ti = (first + i) * 3u; vec4 a = tris[ti];\n"
++	"          float t;\n"
++	"          if (rayTri(ro, rd, a.xyz, tris[ti + 1u].xyz, tris[ti + 2u].xyz, tbest, t)) {\n"
++	"            tbest = t; tribest = first + i; hit = true; if (anyhit) return true; }\n"
++	"        }\n"
++	"        if (sp == 0) break; cur = stack[--sp];\n"
++	"      } else { if (sp < 47) stack[sp++] = int(first); cur = cur + 1; }\n"
++	"    } else { if (sp == 0) break; cur = stack[--sp]; }\n"
++	"  }\n"
++	"  return hit; }\n"
++	"vec3 triColor(uint ti){ uint pk = floatBitsToUint(tris[ti * 3u].w);\n"
++	"  return vec3(float(pk & 255u), float((pk >> 8) & 255u), float((pk >> 16) & 255u)) / 255.0; }\n";
++
++static const char *rt_cs_shadow =
++	"layout(r8, binding = 0) writeonly uniform image2D outimg;\n"
++	"uniform vec3 sundir;\n"
++	"void main(){\n"
++	"  ivec2 px = ivec2(gl_GlobalInvocationID.xy);\n"
++	"  if (px.x >= size.x || px.y >= size.y) return;\n"
++	"  float d = texelFetch(depthtex, px, 0).r;\n"
++	"  float vis = 1.0;\n"
++	"  if (d > 0.3 && d < 0.99999) {\n"
++	"    vec3 P = viewPos(px); vec3 N = viewNormal(px, P);\n"
++	"    vec3 Pw = toWorldPos(P), Nw = toWorldDir(N);\n"
++	"    if (dot(Nw, sundir) > 0.05) {\n"
++	"      vec3 ro = Pw + Nw * (1.0 + P.z * 0.0015);\n"
++	"      vec3 up = abs(sundir.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);\n"
++	"      vec3 T = normalize(cross(up, sundir)); vec3 B = cross(sundir, T);\n"
++	"      float rot = ign(vec2(px)) * 6.2831853; float blocked = 0.0;\n"
++	"      for (int i = 0; i < nrays; i++) {\n"
++	"        float a = float(i) * 2.39996323 + rot; float r = sqrt((float(i) + 0.5) / float(nrays)) * 0.017;\n"
++	"        vec3 rd = normalize(sundir + (T * cos(a) + B * sin(a)) * r);\n"
++	"        float tb; uint tri;\n"
++	"        if (traceRay(ro, rd, 8192.0, true, tb, tri)) blocked += 1.0;\n"
++	"      }\n"
++	"      vis = 1.0 - blocked / float(nrays);\n"
++	"    }\n"
++	"  }\n"
++	"  imageStore(outimg, px, vec4(vis, 0.0, 0.0, 1.0));\n"
++	"}\n";
++
++static const char *rt_cs_ao =
++	"layout(r8, binding = 0) writeonly uniform image2D outimg;\n"
++	"uniform float radius;\n"
++	"void main(){\n"
++	"  ivec2 px = ivec2(gl_GlobalInvocationID.xy);\n"
++	"  if (px.x >= size.x || px.y >= size.y) return;\n"
++	"  float d = texelFetch(depthtex, px, 0).r;\n"
++	"  float ao = 1.0;\n"
++	"  if (d > 0.3 && d < 0.99999) {\n"
++	"    vec3 P = viewPos(px); vec3 N = viewNormal(px, P);\n"
++	"    vec3 Pw = toWorldPos(P), Nw = toWorldDir(N);\n"
++	"    vec3 ro = Pw + Nw * (0.75 + P.z * 0.0015);\n"
++	"    vec3 up = abs(Nw.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);\n"
++	"    vec3 T = normalize(cross(up, Nw)); vec3 B = cross(Nw, T);\n"
++	"    float rot = ign(vec2(px)) * 6.2831853; float occ = 0.0;\n"
++	"    for (int i = 0; i < nrays; i++) {\n"
++	"      float a = float(i) * 2.39996323 + rot; float r = sqrt((float(i) + 0.5) / float(nrays));\n"
++	"      vec3 rd = normalize(T * (cos(a) * r) + B * (sin(a) * r) + Nw * sqrt(max(1.0 - r * r, 0.0)));\n"
++	"      float tb; uint tri;\n"
++	"      if (traceRay(ro, rd, radius, false, tb, tri)) { float k = tb / radius; occ += 1.0 - k * k; }\n"
++	"    }\n"
++	"    ao = pow(clamp(1.0 - occ / float(nrays), 0.0, 1.0), 1.2);\n"
++	"  }\n"
++	"  imageStore(outimg, px, vec4(ao, 0.0, 0.0, 1.0));\n"
++	"}\n";
++
++static const char *rt_cs_refl =
++	"layout(rgba8, binding = 0) writeonly uniform image2D outimg;\n"
++	"uniform sampler2D scenetex;\n"
++	"uniform vec3 skyrad;\n"
++	"uniform float skyalpha;\n"
++	"void main(){\n"
++	"  ivec2 px = ivec2(gl_GlobalInvocationID.xy);\n"
++	"  if (px.x >= size.x || px.y >= size.y) return;\n"
++	"  float d = texelFetch(depthtex, px, 0).r;\n"
++	"  vec4 res = vec4(0.0);\n"
++	"  if (d > 0.3 && d < 0.99999) {\n"
++	"    vec3 P = viewPos(px); vec3 N = viewNormal(px, P);\n"
++	"    vec3 Pw = toWorldPos(P), Nw = toWorldDir(N);\n"
++	"    if (Nw.z > 0.7) {\n"
++	"      vec3 V = normalize(Pw - corg); vec3 R = reflect(V, Nw);\n"
++	"      vec3 ro = Pw + Nw * (0.75 + P.z * 0.0015);\n"
++	"      float tb; uint tri;\n"
++	"      if (traceRay(ro, R, 1536.0, false, tb, tri)) {\n"
++	"        vec3 H = ro + R * tb - corg;\n"
++	"        vec3 hv = vec3(dot(H, cright), dot(H, cup), dot(H, cfwd));\n"
++	"        vec3 col = triColor(tri); float al = 0.55;\n"
++	"        if (hv.z > 1.0) {\n"
++	"          vec2 huv = (hv.xy / hv.z) / tanfov * 0.5 + 0.5;\n"
++	"          if (huv.x > 0.0 && huv.x < 1.0 && huv.y > 0.0 && huv.y < 1.0) {\n"
++	"            ivec2 hp = ivec2(huv * vec2(size));\n"
++	"            float Lq = lin(texelFetch(depthtex, hp, 0).r);\n"
++	"            if (abs(Lq - hv.z) < 8.0 + 0.04 * tb) {\n"
++	"              vec2 e = min(huv, 1.0 - huv); float edgef = clamp(min(e.x, e.y) * 8.0, 0.0, 1.0);\n"
++	"              col = mix(col, texelFetch(scenetex, hp, 0).rgb, edgef); al = mix(0.55, 1.0, edgef); }\n"
++	"          }\n"
++	"        }\n"
++	"        res = vec4(col, al * (1.0 - tb / 1700.0));\n"
++	"      } else res = vec4(skyrad, skyalpha);\n"
++	"    }\n"
++	"  }\n"
++	"  imageStore(outimg, px, res);\n"
++	"}\n";
++
++static const char *rt_cs_probe =
++	"layout(rgba16f, binding = 0) uniform image3D probeimg;\n"
++	"uniform ivec3 gibase;\n"
++	"uniform float gispace;\n"
++	"uniform int frame;\n"
++	"uniform vec3 skyrad;\n"
++	"const ivec3 DIMS = ivec3(32, 16, 32);\n"
++	"const vec3 FN[6] = vec3[6](vec3(1,0,0), vec3(-1,0,0), vec3(0,1,0), vec3(0,-1,0), vec3(0,0,1), vec3(0,0,-1));\n"
++	"void main(){\n"
++	"  uint idx = gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * 8u) + gl_GlobalInvocationID.x;\n"
++	"  if (idx >= uint(DIMS.x * DIMS.y * DIMS.z)) return;\n"
++	"  if (int(idx % 4u) != (frame % 4)) return;\n"
++	"  ivec3 s = ivec3(int(idx) % DIMS.x, (int(idx) / DIMS.x) % DIMS.y, int(idx) / (DIMS.x * DIMS.y));\n"
++	"  vec3 df = mod(vec3(s - gibase), vec3(DIMS));\n"
++	"  ivec3 wi = gibase + ivec3(df + 0.5);\n"
++	"  vec3 pos = (vec3(wi) + 0.5) * gispace;\n"
++	"  float rot = fract(sin(float(frame) * 12.9898 + float(idx) * 0.1031) * 43758.5453) * 6.2831853;\n"
++	"  vec3 acc[6]; float wsum[6]; int close = 0; int N = 32;\n"
++	"  for (int f = 0; f < 6; f++) { acc[f] = vec3(0.0); wsum[f] = 0.0; }\n"
++	"  for (int k = 0; k < N; k++) {\n"
++	"    float z = 1.0 - 2.0 * (float(k) + 0.5) / float(N); float r = sqrt(max(1.0 - z * z, 0.0));\n"
++	"    float ph = float(k) * 2.39996323 + rot;\n"
++	"    vec3 rd = vec3(r * cos(ph), r * sin(ph), z);\n"
++	"    float tb; uint tri; vec3 rad = skyrad;\n"
++	"    if (traceRay(pos, rd, 2500.0, false, tb, tri)) { rad = triColor(tri); if (tb < 6.0) close++; }\n"
++	"    for (int f = 0; f < 6; f++) { float w = max(dot(rd, FN[f]), 0.0); acc[f] += rad * w; wsum[f] += w; }\n"
++	"  }\n"
++	"  float valid = (close * 2 > N) ? 0.0 : 1.0;\n"
++	"  for (int f = 0; f < 6; f++) {\n"
++	"    vec4 nv = vec4(acc[f] / max(wsum[f], 0.001), valid);\n"
++	"    ivec3 c = ivec3(s.x * 6 + f, s.y, s.z);\n"
++	"    vec4 ov = imageLoad(probeimg, c);\n"
++	"    imageStore(probeimg, c, (ov.a > 0.5 && valid > 0.5) ? mix(ov, nv, 0.25) : nv);\n"
++	"  }\n"
++	"}\n";
++
++// ---------------------------------------------------------------------------------------------
++// setup
++// ---------------------------------------------------------------------------------------------
++
++void GL_RT_RegisterCvars( void )
++{
++	gEngfuncs.Cvar_RegisterVariable( &r_rt_shadows );
++	gEngfuncs.Cvar_RegisterVariable( &r_rt_ao );
++	gEngfuncs.Cvar_RegisterVariable( &r_rt_reflect );
++	gEngfuncs.Cvar_RegisterVariable( &r_probe_gi );
++	gEngfuncs.Cvar_RegisterVariable( &r_probe_gi_strength );
++	gEngfuncs.Cvar_RegisterVariable( &r_rt_quality );
++	gEngfuncs.Cvar_RegisterVariable( &r_rt_supported );
++	gEngfuncs.Cvar_RegisterVariable( &r_rt_debug );
++}
++
++static void RT_SetSupported( int v )
++{
++	gEngfuncs.Cvar_SetValue( "r_rt_supported", v );
++}
++
++static qboolean RT_Init( void )
++{
++	if( rt.checked )
++		return rt.ok;
++
++	rt.checked = true;
++
++#if XASH_GLES
++	RT_SetSupported( -1 );
++	return false;
++#else
++	int ver = glConfig.version_major * 10 + glConfig.version_minor;
++
++	if( ver < 43 && ( !glConfig.extensions_string || !Q_strstr( glConfig.extensions_string, "GL_ARB_compute_shader" )))
++	{
++		gEngfuncs.Con_Printf( S_WARN "ray tracing: needs OpenGL 4.3 (compute shaders), this is %d.%d\n", glConfig.version_major, glConfig.version_minor );
++		RT_SetSupported( -1 );
++		return false;
++	}
++
++	rt_glDispatchCompute = GL_GetProcAddress( "glDispatchCompute" );
++	rt_glBindImageTexture = GL_GetProcAddress( "glBindImageTexture" );
++	rt_glMemoryBarrier = GL_GetProcAddress( "glMemoryBarrier" );
++	rt_glBindBufferBase = GL_GetProcAddress( "glBindBufferBase" );
++	rt_glGenBuffers = GL_GetProcAddress( "glGenBuffers" );
++	rt_glBindBuffer = GL_GetProcAddress( "glBindBuffer" );
++	rt_glBufferData = GL_GetProcAddress( "glBufferData" );
++	rt_glDeleteBuffers = GL_GetProcAddress( "glDeleteBuffers" );
++	rt_glTexStorage2D = GL_GetProcAddress( "glTexStorage2D" );
++	rt_glTexStorage3D = GL_GetProcAddress( "glTexStorage3D" );
++	rt_glActiveTexture = GL_GetProcAddress( "glActiveTexture" );
++	rt_glGetProgramiv = GL_GetProcAddress( "glGetProgramiv" );
++	rt_glGetProgramInfoLog = GL_GetProcAddress( "glGetProgramInfoLog" );
++
++	{
++		const struct { const char *name; const void *fn; } need[] =
++		{
++			{ "glDispatchCompute", rt_glDispatchCompute }, { "glBindImageTexture", rt_glBindImageTexture },
++			{ "glMemoryBarrier", rt_glMemoryBarrier }, { "glBindBufferBase", rt_glBindBufferBase },
++			{ "glGenBuffers", rt_glGenBuffers }, { "glBindBuffer", rt_glBindBuffer }, { "glBufferData", rt_glBufferData },
++			{ "glDeleteBuffers", rt_glDeleteBuffers }, { "glTexStorage2D", rt_glTexStorage2D }, { "glTexStorage3D", rt_glTexStorage3D },
++			{ "glActiveTexture", rt_glActiveTexture }, { "glGetProgramiv", rt_glGetProgramiv }, { "glGetProgramInfoLog", rt_glGetProgramInfoLog },
++		};
++		qboolean missing = false;
++		int i;
++
++		for( i = 0; i < (int)ARRAYSIZE( need ); i++ )
++		{
++			if( need[i].fn )
++				continue;
++			gEngfuncs.Con_Printf( S_WARN "ray tracing: the driver doesn't provide %s\n", need[i].name );
++			missing = true;
++		}
++
++		if( !GL_Support( GL_SHADER_OBJECTS_EXT ))
++		{
++			gEngfuncs.Con_Printf( S_WARN "ray tracing: shader objects are not available\n" );
++			missing = true;
++		}
++
++		if( missing )
++		{
++			RT_SetSupported( -1 );
++			return false;
++		}
++	}
++
++	rt.ok = true;
++	RT_SetSupported( 1 );
++	gEngfuncs.Con_Printf( "ray tracing: compute shaders available (OpenGL %d.%d)\n", glConfig.version_major, glConfig.version_minor );
++	return true;
++#endif
++}
++
++static GLhandleARB RT_BuildProgram( const char *name, const char *body )
++{
++	const char *src[2] = { rt_cs_common, body };
++	GLhandleARB sh, prog;
++	GLint ok = 0;
++	GLuint lok = 0;
++	char log[2048] = { 0 };
++
++	sh = pglCreateShaderObjectARB( GL_COMPUTE_SHADER_RT );
++	pglShaderSourceARB( sh, 2, src, NULL );
++	pglCompileShaderARB( sh );
++	pglGetObjectParameterivARB( sh, GL_COMPILE_STATUS_RT, &ok );
++	if( !ok )
++	{
++		pglGetInfoLogARB( sh, sizeof( log ) - 1, NULL, log );
++		gEngfuncs.Con_Printf( S_ERROR "ray tracing shader %s failed to compile: %s\n", name, log );
++		return 0;
++	}
++
++	prog = pglCreateProgramObjectARB();
++	pglAttachObjectARB( prog, sh );
++	pglLinkProgramARB( prog );
++	rt_glGetProgramiv( prog, GL_LINK_STATUS_RT, (GLint *)&lok );
++	if( !lok )
++	{
++		rt_glGetProgramInfoLog( prog, sizeof( log ) - 1, NULL, log );
++		gEngfuncs.Con_Printf( S_ERROR "ray tracing shader %s failed to link: %s\n", name, log );
++		return 0;
++	}
++
++	return prog;
++}
++
++static GLhandleARB RT_Program( int which )
++{
++	static const char *names[PROG_COUNT] = { "shadow", "ao", "reflection", "probe" };
++	const char *bodies[PROG_COUNT];
++
++	if( rt.prog[which] )
++		return rt.prog[which];
++	if( rt.prog_failed[which] )
++		return 0;
++
++	bodies[PROG_SHADOW] = rt_cs_shadow;
++	bodies[PROG_AO] = rt_cs_ao;
++	bodies[PROG_REFL] = rt_cs_refl;
++	bodies[PROG_PROBE] = rt_cs_probe;
++
++	rt.prog[which] = RT_BuildProgram( names[which], bodies[which] );
++	if( !rt.prog[which] )
++		rt.prog_failed[which] = true;
++	return rt.prog[which];
++}
++
++// bind a texture to a high unit without disturbing the engine's texture state cache
++static void RT_BindUnit( int unit, GLenum target, GLuint tex )
++{
++	rt_glActiveTexture( GL_TEXTURE0_ARB + unit );
++	pglBindTexture( target, tex );
++	if( unit < MAX_TEXTURE_UNITS )
++		glState.currentTextures[unit] = -1;
++	rt_glActiveTexture( GL_TEXTURE0_ARB + glState.activeTMU );
++}
++
++static GLuint RT_MakeTexture( GLenum target, GLenum fmt, int w, int h, int d, GLint filter )
++{
++	GLuint t = 0;
++
++	pglGenTextures( 1, &t );
++	RT_BindUnit( 7, target, t );
++	if( target == GL_TEXTURE_3D )
++		rt_glTexStorage3D( target, 1, fmt, w, h, d );
++	else rt_glTexStorage2D( target, 1, fmt, w, h );
++	pglTexParameteri( target, GL_TEXTURE_MIN_FILTER, filter );
++	pglTexParameteri( target, GL_TEXTURE_MAG_FILTER, filter );
++	pglTexParameteri( target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE );
++	pglTexParameteri( target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE );
++	if( target == GL_TEXTURE_3D )
++		pglTexParameteri( target, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE );
++	return t;
++}
++
++static void RT_FreeTextures( void )
++{
++	if( rt.tex_shadow ) pglDeleteTextures( 1, &rt.tex_shadow );
++	if( rt.tex_ao ) pglDeleteTextures( 1, &rt.tex_ao );
++	if( rt.tex_refl ) pglDeleteTextures( 1, &rt.tex_refl );
++	rt.tex_shadow = rt.tex_ao = rt.tex_refl = 0;
++	rt.tex_w = rt.tex_h = 0;
++}
++
++static void RT_FreeGeometry( void )
++{
++	if( rt.buf_nodes ) rt_glDeleteBuffers( 1, &rt.buf_nodes );
++	if( rt.buf_tris ) rt_glDeleteBuffers( 1, &rt.buf_tris );
++	rt.buf_nodes = rt.buf_tris = 0;
++	rt.bvh_built = rt.bvh_failed = false;
++	rt.num_tris = rt.num_nodes = 0;
++}
++
++void GL_RT_NewMap( void )
++{
++	if( !rt.ok )
++		return;
++
++	RT_FreeGeometry();
++	if( rt.tex_probe )
++	{
++		pglDeleteTextures( 1, &rt.tex_probe );
++		rt.tex_probe = 0;
++	}
++	rt.probe_ready = false;
++}
++
++// ---------------------------------------------------------------------------------------------
++// BVH
++// ---------------------------------------------------------------------------------------------
++
++typedef struct
++{
++	float v0[3], e1[3], e2[3];
++	float bmin[3], bmax[3], cen[3];
++	unsigned int col;
++} rt_tri_t;
++
++typedef struct
++{
++	float bmin[3];
++	unsigned int a;	// leaf: first triangle, node: right child index
++	float bmax[3];
++	unsigned int b;	// leaf: triangle count, node: 0
++} rt_node_t;
++
++static rt_tri_t *bld_tris;
++static unsigned int *bld_idx;
++static rt_node_t *bld_nodes;
++static int bld_numnodes, bld_axis;
++
++static int RT_CompareAxis( const void *pa, const void *pb )
++{
++	float a = bld_tris[*(const unsigned int *)pa].cen[bld_axis];
++	float b = bld_tris[*(const unsigned int *)pb].cen[bld_axis];
++
++	return ( a > b ) - ( a < b );
++}
++
++static int RT_BuildNode( int start, int end, int depth )
++{
++	int ni = bld_numnodes++;
++	rt_node_t *n = &bld_nodes[ni];
++	float bmin[3] = { 1e30f, 1e30f, 1e30f }, bmax[3] = { -1e30f, -1e30f, -1e30f };
++	float cmin[3] = { 1e30f, 1e30f, 1e30f }, cmax[3] = { -1e30f, -1e30f, -1e30f };
++	int i, k, count = end - start;
++
++	for( i = start; i < end; i++ )
++	{
++		const rt_tri_t *t = &bld_tris[bld_idx[i]];
++
++		for( k = 0; k < 3; k++ )
++		{
++			bmin[k] = Q_min( bmin[k], t->bmin[k] );
++			bmax[k] = Q_max( bmax[k], t->bmax[k] );
++			cmin[k] = Q_min( cmin[k], t->cen[k] );
++			cmax[k] = Q_max( cmax[k], t->cen[k] );
++		}
++	}
++
++	for( k = 0; k < 3; k++ )
++	{
++		n->bmin[k] = bmin[k] - 0.01f;
++		n->bmax[k] = bmax[k] + 0.01f;
++	}
++
++	if( count <= 4 || depth >= 40 )
++	{
++		n->a = start;
++		n->b = count;
++		return ni;
++	}
++
++	bld_axis = 0;
++	if( cmax[1] - cmin[1] > cmax[bld_axis] - cmin[bld_axis] ) bld_axis = 1;
++	if( cmax[2] - cmin[2] > cmax[bld_axis] - cmin[bld_axis] ) bld_axis = 2;
++
++	qsort( &bld_idx[start], count, sizeof( unsigned int ), RT_CompareAxis );
++
++	{
++		int mid = start + count / 2;
++		int right;
++
++		RT_BuildNode( start, mid, depth + 1 );
++		right = RT_BuildNode( mid, end, depth + 1 );
++		// the array may not move: it was allocated for the worst case up front
++		bld_nodes[ni].a = right;
++		bld_nodes[ni].b = 0;
++	}
++
++	return ni;
++}
++
++// average colour of a world texture, 0..1, falls back to mid grey
++static void RT_TextureAverage( texture_t *tex, float out[3] )
++{
++	const gl_texture_t *gt;
++	byte *buf;
++	double sum[3] = { 0.0, 0.0, 0.0 };
++	int64_t n = 0;
++	int w, h, i;
++
++	out[0] = out[1] = out[2] = 0.5f;
++
++	if( !tex || tex->gl_texturenum <= 0 )
++		return;
++
++	gt = R_GetTexture( tex->gl_texturenum );
++	if( !gt || !gt->texnum || gt->target != GL_TEXTURE_2D || gt->width < 1 || gt->height < 1 || gt->width > 1024 || gt->height > 1024 )
++		return;
++
++	// ask the driver what is really stored, the engine's own size may differ (compression, resampling)
++	RT_BindUnit( 7, GL_TEXTURE_2D, gt->texnum );
++	pglBindBufferARB( 0x88EB, 0 ); // no pixel pack buffer
++
++	{
++		GLint lw = 0, lh = 0, lvl, usel = 0;
++
++		w = h = 0;
++		for( lvl = 0; lvl < 14; lvl++ )
++		{
++			lw = lh = 0;
++			pglGetTexLevelParameteriv( GL_TEXTURE_2D, lvl, 0x1000 /* GL_TEXTURE_WIDTH */, &lw );
++			pglGetTexLevelParameteriv( GL_TEXTURE_2D, lvl, 0x1001 /* GL_TEXTURE_HEIGHT */, &lh );
++			if( lw < 1 || lh < 1 )
++				break;
++			w = lw;
++			h = lh;
++			usel = lvl;
++			if( w * h <= 32 * 32 )
++				break; // small enough, already a good average of the whole texture
++		}
++
++		if( w < 1 || h < 1 || w > 1024 || h > 1024 )
++			return;
++
++		buf = Mem_Malloc( r_temppool, w * h * 4 + 256 );
++		if( !buf )
++			return;
++
++		pglPixelStorei( GL_PACK_ALIGNMENT, 1 );
++		pglPixelStorei( 0x0D02 /* GL_PACK_ROW_LENGTH */, 0 );
++		pglPixelStorei( 0x0D03 /* GL_PACK_SKIP_ROWS */, 0 );
++		pglPixelStorei( 0x0D04 /* GL_PACK_SKIP_PIXELS */, 0 );
++		pglGetTexImage( GL_TEXTURE_2D, usel, GL_RGBA, GL_UNSIGNED_BYTE, buf );
++		pglPixelStorei( GL_PACK_ALIGNMENT, 4 );
++	}
++
++	for( i = 0; i < w * h; i++ )
++	{
++		if( buf[i * 4 + 3] < 128 )
++			continue;
++		sum[0] += buf[i * 4 + 0];
++		sum[1] += buf[i * 4 + 1];
++		sum[2] += buf[i * 4 + 2];
++		n++;
++	}
++
++	if( n > 0 )
++	{
++		out[0] = (float)( sum[0] / ( n * 255.0 ));
++		out[1] = (float)( sum[1] / ( n * 255.0 ));
++		out[2] = (float)( sum[2] / ( n * 255.0 ));
++	}
++
++	Mem_Free( buf );
++}
++
++static unsigned int RT_PackColor( float r, float g, float b )
++{
++	unsigned int ir = bound( 0, (int)( r * 255.0f ), 255 );
++	unsigned int ig = bound( 0, (int)( g * 255.0f ), 255 );
++	unsigned int ib = bound( 0, (int)( b * 255.0f ), 255 );
++
++	return ir | ( ig << 8 ) | ( ib << 16 ) | ( 255u << 24 );
++}
++
++// lit colour of a triangle: texture average times the baked light at its centre
++static unsigned int RT_TriColor( msurface_t *surf, const float *tcol, const float cen[3] )
++{
++	float lm[3] = { 0.5f, 0.5f, 0.5f };
++
++	if( surf->samples && surf->texinfo && !FBitSet( surf->flags, SURF_DRAWTILED ))
++	{
++		int smax = ( surf->extents[0] >> 4 ) + 1;
++		int tmax = ( surf->extents[1] >> 4 ) + 1;
++		float s = cen[0] * surf->texinfo->vecs[0][0] + cen[1] * surf->texinfo->vecs[0][1] + cen[2] * surf->texinfo->vecs[0][2] + surf->texinfo->vecs[0][3];
++		float t = cen[0] * surf->texinfo->vecs[1][0] + cen[1] * surf->texinfo->vecs[1][1] + cen[2] * surf->texinfo->vecs[1][2] + surf->texinfo->vecs[1][3];
++		int ls = (int)(( s - surf->texturemins[0] ) / 16.0f );
++		int lt = (int)(( t - surf->texturemins[1] ) / 16.0f );
++		const color24 *l;
++
++		if( smax > 0 && tmax > 0 )
++		{
++			ls = bound( 0, ls, smax - 1 );
++			lt = bound( 0, lt, tmax - 1 );
++			l = &surf->samples[lt * smax + ls];
++			lm[0] = l->r / 255.0f;
++			lm[1] = l->g / 255.0f;
++			lm[2] = l->b / 255.0f;
++		}
++	}
++
++	return RT_PackColor( tcol[0] * lm[0] * 1.8f, tcol[1] * lm[1] * 1.8f, tcol[2] * lm[2] * 1.8f );
++}
++
++static qboolean RT_BuildBVH( void )
++{
++	model_t *world = WORLDMODEL;
++	double t0 = gEngfuncs.pfnTime();
++	int numtris = 0, cap = 0, i, j, k;
++	float (*texcols)[3];
++	byte *texdone;
++	float *tdata;
++
++	if( rt.bvh_built )
++		return true;
++	if( rt.bvh_failed || !world || !world->surfaces )
++		return false;
++
++	texcols = Mem_Calloc( r_temppool, sizeof( float[3] ) * Q_max( 1, world->numtextures ));
++	texdone = Mem_Calloc( r_temppool, Q_max( 1, world->numtextures ));
++
++	// count first, then fill
++	for( i = 0; i < world->nummodelsurfaces; i++ )
++	{
++		msurface_t *surf = &world->surfaces[world->firstmodelsurface + i];
++
++		if( FBitSet( surf->flags, SURF_DRAWSKY | SURF_DRAWTURB | SURF_DRAWTURB_QUADS | SURF_TRANSPARENT ))
++			continue;
++		for( glpoly2_t *p = surf->polys; p; p = p->next )
++			if( p->numverts >= 3 ) cap += p->numverts - 2;
++	}
++
++	if( cap < 1 )
++	{
++		gEngfuncs.Con_Printf( S_WARN "ray tracing: map has no geometry to trace\n" );
++		rt.bvh_failed = true;
++		Mem_Free( texcols );
++		Mem_Free( texdone );
++		return false;
++	}
++
++	bld_tris = Mem_Malloc( r_temppool, sizeof( rt_tri_t ) * cap );
++	bld_idx = Mem_Malloc( r_temppool, sizeof( unsigned int ) * cap );
++	bld_nodes = Mem_Malloc( r_temppool, sizeof( rt_node_t ) * cap * 2 );
++
++	for( i = 0; i < world->nummodelsurfaces; i++ )
++	{
++		msurface_t *surf = &world->surfaces[world->firstmodelsurface + i];
++		float *tc = NULL;
++
++		if( FBitSet( surf->flags, SURF_DRAWSKY | SURF_DRAWTURB | SURF_DRAWTURB_QUADS | SURF_TRANSPARENT ))
++			continue;
++
++		if( surf->texinfo && surf->texinfo->texture )
++		{
++			int ti = -1;
++
++			for( j = 0; j < world->numtextures; j++ )
++			{
++				if( world->textures[j] == surf->texinfo->texture ) { ti = j; break; }
++			}
++
++			if( ti >= 0 )
++			{
++				if( !texdone[ti] )
++				{
++					RT_TextureAverage( surf->texinfo->texture, texcols[ti] );
++					texdone[ti] = 1;
++				}
++				tc = texcols[ti];
++			}
++		}
++
++		for( glpoly2_t *p = surf->polys; p; p = p->next )
++		{
++			for( j = 1; j + 1 < p->numverts; j++ )
++			{
++				rt_tri_t *t = &bld_tris[numtris];
++				const float *a = p->verts[0], *b = p->verts[j], *c = p->verts[j + 1];
++				float nx, ny, nz, area2;
++				static const float grey[3] = { 0.5f, 0.5f, 0.5f };
++
++				t->e1[0] = b[0] - a[0]; t->e1[1] = b[1] - a[1]; t->e1[2] = b[2] - a[2];
++				t->e2[0] = c[0] - a[0]; t->e2[1] = c[1] - a[1]; t->e2[2] = c[2] - a[2];
++				nx = t->e1[1] * t->e2[2] - t->e1[2] * t->e2[1];
++				ny = t->e1[2] * t->e2[0] - t->e1[0] * t->e2[2];
++				nz = t->e1[0] * t->e2[1] - t->e1[1] * t->e2[0];
++				area2 = nx * nx + ny * ny + nz * nz;
++				if( area2 < 1e-4f )
++					continue; // degenerate
++
++				for( k = 0; k < 3; k++ )
++				{
++					t->v0[k] = a[k];
++					t->bmin[k] = Q_min( a[k], Q_min( b[k], c[k] ));
++					t->bmax[k] = Q_max( a[k], Q_max( b[k], c[k] ));
++					t->cen[k] = ( a[k] + b[k] + c[k] ) * ( 1.0f / 3.0f );
++				}
++				t->col = RT_TriColor( surf, tc ? tc : grey, t->cen );
++				bld_idx[numtris] = numtris;
++				numtris++;
++			}
++		}
++	}
++
++	bld_numnodes = 0;
++	RT_BuildNode( 0, numtris, 0 );
++
++	// flat arrays for the GPU: nodes as 2 x vec4, triangles as 3 x vec4 in leaf order
++	tdata = Mem_Malloc( r_temppool, sizeof( float ) * 12 * numtris );
++	for( i = 0; i < numtris; i++ )
++	{
++		const rt_tri_t *t = &bld_tris[bld_idx[i]];
++		float *o = tdata + i * 12;
++
++		o[0] = t->v0[0]; o[1] = t->v0[1]; o[2] = t->v0[2];
++		memcpy( &o[3], &t->col, sizeof( float ));
++		o[4] = t->e1[0]; o[5] = t->e1[1]; o[6] = t->e1[2]; o[7] = 0.0f;
++		o[8] = t->e2[0]; o[9] = t->e2[1]; o[10] = t->e2[2]; o[11] = 0.0f;
++	}
++
++	rt_glGenBuffers( 1, &rt.buf_nodes );
++	rt_glBindBuffer( GL_SHADER_STORAGE_BUFFER_RT, rt.buf_nodes );
++	rt_glBufferData( GL_SHADER_STORAGE_BUFFER_RT, sizeof( rt_node_t ) * bld_numnodes, bld_nodes, GL_STATIC_DRAW_RT );
++	rt_glGenBuffers( 1, &rt.buf_tris );
++	rt_glBindBuffer( GL_SHADER_STORAGE_BUFFER_RT, rt.buf_tris );
++	rt_glBufferData( GL_SHADER_STORAGE_BUFFER_RT, sizeof( float ) * 12 * numtris, tdata, GL_STATIC_DRAW_RT );
++	rt_glBindBuffer( GL_SHADER_STORAGE_BUFFER_RT, 0 );
++
++	rt.num_tris = numtris;
++	rt.num_nodes = bld_numnodes;
++	rt.bvh_built = true;
++
++	Mem_Free( tdata );
++	Mem_Free( bld_nodes );
++	Mem_Free( bld_idx );
++	Mem_Free( bld_tris );
++	bld_nodes = NULL; bld_idx = NULL; bld_tris = NULL;
++	Mem_Free( texcols );
++	Mem_Free( texdone );
++
++	gEngfuncs.Con_Printf( "ray tracing: built BVH for %d triangles (%d nodes) in %.0f ms\n", numtris, rt.num_nodes, ( gEngfuncs.pfnTime() - t0 ) * 1000.0 );
++	return true;
++}
++
++// ---------------------------------------------------------------------------------------------
++// per frame
++// ---------------------------------------------------------------------------------------------
++
++static void RT_EnsureTargets( int w, int h )
++{
++	if( rt.tex_w == w && rt.tex_h == h && rt.tex_shadow )
++		return;
++
++	RT_FreeTextures();
++	rt.tex_shadow = RT_MakeTexture( GL_TEXTURE_2D, GL_R8_RT, w, h, 0, GL_NEAREST );
++	rt.tex_ao = RT_MakeTexture( GL_TEXTURE_2D, GL_R8_RT, w, h, 0, GL_NEAREST );
++	rt.tex_refl = RT_MakeTexture( GL_TEXTURE_2D, GL_RGBA8_RT, w, h, 0, GL_NEAREST );
++	rt.tex_w = w;
++	rt.tex_h = h;
++}
++
++static void RT_SetCommon( GLhandleARB p, const rt_frame_t *f, int nrays )
++{
++	pglUseProgramObjectARB( p );
++	pglUniform1iARB( pglGetUniformLocationARB( p, "depthtex" ), 4 );
++	pglUniform2iARB( pglGetUniformLocationARB( p, "size" ), f->width, f->height );
++	pglUniform2fARB( pglGetUniformLocationARB( p, "zp" ), f->znear, f->zfar );
++	pglUniform2fARB( pglGetUniformLocationARB( p, "tanfov" ), f->tanx, f->tany );
++	pglUniform3fARB( pglGetUniformLocationARB( p, "corg" ), f->org[0], f->org[1], f->org[2] );
++	pglUniform3fARB( pglGetUniformLocationARB( p, "cright" ), f->right[0], f->right[1], f->right[2] );
++	pglUniform3fARB( pglGetUniformLocationARB( p, "cup" ), f->up[0], f->up[1], f->up[2] );
++	pglUniform3fARB( pglGetUniformLocationARB( p, "cfwd" ), f->fwd[0], f->fwd[1], f->fwd[2] );
++	pglUniform1iARB( pglGetUniformLocationARB( p, "nrays" ), nrays );
++}
++
++static void RT_DispatchScreen( const rt_frame_t *f )
++{
++	rt_glDispatchCompute(( f->width + 7 ) / 8, ( f->height + 7 ) / 8, 1 );
++}
++
++int GL_RT_Frame( const rt_frame_t *f )
++{
++	const qboolean wantShadow = r_rt_shadows.value > 0.5f && f->skyk > 0.01f;
++	const qboolean wantAO = r_rt_ao.value > 0.5f;
++	const qboolean wantRefl = r_rt_reflect.value > 0.5f;
++	const qboolean wantGI = r_probe_gi.value > 0.5f;
++	static const int raysFor[3] = { 2, 4, 8 };
++	int nrays = raysFor[bound( 0, (int)r_rt_quality.value, 2 )];
++	double t0 = 0.0;
++	GLhandleARB p;
++
++	rt.have = 0;
++
++	if( !r_rt_shadows.value && !wantAO && !wantRefl && !wantGI )
++		return 0;
++	if( !f->depth || f->width < 1 || f->height < 1 )
++		return 0;
++	if( !RT_Init() || !RT_BuildBVH( ))
++		return 0;
++
++	if( r_rt_debug.value )
++		t0 = gEngfuncs.pfnTime();
++
++	RT_EnsureTargets( f->width, f->height );
++	rt.frame++;
++
++	rt_glBindBufferBase( GL_SHADER_STORAGE_BUFFER_RT, 0, rt.buf_nodes );
++	rt_glBindBufferBase( GL_SHADER_STORAGE_BUFFER_RT, 1, rt.buf_tris );
++	RT_BindUnit( 4, GL_TEXTURE_2D, f->depth );
++
++	if( wantShadow && ( p = RT_Program( PROG_SHADOW )) != 0 )
++	{
++		RT_SetCommon( p, f, nrays );
++		pglUniform3fARB( pglGetUniformLocationARB( p, "sundir" ), f->tosun[0], f->tosun[1], f->tosun[2] );
++		rt_glBindImageTexture( 0, rt.tex_shadow, 0, GL_FALSE, 0, GL_WRITE_ONLY_RT, GL_R8_RT );
++		RT_DispatchScreen( f );
++		SetBits( rt.have, RT_HAVE_SHADOW );
++	}
++
++	if( wantAO && ( p = RT_Program( PROG_AO )) != 0 )
++	{
++		RT_SetCommon( p, f, nrays );
++		pglUniform1fARB( pglGetUniformLocationARB( p, "radius" ), Q_max( 8.0f, f->aoradius ));
++		rt_glBindImageTexture( 0, rt.tex_ao, 0, GL_FALSE, 0, GL_WRITE_ONLY_RT, GL_R8_RT );
++		RT_DispatchScreen( f );
++		SetBits( rt.have, RT_HAVE_AO );
++	}
++
++	if( wantRefl && f->scene && ( p = RT_Program( PROG_REFL )) != 0 )
++	{
++		RT_BindUnit( 5, GL_TEXTURE_2D, f->scene );
++		RT_SetCommon( p, f, 1 );
++		pglUniform1iARB( pglGetUniformLocationARB( p, "scenetex" ), 5 );
++		pglUniform3fARB( pglGetUniformLocationARB( p, "skyrad" ), 0.42f * f->skyk, 0.55f * f->skyk, 0.78f * f->skyk );
++		pglUniform1fARB( pglGetUniformLocationARB( p, "skyalpha" ), f->skyk > 0.3f ? 0.8f : 0.0f );
++		rt_glBindImageTexture( 0, rt.tex_refl, 0, GL_FALSE, 0, GL_WRITE_ONLY_RT, GL_RGBA8_RT );
++		RT_DispatchScreen( f );
++		SetBits( rt.have, RT_HAVE_REFL );
++	}
++
++	if( wantGI && ( p = RT_Program( PROG_PROBE )) != 0 )
++	{
++		const int total = PROBE_NX * PROBE_NY * PROBE_NZ;
++
++		if( !rt.tex_probe )
++			rt.tex_probe = RT_MakeTexture( GL_TEXTURE_3D, GL_RGBA16F_RT, PROBE_NX * 6, PROBE_NY, PROBE_NZ, GL_NEAREST );
++
++		rt.gibase[0] = floorf( f->org[0] / PROBE_SPACING ) - PROBE_NX / 2;
++		rt.gibase[1] = floorf( f->org[1] / PROBE_SPACING ) - PROBE_NY / 2;
++		rt.gibase[2] = floorf( f->org[2] / PROBE_SPACING ) - PROBE_NZ / 2;
++
++		pglUseProgramObjectARB( p );
++		pglUniform3iARB( pglGetUniformLocationARB( p, "gibase" ), (int)rt.gibase[0], (int)rt.gibase[1], (int)rt.gibase[2] );
++		pglUniform1fARB( pglGetUniformLocationARB( p, "gispace" ), PROBE_SPACING );
++		pglUniform1iARB( pglGetUniformLocationARB( p, "frame" ), rt.frame );
++		pglUniform3fARB( pglGetUniformLocationARB( p, "skyrad" ), 0.40f * f->skyk, 0.50f * f->skyk, 0.70f * f->skyk );
++		rt_glBindImageTexture( 0, rt.tex_probe, 0, GL_FALSE, 0, GL_READ_WRITE_RT, GL_RGBA16F_RT );
++		rt_glDispatchCompute(( total + 63 ) / 64, 1, 1 );
++		rt.probe_ready = true;
++		SetBits( rt.have, RT_HAVE_GI );
++	}
++
++	rt_glMemoryBarrier( GL_BARRIER_TEXTURE_FETCH | GL_BARRIER_IMAGE_ACCESS );
++	pglUseProgramObjectARB( 0 );
++
++	if( r_rt_debug.value )
++	{
++		pglFinish();
++		gEngfuncs.Con_Printf( "ray tracing: %.2f ms (effects 0x%x, %d rays)\n", ( gEngfuncs.pfnTime() - t0 ) * 1000.0, rt.have, nrays );
++	}
++
++	return rt.have;
++}
++
++GLuint GL_RT_AOTexture( void )
++{
++	return rt.tex_ao;
++}
++
++void GL_RT_SetWorldUniforms( GLhandleARB prog, int flags, const rt_frame_t *f )
++{
++	pglUniform1iARB( pglGetUniformLocationARB( prog, "rtmask" ), 4 );
++	pglUniform1iARB( pglGetUniformLocationARB( prog, "rtrefl" ), 5 );
++	pglUniform1iARB( pglGetUniformLocationARB( prog, "gitex" ), 6 );
++	pglUniform1fARB( pglGetUniformLocationARB( prog, "rtsh" ), FBitSet( flags, RT_HAVE_SHADOW ) ? 1.0f : 0.0f );
++	pglUniform1fARB( pglGetUniformLocationARB( prog, "rtrf" ), FBitSet( flags, RT_HAVE_REFL ) ? 1.0f : 0.0f );
++	pglUniform1fARB( pglGetUniformLocationARB( prog, "gion" ), FBitSet( flags, RT_HAVE_GI ) ? 1.0f : 0.0f );
++	pglUniform1fARB( pglGetUniformLocationARB( prog, "gistr" ), r_probe_gi_strength.value );
++	pglUniform3fARB( pglGetUniformLocationARB( prog, "corg" ), f->org[0], f->org[1], f->org[2] );
++	pglUniform3fARB( pglGetUniformLocationARB( prog, "cright" ), f->right[0], f->right[1], f->right[2] );
++	pglUniform3fARB( pglGetUniformLocationARB( prog, "cup" ), f->up[0], f->up[1], f->up[2] );
++	pglUniform3fARB( pglGetUniformLocationARB( prog, "cfwd" ), f->fwd[0], f->fwd[1], f->fwd[2] );
++	pglUniform3fARB( pglGetUniformLocationARB( prog, "gidims" ), PROBE_NX, PROBE_NY, PROBE_NZ );
++	pglUniform1fARB( pglGetUniformLocationARB( prog, "gispace" ), PROBE_SPACING );
++
++	if( !rt.ok )
++		return;
++
++	if( FBitSet( flags, RT_HAVE_SHADOW ) && rt.tex_shadow )
++		RT_BindUnit( 4, GL_TEXTURE_2D, rt.tex_shadow );
++	if( FBitSet( flags, RT_HAVE_REFL ) && rt.tex_refl )
++		RT_BindUnit( 5, GL_TEXTURE_2D, rt.tex_refl );
++	if( FBitSet( flags, RT_HAVE_GI ) && rt.tex_probe )
++		RT_BindUnit( 6, GL_TEXTURE_3D, rt.tex_probe );
++}
+--- a/ref/gl/gl_sprite.c
++++ b/ref/gl/gl_sprite.c
+@@ -425,6 +425,11 @@
+ 		break;
+ 	}
+ 
++	// make smoke sprites denser so things behind them are properly hidden
++	float blendv = tr.blend;
++	if( r_smoke.value > 1.0f && ( e->curstate.rendermode == kRenderTransAlpha || e->curstate.rendermode == kRenderTransTexture ) && Q_stristr( model->name, "smoke" ))
++		blendv = Q_min( 1.0f, blendv * r_smoke.value );
++
+ 	// all sprites can have color
+ 	pglTexEnvi( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE );
+ 	pglEnable( GL_ALPHA_TEST );
+@@ -517,7 +522,7 @@
+ 	if( oldframe == frame )
+ 	{
+ 		// draw the single non-lerped frame
+-		pglColor4f( color[0], color[1], color[2], tr.blend );
++		pglColor4f( color[0], color[1], color[2], blendv );
+ 		GL_Bind( XASH_TEXTURE0, frame->gl_texturenum );
+ 		R_DrawSpriteQuad( frame, origin, v_right, v_up, scale );
+ 	}
+@@ -529,14 +534,14 @@
+ 
+ 		if( ilerp != 0.0f )
+ 		{
+-			pglColor4f( color[0], color[1], color[2], tr.blend * ilerp );
++			pglColor4f( color[0], color[1], color[2], blendv * ilerp );
+ 			GL_Bind( XASH_TEXTURE0, oldframe->gl_texturenum );
+ 			R_DrawSpriteQuad( oldframe, origin, v_right, v_up, scale );
+ 		}
+ 
+ 		if( lerp != 0.0f )
+ 		{
+-			pglColor4f( color[0], color[1], color[2], tr.blend * lerp );
++			pglColor4f( color[0], color[1], color[2], blendv * lerp );
+ 			GL_Bind( XASH_TEXTURE0, frame->gl_texturenum );
+ 			R_DrawSpriteQuad( frame, origin, v_right, v_up, scale );
+ 		}
+@@ -553,7 +558,7 @@
+ 		pglBlendFunc( GL_ZERO, GL_SRC_COLOR );
+ 		pglTexEnvi( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE );
+ 
+-		pglColor4f( color2[0], color2[1], color2[2], tr.blend );
++		pglColor4f( color2[0], color2[1], color2[2], blendv );
+ 		GL_Bind( XASH_TEXTURE0, tr.whiteTexture );
+ 		R_DrawSpriteQuad( frame, origin, v_right, v_up, scale );
+ 		pglAlphaFunc( GL_GREATER, DEFAULT_ALPHATEST );
+--- a/ref/gl/gl_studio.c
++++ b/ref/gl/gl_studio.c
+@@ -1219,7 +1219,7 @@
+ 
+ 	g_studio.numlocallights = 0;
+ 
+-	if( !ent || !r_dynamic->value )
++	if( !ent || !GL_DynLightsOn() )
+ 		return;
+ 
+ 	for( int i = 0; i < MAX_LOCALLIGHTS; i++ )
+--- a/ref/gl/gl_warp.c
++++ b/ref/gl/gl_warp.c
+@@ -318,6 +318,9 @@
+ 	pglDisable( GL_ALPHA_TEST );
+ 	pglTexEnvi( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE );
+ 
++	// push the whole sky to the far plane so post-processing can tell sky from geometry
++	pglDepthRange( 1.0, 1.0 );
++
+ 	for( int i = 0; i < SKYBOX_MAX_SIDES; i++ )
+ 	{
+ 		if( RI.skyMins[0][i] >= RI.skyMaxs[0][i] || RI.skyMins[1][i] >= RI.skyMaxs[1][i] )
+@@ -334,6 +337,8 @@
+ 		MakeSkyVec( RI.skyMaxs[0][i], RI.skyMins[1][i], i );
+ 		pglEnd();
+ 	}
++
++	pglDepthRange( 0.0, 1.0 );
+ 
+ 	if( !RI.fogSkybox )
+ 		R_AllowFog( true );
