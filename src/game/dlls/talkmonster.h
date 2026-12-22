@@ -158,6 +158,8 @@ public:
 
 	
 	static char *m_szFriends[TLK_CFRIENDS];		// array of friend names
+	// NULL outside the list: CScientist::FriendNumber returns 3, which read a garbage pointer on 64-bit
+	static char *FriendName( int n ) { return ( n >= 0 && n < TLK_CFRIENDS ) ? m_szFriends[n] : NULL; }
 	static float g_talkWaitTime;
 	
 	int			m_bitsSaid;						// set bits for sentences we don't want repeated

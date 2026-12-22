@@ -801,6 +801,7 @@ public:
 	int		m_lastSound;	// no need to save/restore, just keeps the same sound from playing twice in a row
 	float	m_maxSpeed;
 	float	m_soundTime;
+	float	m_lastShove[2];	// [push]: when the player last moved it by +use / by walking into it. Not saved.
 };
 
 TYPEDESCRIPTION	CPushable::m_SaveData[] = 
@@ -955,11 +956,24 @@ void CPushable :: Move( CBaseEntity *pOther, int push )
 	else 
 		factor = 0.25;
 
+	// The player is added to the block's speed once per input frame, so at high frame rates blocks shot off and could
+	// launch whoever pulled them. sv_pushfix counts each frame by its length, as at the 100 fps the game was made for.
+	const BOOL pushFix = playerTouch && CVAR_GET_FLOAT( "sv_pushfix" ) != 0;
+	if ( pushFix )
+	{
+		const int slot = push ? 1 : 0;
+		const float elapsed = gpGlobals->time - m_lastShove[slot];
+		m_lastShove[slot] = gpGlobals->time;
+		if ( elapsed >= 0 && elapsed < 0.01f )
+			factor *= elapsed / 0.01f;
+	}
+
 	pev->velocity.x += pevToucher->velocity.x * factor;
 	pev->velocity.y += pevToucher->velocity.y * factor;
 
 	float length = sqrt( pev->velocity.x * pev->velocity.x + pev->velocity.y * pev->velocity.y );
-	if ( push && (length > MaxSpeed()) )
+	// the original only capped pushing; pulling with +use could build up any speed
+	if ( (push || pushFix) && (length > MaxSpeed()) )
 	{
 		pev->velocity.x = (pev->velocity.x * MaxSpeed() / length );
 		pev->velocity.y = (pev->velocity.y * MaxSpeed() / length );
