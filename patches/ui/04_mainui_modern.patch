@@ -1531,7 +1531,7 @@
  ADD_MENU( menu_vidoptions, CMenuVidOptions, UI_VidOptions_Menu );
 --- /dev/null
 +++ b/3rdparty/mainui/menus/RayTracing.cpp
-@@ -0,0 +1,235 @@
+@@ -0,0 +1,254 @@
 +/*
 +Ray tracing page: settings of ref_vk's hardware path tracer
 +*/
@@ -1562,7 +1562,7 @@
 +	int CurrentPreset();
 +
 +	CMenuCheckBox enable, indirect, fullBounce, reflections, sharpen, smooth;
-+	CMenuSpinControl quality;
++	CMenuSpinControl quality, resolution;
 +	CMenuSlider brightness, fill, lamps;
 +	CMenuAction status, note;
 +	bool refreshing;
@@ -1593,6 +1593,13 @@
 +{
 +	CMenuRayTracing *parent = (CMenuRayTracing *)pSelf->Parent();
 +	if( parent ) parent->ApplyPreset();
++}
++
++static void RtScaleChanged( CMenuBaseItem *pSelf, void *pExtra )
++{
++	static const float values[] = { 1.0f, 0.75f, 0.67f, 0.5f };
++	const int i = (int)((CMenuSpinControl *)pSelf)->GetCurrentValue();
++	EngFuncs::CvarSetValue( "rt_render_scale", values[bound( 0, i, 3 )] );
 +}
 +
 +// some settings are stored the other way round ("disable GI", "only diffuse")
@@ -1659,13 +1666,15 @@
 +	fullBounce.LinkCvar( "rt_only_diffuse_gi" );
 +	fullBounce.bChecked = !EngFuncs::GetCvarFloat( "rt_only_diffuse_gi" );
 +	quality.SetCurrentValue( (float)CurrentPreset() );
++	const float scale = EngFuncs::GetCvarFloat( "rt_render_scale" );
++	resolution.SetCurrentValue( scale > 0.9f ? 0.0f : scale > 0.7f ? 1.0f : scale > 0.6f ? 2.0f : 3.0f );
 +	refreshing = false;
 +}
 +
 +void CMenuRayTracing::Reload()
 +{
 +	const bool capable = !!EngFuncs::GetCvarFloat( "rt_capable" );
-+	CMenuEditable *items[] = { &enable, &quality, &indirect, &fullBounce, &reflections, &sharpen, &smooth, &brightness, &fill, &lamps };
++	CMenuEditable *items[] = { &enable, &quality, &resolution, &indirect, &fullBounce, &reflections, &sharpen, &smooth, &brightness, &fill, &lamps };
 +
 +	for( int i = 0; i < V_ARRAYSIZE( items ); i++ )
 +	{
@@ -1712,6 +1721,16 @@
 +	quality.SetCharSize( QM_SMALLFONT );
 +	quality.onChanged = RtPresetChanged;
 +	AddItem( quality );
++
++	static const char *scaleStr[] = { L( "100%" ), L( "75%" ), L( "67%" ), L( "50%" ) };
++	static CStringArrayModel scaleModel( scaleStr, V_ARRAYSIZE( scaleStr ));
++
++	resolution.szName = L( "Render scale" );
++	resolution.Setup( &scaleModel );
++	resolution.SetRect( 600, 320, 300, 32 );
++	resolution.SetCharSize( QM_SMALLFONT );
++	resolution.onChanged = RtScaleChanged;
++	AddItem( resolution );
 +
 +	indirect.szName = L( "Bounced light" );
 +	indirect.SetCoord( 240, 390 );

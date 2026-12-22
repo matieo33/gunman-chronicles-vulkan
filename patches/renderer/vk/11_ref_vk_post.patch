@@ -17,7 +17,7 @@
  
  	r_dlight_virtual_radius = gEngine.Cvar_Get( "r_dlight_virtual_radius", "3", FCVAR_GLCONFIG, "increase dlight radius virtually by this amount" );
  	r_lighting_modulate = gEngine.Cvar_Get( "r_lighting_modulate", "0.6", FCVAR_ARCHIVE, "lightstyles modulate scale" );
-@@ -40,7 +46,11 @@
+@@ -40,7 +46,12 @@
  	rt_capable = gEngine.Cvar_Get( "rt_capable", vk_core.rtx ? "1" : "0", FCVAR_READ_ONLY, "" );
  
  	if (vk_core.rtx) {
@@ -26,11 +26,12 @@
 +		rt_enable = gEngine.Cvar_Get( "vk_raytracing", "0", FCVAR_GLCONFIG, "Enable or disable Ray Tracing mode" );
 +		rt_brightness = gEngine.Cvar_Get( "rt_brightness", "4", FCVAR_GLCONFIG, "Exposure of the ray traced picture" );
 +		rt_fill = gEngine.Cvar_Get( "rt_fill", "0.02", FCVAR_GLCONFIG, "Ambient light added to the ray traced picture, so unlit rooms are not black" );
++		rt_render_scale = gEngine.Cvar_Get( "rt_render_scale", "1", FCVAR_GLCONFIG, "Ray trace at this fraction of the screen width and height (0.25 to 1), then upscale" );
 +		rt_lamps = gEngine.Cvar_Get( "rt_lamps", "1", FCVAR_GLCONFIG, "Light emitted by lamp textures, applies on map load" );
  		rt_bounces = gEngine.Cvar_Get( "rt_bounces", "3", FCVAR_GLCONFIG, "Path tracing ray bounces" );
  		rt_only_diffuse_gi = gEngine.Cvar_Get("rt_only_diffuse_gi", "", FCVAR_GLCONFIG, "Make global illumination only diffuse");
  		rt_separated_reflection = gEngine.Cvar_Get("rt_separated_reflection", "", FCVAR_GLCONFIG, "Add separated high quality reflection pass");
-@@ -48,6 +58,6 @@
+@@ -48,6 +59,6 @@
  		rt_disable_gi = gEngine.Cvar_Get("rt_disable_gi", "", FCVAR_GLCONFIG, "Disable global illumination calculation");
  		rt_spatial_reconstruction = gEngine.Cvar_Get("rt_spatial_reconstruction", "", FCVAR_GLCONFIG, "Apply spatial reconstruction to specular");
  	} else {
@@ -1495,7 +1496,18 @@
  		r_vk_image_t image;
 --- a/ref/vk/vulkan/VImage.c
 +++ b/ref/vk/vulkan/VImage.c
-@@ -329,7 +329,7 @@
+@@ -212,7 +212,9 @@
+ 			args->src.image->image, args->src.image->sync.layout,
+ 			args->dst.image->image, args->dst.image->sync.layout,
+ 			1, &region,
+-			VK_FILTER_NEAREST);
++			// smooth when resizing (ray tracing below the screen resolution), exact when copying 1:1
++			region.srcOffsets[1].x == region.dstOffsets[1].x && region.srcOffsets[1].y == region.dstOffsets[1].y
++				? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
+ 	}
+ }
+ 
+@@ -329,7 +331,7 @@
  
  	// 1.b Invoke the barriers
  	vkCmdPipelineBarrier(combuf->cmdbuf,
@@ -2045,19 +2057,28 @@
  #undef PAD
 --- a/ref/vk/vk_cvar.h
 +++ b/ref/vk/vk_cvar.h
-@@ -26,6 +26,9 @@
+@@ -26,6 +26,10 @@
  	X(rt_capable) \
  	X(rt_force_disable) \
  	X(rt_enable) \
 +	X(rt_brightness) \
 +	X(rt_lamps) \
 +	X(rt_fill) \
++	X(rt_render_scale) \
  	X(rt_bounces) \
  	X(rt_only_diffuse_gi) \
  	X(rt_separated_reflection) \
 --- a/ref/vk/vk_rtx.c
 +++ b/ref/vk/vk_rtx.c
-@@ -193,6 +193,8 @@
+@@ -54,6 +54,7 @@
+ 	qboolean discontinuity;
+ 
+ 	int max_frame_width, max_frame_height;
++	int prev_frame_width, prev_frame_height;
+ 
+ 	struct {
+ 		cvar_t *rt_debug_display_only;
+@@ -193,6 +194,8 @@
  	ret.res[1] = frame_height;
  	ret.ray_cone_width = atanf((2.0f*tanf(DEG2RAD(fov_angle_y) * 0.5f)) / (float)frame_height);
  	ret.skybox_exposure = R_TexturesGetSkyboxInfo().exposure;
@@ -2066,3 +2087,24 @@
  
  	parseDebugDisplayValue();
  	if (g_rtx.debug.rt_debug_display_only_value) {
+@@ -328,8 +331,18 @@
+ 	reloadOrResizeIfNeeded(args);
+ 
+ 	// TODO dynamic scaling based on perf
+-	const int frame_width = args->dst->width;
+-	const int frame_height = args->dst->height;
++	// Trace a smaller picture into the corner of the full size images and stretch it over the screen.
++	const float scale = bound( 0.25f, rt_render_scale->value, 1.f );
++	// even sizes: some passes run at half of this
++	const int frame_width = (int)(args->dst->width * scale) & ~1;
++	const int frame_height = (int)(args->dst->height * scale) & ~1;
++
++	// the previous frame's pixels do not line up after a change of size
++	if (frame_width != g_rtx.prev_frame_width || frame_height != g_rtx.prev_frame_height) {
++		g_rtx.discontinuity = true;
++		g_rtx.prev_frame_width = frame_width;
++		g_rtx.prev_frame_height = frame_height;
++	}
+ 
+ 	// Do not draw when we have no swapchain
+ 	if (!args->dst->image)
