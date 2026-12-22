@@ -1,8 +1,7 @@
 # Documentation index
 
 **Project**: [Overview](project/OVERVIEW.md) · [Roadmap](project/ROADMAP.md) · [Known issues](project/KNOWN_ISSUES.md) ·
-[Dependencies and licences](project/DEPENDENCIES.md) · [Changelog](project/CHANGELOG.md) ·
-[Repository audit](project/REPOSITORY_AUDIT.md) · [Cleanup report](project/CLEANUP_REPORT.md)
+[Dependencies and licences](project/DEPENDENCIES.md) · [Changelog](project/CHANGELOG.md)
 
 **Architecture**: [Overview](architecture/OVERVIEW.md) · [Engine integration](architecture/ENGINE_INTEGRATION.md) ·
 [Game server](architecture/GAME_SERVER.md) · [Game client](architecture/GAME_CLIENT.md) ·
@@ -26,6 +25,9 @@
 
 **Decisions**: [Index of decision records](decisions/README.md)
 
-**Reference**: [Decompilation runtime notes](reference/DECOMP_RUNTIME_NOTES.md) (byte-matching notes for the original 32-bit DLLs)
+**Reference**: [The decompiled SDK](reference/DECOMPILATION.md): origin, contents, how it relates to `src/game`
+
+**Research** (nothing in these is implemented in the game): [Co-op campaign feasibility](research/COOP_FEASIBILITY.md) ·
+[Texture remaster](research/TEXTURE_REMASTER.md)
 
 **Archive**: [Superseded material](archive/README.md)

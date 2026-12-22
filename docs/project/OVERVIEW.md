@@ -26,25 +26,4 @@ You need your own copy of the game. It is only read; saves and settings go to `r
 
 "Done" means built and run on the development PC (Windows 10, AMD RX 6650 XT). Linux has never been built.
 
-## Repository map
-
-| Path | Contents |
-|---|---|
-| `src/game/` | Game source. Edit here. `dlls` = server, `cl_dll` = client, `pm_shared` = movement shared by both |
-| `src/compat/` | Header forced into every game file, and one client-side stub |
-| `patches/engine/`, `patches/ui/` | Changes to the engine, menu and freevgui |
-| `patches/renderer/gl/`, `patches/renderer/vk/` | Changes to each renderer |
-| `external/` | Fetched dependencies, ignored by Git |
-| `scripts/` | Fetch, patch, build, test and stage |
-| `tools/` | `dllprobe`, which loads a DLL outside the engine and explains failures |
-| `cmake/`, `CMakeLists.txt`, `CMakePresets.json` | Game DLL build |
-| `docs/` | This documentation |
-| `gamedata/` | Optional: your own copy of the game. Ignored by Git; never commit it |
-| `build/` | Generated; safe to delete |
-| `run/` | The runnable game. Ignored by Git but **holds saves and settings** |
-
-## Related folders outside the repository
-
-- `sdk-decomps-gunman-chronicles`: the decompilation `src/game` was imported from. Not needed to build.
-- `Gunman Chronicles Remake`: the 32-bit OpenGL project that patches 01-04 and 08 come from. Never modified from here.
-- `Gunman Chronicles Reverse Engineering project`: annotated Ghidra output, for reference only.
+Where everything is: [layout](../../README.md#layout).

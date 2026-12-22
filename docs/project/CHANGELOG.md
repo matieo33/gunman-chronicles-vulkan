@@ -3,6 +3,24 @@
 Work before 2026-12-21 (Git history starts that day) is summarised from the archived
 [PLAN.md](../archive/PLAN.md), which has the full reasoning for each fix.
 
+## 2026-12-22: cleanup after the folder rename
+
+- Fixed: `build.ps1 -Target game` failed after the project folder was renamed, because CMake refuses a cache made in another folder. The
+  script now notices and configures from scratch.
+- Fixed: the launchers pointed at the old folder. With the game in `gamedata\` they now use a relative path. Existing launchers in `run\`
+  change at the next staging.
+- The original game and the decompiled SDK moved to `reference/`, which Git ignores ([decision 0006](../decisions/0006-local-reference-material.md)).
+- README and AGENTS.md rewritten; branches explained in [contributing](../development/CONTRIBUTING.md#branches). Research documents
+  moved to `docs/research/`; the audit and cleanup report of 2026-12-21 moved to `docs/archive/`.
+- `make_converter.py` takes the game folder as an argument instead of a fixed path.
+
+## 2026-12-22: texture remaster, research and test
+
+- `tools/texture_remaster` unpacks the original textures, measures how the maps use them, tests upscaling models on 24 of them and takes
+  before and after pictures in a separate copy of the game. `make_converter.py` builds a stand-alone
+  converter with temperature control for the whole library. No textures are shipped and no production run has been made; see the
+  [plan and results](../research/TEXTURE_REMASTER.md#test-results).
+
 ## 2026-12-22: 4K startup crash
 
 - Fixed: the game crashed at startup at 3840x2160, because the menu title font did not fit its texture page.

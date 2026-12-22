@@ -18,7 +18,7 @@ flowchart TD
 | `xash3d.exe`, `xash.dll`, `filesystem_stdio.dll` | `external/xash3d-fwgs` + `patches/engine` | waf |
 | `ref_gl.dll` | `external/xash3d-fwgs/ref/gl` + `patches/renderer/gl` | waf |
 | `ref_vk.dll`, `*.spv`, `rt.meat` | `external/xash3d-fwgs/ref/vk` + `patches/renderer/vk` | waf, glslc |
-| `menu.dll` | `external/xash3d-fwgs/3rdparty/mainui` + patch 04 | waf |
+| `menu.dll` | `external/xash3d-fwgs/3rdparty/mainui` + `patches/ui` | waf |
 | `gunman_amd64.dll` | `src/game/dlls`, `src/game/pm_shared` | CMake |
 | `client_amd64.dll` | `src/game/cl_dll`, eight weapon files from `dlls`, `pm_shared`, freevgui + patch 07 | CMake |
 

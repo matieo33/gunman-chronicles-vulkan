@@ -39,6 +39,10 @@ compile_commands.json
 /external/*
 !/external/README.md
 
+# --- Read-only reference material: original game, decompiled SDK. Local only; see reference/README.md ---
+/reference/*
+!/reference/README.md
+
 # --- IDE / OS / Python ---
 .vs/
 *.user
@@ -49,3 +53,6 @@ Thumbs.db
 desktop.ini
 *.tmp
 *.bak
+
+# --- Texture remaster working folder: extracted and derived game art. Never commit it ---
+/texture_remaster/

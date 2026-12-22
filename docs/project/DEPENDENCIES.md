@@ -7,7 +7,7 @@
 
 | Component | Origin | Licence | Local changes |
 |---|---|---|---|
-| `src/game` | Local tree `sdk-decomps-gunman-chronicles`, imported 2026-12-21. Its own origin and author are **not established** | Valve SDK headers: use, distribution and modification restricted to non-commercial enhancements of Valve products. Gunman-specific code is decompiled from the retail DLLs; its rights belong to their owners | 64-bit fixes, commit `refactor: apply the 64-bit fixes to the game source in place` |
+| `src/game` | Decompiled SDK, imported 2026-12-21; its own origin and author are **not established** ([decompilation](../reference/DECOMPILATION.md)) | Valve SDK headers: use, distribution and modification restricted to non-commercial enhancements of Valve products. Gunman-specific code is decompiled from the retail DLLs; its rights belong to their owners | 64-bit fixes, commit `refactor: apply the 64-bit fixes to the game source in place` |
 | `src/game/utils/vgui/include` | Valve VGUI1 headers, from the same tree | Valve | See the same commit |
 | `src/compat`, `scripts`, `tools`, `docs`, `cmake` | Written for this project | None chosen | n/a |
 | `patches/` | This project and the 32-bit Remake | They modify GPL and other code, so follow the licence of the file they change | n/a |
@@ -18,7 +18,7 @@ Pinned in `scripts/config.ps1`, fetched by `scripts/fetch_deps.ps1`.
 
 | Component | Upstream | Version | Licence | Local changes |
 |---|---|---|---|---|
-| xash3d-fwgs | github.com/w23/xash3d-fwgs, branch `vulkan` | `c3c8dad5dbc6` | Source headers say GPL-3.0-or-later; no licence file in the tree root | Patches 01, 02, 03, 05, 06, 08 |
+| xash3d-fwgs | github.com/w23/xash3d-fwgs, branch `vulkan` | `c3c8dad5dbc6` | Source headers say GPL-3.0-or-later; no licence file in the tree root | `patches/engine`, `patches/renderer` |
 | SDL2 | github.com/libsdl-org/SDL | 2.32.10 (VC package, SHA-256 checked) | zlib | None |
 | FFmpeg | github.com/BtbN/FFmpeg-Builds, shared LGPL build | n8.1.3-1018-g945159fc5b (pinned in `scripts/config.ps1`, SHA-256 checked) | LGPL; `LICENSE.txt` is copied beside the DLLs | None |
 
@@ -26,7 +26,7 @@ Engine submodules, pinned by the engine commit. Folder names are inside `externa
 
 | Submodule | Upstream | Commit | Licence file | Local changes |
 |---|---|---|---|---|
-| mainui | FWGS/mainui_cpp | `a247761a9c` | none found | Patch 04 |
+| mainui | FWGS/mainui_cpp | `a247761a9c` | none found | `patches/ui`, all but 07 |
 | freevgui | FWGS/freevgui | `410c35cd7e` | BSD-3-Clause | Patch 07; compiled into `client.dll` |
 | library_suffix | FWGS/library-suffix | `15862369e1` | public-domain style, stated in the source | None |
 | MultiEmulator | FWGS/MultiEmulator | `e369abc23c` | LICENSE | None |

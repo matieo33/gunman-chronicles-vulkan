@@ -2,7 +2,7 @@
 
 Audit date: 2026-12-21. This describes the project **as it was before restructuring** (git tag
 `baseline-original-layout`). Paths below are the old paths unless marked otherwise. For the current layout see
-[OVERVIEW.md](OVERVIEW.md); for what was moved see [CLEANUP_REPORT.md](CLEANUP_REPORT.md).
+[README](../../README.md#layout); for what was moved see [CLEANUP_REPORT.md](CLEANUP_REPORT.md).
 
 Method: every directory was inventoried, build scripts and patches were read, generated trees were regenerated in
 a scratch folder and compared with the ones on disk, and the engine and game DLLs were rebuilt from clean copies.
@@ -81,7 +81,7 @@ Problems found:
 
 ## 5. Dependency inventory
 
-See [DEPENDENCIES.md](DEPENDENCIES.md), which holds the full table (origin, commit, licence, changes).
+See [DEPENDENCIES.md](../project/DEPENDENCIES.md), which holds the full table (origin, commit, licence, changes).
 
 ## 6. Vulkan implementation inventory
 

@@ -8,7 +8,7 @@ patched, and the game's own DLLs built from decompiled source. Windows x64, C/C+
 | Need | Go to |
 |---|---|
 | What works, what does not | [docs/project/OVERVIEW.md](docs/project/OVERVIEW.md), [KNOWN_ISSUES.md](docs/project/KNOWN_ISSUES.md) |
-| All documentation | [docs/README.md](docs/README.md) |
+| All documentation, all folders | [docs/README.md](docs/README.md) · [layout](README.md#layout) |
 | Server game code (weapons, monsters, saves) | `src/game/dlls` · [guide](docs/architecture/GAME_SERVER.md) |
 | Client code (HUD, input, prediction) | `src/game/cl_dll` · [guide](docs/architecture/GAME_CLIENT.md) |
 | Player movement, in both DLLs | `src/game/pm_shared` · [guide](docs/architecture/SHARED_CODE.md) |
@@ -17,9 +17,18 @@ patched, and the game's own DLLs built from decompiled source. Windows x64, C/C+
 | Vulkan renderer | `external/xash3d-fwgs/ref/vk` · `patches/renderer/vk` · [guide](docs/rendering/vk/OVERVIEW.md) |
 | Engine, console, subtitles | `external/xash3d-fwgs/engine` · [guide](docs/architecture/ENGINE_INTEGRATION.md) |
 | Main menu | `external/xash3d-fwgs/3rdparty/mainui` · [guide](docs/architecture/UI_INTEGRATION.md) |
+| Original game files, code before the 64-bit fixes | `reference/` (read-only, local) · [guide](reference/README.md) |
 | Why it is built this way | [docs/decisions](docs/decisions/README.md) |
 
-`src/game/dlls` contains 40 files that are **not compiled** (Half-Life leftovers). Check its `CMakeLists.txt` before editing a file.
+## Finding things without reading too much
+
+- **Authoritative:** `src/game` for game code, `patches/` for engine changes. `build/`, `run/` and `external/` are generated or fetched.
+- Read engine code in `external/xash3d-fwgs`, not in the patches: some are thousands of lines. The
+  [patch list](docs/architecture/ENGINE_INTEGRATION.md#engine-changes) says what each one does.
+- Search tools skip folders that Git ignores. For `external/`, `reference/` and `gamedata/`, name the folder in the search.
+- `src/game/dlls` contains 40 files that are **not compiled** (Half-Life leftovers). Check its `CMakeLists.txt` before editing a file.
+- `reference/sdk-decomps-gunman-chronicles` has the same file names as `src/game`. Never edit or quote it as the current code.
+- Skip `docs/archive` unless you need history, and `docs/research` unless the task is co-op or textures.
 
 ## Hard rules
 
@@ -31,16 +40,16 @@ patched, and the game's own DLLs built from decompiled source. Windows x64, C/C+
    Do not edit patch files by hand. Do not use `apply --force` on edits you did not make.
 4. **Do not change the layout of structs** in `src/game/engine`, `src/game/common` or `src/game/pm_shared` headers. The engine has its own copy.
 5. **Never put a pointer in `int` or `long`.** Both are 32-bit here.
-6. **Never write to** the retail game folder, `..\Gunman Chronicles Remake` or `..\sdk-decomps-gunman-chronicles`.
+6. **Never write to `reference/`, `gamedata/`** or any other copy of the retail game.
 7. **Do not push or add a licence unless the user asks.** The repository is public and has no licence ([details](docs/project/DEPENDENCIES.md)). Never commit game data
-   or binaries.
+   or binaries, and never force `reference/` into Git.
 8. **Do not work around a failure** by disabling a target, removing a source file or loosening a check. Report it.
 9. **Keep the renderers apart.** `ref/gl` changes go in `patches/renderer/gl`, `ref/vk` changes in `patches/renderer/vk`; no other patch touches `ref/`.
 10. Do not claim something works because it compiles. There are no automated gameplay or rendering tests; say what you did not test.
 
 ## Commands
 
-All verified on 2026-12-21. Run from the project root in PowerShell; the scripts find Visual Studio themselves.
+All verified on 2026-12-22. Run from the project root in PowerShell; the scripts find Visual Studio themselves.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1 -Target game -NoStage     # about 1 minute
