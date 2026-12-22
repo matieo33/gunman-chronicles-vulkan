@@ -60,8 +60,16 @@ The engine is not a CMake target, because it has its own upstream build system
 
 Copy `scripts\config.local.example.ps1` to `scripts\config.local.ps1` (ignored by Git) and set what differs.
 
-`$GameDir` has no default. If it is not set, `stage.ps1` asks for the game folder and writes it to that file. In a non-interactive shell it
-stops instead; set the variable or pass `-GameDir`.
+### Game folder
+
+The game folder is the one that contains `rewolf\liblist.gam`. `run\` is not one: it holds only the build, saves and settings. `stage.ps1` takes the first of these:
+
+1. `-GameDir`.
+2. `$GameDir` in `scripts\config.local.ps1`.
+3. `gamedata\` in the project, so `gamedata\rewolf` exists. Git ignores it. Copy your own install there; never commit it.
+4. It asks, and saves the answer in `config.local.ps1`. In a non-interactive shell it stops instead.
+
+The launchers keep the full path, so stage again after moving the game or the project.
 
 ## Clean build
 

@@ -8,8 +8,11 @@ $ErrorActionPreference = "Stop"
 # The ORIGINAL game folder is only ever READ (engine -rodir). Everything the engine writes (configs, saves, logs)
 # goes to $RunDir\rewolf. Nothing is copied from or written into the original folder.
 # No folder set: ask once and remember it. Without a console to ask in, stop and say how to set it.
-function Test-GameDir([string]$dir) { $dir -and (Test-Path -LiteralPath "$dir\rewolf") }
+# run\ has a rewolf folder too (saves and settings), so look for the file that only a game install has.
+function Test-GameDir([string]$dir) { $dir -and ((Test-Path -LiteralPath "$dir\rewolf\liblist.gam") -or (Test-Path -LiteralPath "$dir\rewolf\gameinfo.txt")) }
 $asked = $false
+# A copy of the game in gamedata\ inside the project (ignored by Git) is used when no other folder is set.
+if (-not $GameDir -and (Test-GameDir "$Root\gamedata")) { $GameDir = "$Root\gamedata"; Write-Host "Using the game in $GameDir" }
 if (-not $GameDir) {
   Write-Host "`nWhere is Gunman Chronicles installed? This is the folder that contains 'rewolf'."
   Write-Host "Type or paste the path. Leave empty to cancel."
@@ -19,7 +22,7 @@ if (-not $GameDir) {
     $GameDir = $answer.Trim().Trim('"', "'")
     # Accept the rewolf folder itself too.
     if ((Split-Path $GameDir -Leaf) -eq "rewolf") { $GameDir = Split-Path $GameDir -Parent }
-    if (-not (Test-GameDir $GameDir)) { Write-Host "No 'rewolf' folder in: $GameDir" -ForegroundColor Yellow }
+    if (-not (Test-GameDir $GameDir)) { Write-Host "No game in: $GameDir  (expected rewolf\liblist.gam)" -ForegroundColor Yellow }
   }
   $asked = $true
 }

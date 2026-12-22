@@ -39,6 +39,7 @@ You need your own copy of the game. It is only read; saves and settings go to `r
 | `tools/` | `dllprobe`, which loads a DLL outside the engine and explains failures |
 | `cmake/`, `CMakeLists.txt`, `CMakePresets.json` | Game DLL build |
 | `docs/` | This documentation |
+| `gamedata/` | Optional: your own copy of the game. Ignored by Git; never commit it |
 | `build/` | Generated; safe to delete |
 | `run/` | The runnable game. Ignored by Git but **holds saves and settings** |
 

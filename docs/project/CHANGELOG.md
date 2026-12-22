@@ -3,6 +3,10 @@
 Work before 2026-12-21 (Git history starts that day) is summarised from the archived
 [PLAN.md](../archive/PLAN.md), which has the full reasoning for each fix.
 
+## 2026-12-22: game inside the project folder
+
+- `stage.ps1` uses a copy of the game in `gamedata\` (ignored by Git) when no other game folder is set.
+
 ## 2026-12-22: OpenGL and Vulkan in one project
 
 - The OpenGL Remake's renderer effects and its two graphics menu pages are in this build. New launcher: `play_opengl.bat`.

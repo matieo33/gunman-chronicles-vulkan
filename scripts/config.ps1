@@ -16,8 +16,8 @@ $SdlDir    = Join-Path $Root "external\SDL2"
 $BuildDir  = Join-Path $Root "build"
 $RunDir    = Join-Path $Root "run"
 
-# Retail game install (the folder that contains rewolf\). Only ever read. No default: the game can be anywhere, so
-# stage.ps1 asks for it the first time and saves the answer in config.local.ps1.
+# Retail game install (the folder that contains rewolf\). Only ever read. The game can be anywhere: if this is empty,
+# stage.ps1 uses gamedata\ inside the project if the game is there, and otherwise asks and saves the answer in config.local.ps1.
 $GameDir   = ""
 
 $local = Join-Path $PSScriptRoot "config.local.ps1"

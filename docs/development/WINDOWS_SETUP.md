@@ -10,7 +10,7 @@ Built and run on Windows 10 (19045).
 | [Vulkan SDK](https://vulkan.lunarg.com/) | 1.4.370.0 | Sets `VULKAN_SDK`; open a new shell afterwards |
 | Python 3 | 3.14.6 | Must be on `PATH` as `python` |
 | Git | 2.55 | |
-| Gunman Chronicles | retail | Any folder. Staging asks for it the first time and saves it as `$GameDir` in `scripts\config.local.ps1`. Needed for staging, not for building |
+| Gunman Chronicles | retail | Any folder, or `gamedata\` in the project: [game folder](BUILDING.md#game-folder). Needed for staging, not for building |
 
 A GPU driver with Vulkan 1.3 is needed to play.
 

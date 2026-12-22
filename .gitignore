@@ -32,6 +32,9 @@ compile_commands.json
 # --- Runnable game folder: retail game data, saves, personal configs ---
 /run/
 
+# --- Your own copy of the game, if you keep it inside the project. Never commit it ---
+/gamedata/
+
 # --- Fetched dependencies (scripts/ recreate them at the pinned version) ---
 /external/*
 !/external/README.md

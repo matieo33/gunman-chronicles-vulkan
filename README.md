@@ -51,7 +51,7 @@ Double-click:
 2. `run\play_vulkan_raster.bat` or `run\play_opengl.bat` to play.
 3. After changes: `RUN_ME_rebuild_all.bat`, `RUN_ME_rebuild_engine.bat` or `RUN_ME_rebuild_game.bat`.
 
-Your copy of the game can be in any folder. The first build asks where it is (the folder that contains `rewolf`) and saves the answer in
+Your copy of the game can be in any folder, or in `gamedata\` inside the project (ignored by Git). Otherwise the first build asks where it is (the folder that contains `rewolf`) and saves the answer in
 `scripts\config.local.ps1`; edit that file if you move the game ([setup](docs/development/WINDOWS_SETUP.md)). Rebuilding changed server code makes old saves unusable
 ([building](docs/development/BUILDING.md)).
 
