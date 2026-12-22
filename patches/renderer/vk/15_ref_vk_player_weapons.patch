@@ -1,0 +1,89 @@
+--- a/ref/vk/vk_studio_model.c
++++ b/ref/vk/vk_studio_model.c
+@@ -10,6 +10,7 @@
+ 
+ typedef struct {
+ 	const studiohdr_t *studio_header_key;
++	qboolean attached;
+ 	r_studio_model_info_t info;
+ } r_studio_model_info_entry_t;
+ 
+@@ -210,6 +211,7 @@
+ 
+ 	r_studio_model_info_entry_t *entry = &g_studio_cache.models[g_studio_cache.models_count++];
+ 	entry->studio_header_key = hdr;
++	entry->attached = false;
+ 
+ 	DEBUG("Studio model %p(%s) hdr=%p(%s), sequences=%d:", mod, mod->name, hdr, hdr->name, hdr->numseq);
+ 	for (int i = 0; i < hdr->numseq; ++i) {
+@@ -242,7 +244,7 @@
+ 
+ 	for (int i = 0; i < g_studio_cache.models_count; ++i) {
+ 		r_studio_model_info_entry_t *const entry = g_studio_cache.models + i;
+-		if (entry->studio_header_key == hdr) {
++		if (entry->studio_header_key == hdr && !entry->attached) {
+ 			return &entry->info;
+ 		}
+ 	}
+@@ -250,6 +252,35 @@
+ 	WARN("Studio model \"%s\" wasn't preloaded. How did that happen?", hdr->name);
+ 
+ 	return R_StudioModelPreload(model);
++}
++
++const r_studio_model_info_t *getStudioAttachedModelInfo(const studiohdr_t *hdr) {
++	qboolean preloaded = false;
++	for (int i = 0; i < g_studio_cache.models_count; ++i) {
++		r_studio_model_info_entry_t *const entry = g_studio_cache.models + i;
++		if (entry->studio_header_key != hdr)
++			continue;
++		if (entry->attached)
++			return &entry->info;
++		preloaded = true;
++	}
++
++	if (!preloaded || g_studio_cache.models_count >= MAX_STUDIO_MODELS)
++		return NULL;
++
++	r_studio_model_info_entry_t *const entry = &g_studio_cache.models[g_studio_cache.models_count++];
++	entry->studio_header_key = hdr;
++	entry->attached = true;
++
++	const int submodels_count = studioModelGetSubmodels(hdr, NULL);
++	r_studio_submodel_info_t *const submodels = Mem_Calloc(vk_core.pool, sizeof(*submodels) * submodels_count);
++	studioModelGetSubmodels(hdr, submodels);
++	for (int i = 0; i < submodels_count; ++i)
++		submodels[i].is_dynamic = true;
++
++	entry->info.submodels_count = submodels_count;
++	entry->info.submodels = submodels;
++	return &entry->info;
+ }
+ 
+ void VK_StudioModelInit(void) {
+--- a/ref/vk/vk_studio_model.h
++++ b/ref/vk/vk_studio_model.h
+@@ -51,8 +51,12 @@
+ 
+ const r_studio_model_info_t *getStudioModelInfo(model_t *model);
+ 
++// For a model drawn with the bones of another one, as a weapon in a player's hands. All its submodels are dynamic,
++// whatever its own animations say. NULL if the model was not preloaded.
++const r_studio_model_info_t *getStudioAttachedModelInfo(const studiohdr_t *hdr);
++
+ // Entity model cache/pool
+-typedef struct {
++typedef struct r_studio_entity_model_s {
+ 	const studiohdr_t *studio_header;
+ 	const r_studio_model_info_t *model_info;
+ 
+@@ -62,6 +66,9 @@
+ 
+ 	int bodyparts_count;
+ 	r_studio_submodel_render_t **bodyparts;
++
++	// The model that this entity carries, see getStudioAttachedModelInfo()
++	struct r_studio_entity_model_s *attached;
+ } r_studio_entity_model_t;
+ 
+ void VK_StudioModelInit(void);

@@ -987,7 +987,114 @@
  					ERROR_THROTTLED(10,
  						"model=%s bodypart=%d vert=%d+%d=%d vi=%d normal=(%f,%f,%f) INVALID len2=%f",
  						g_studio_current.entmodel->studio_header->name,
-@@ -2508,6 +2512,16 @@
+@@ -2234,6 +2238,10 @@
+ 	}
+ 	if (entmodel->bodyparts)
+ 		Mem_Free(entmodel->bodyparts);
++	if (entmodel->attached) {
++		studioEntityModelDestroy(entmodel->attached);
++		Mem_Free(entmodel->attached);
++	}
+ }
+ 
+ static r_studio_entity_model_t *studioEntityModelCreate(const studiohdr_t *hdr, model_t *model) {
+@@ -2275,9 +2283,36 @@
+ 	return entmodel;
+ }
+ 
+-static r_studio_submodel_info_t *studioModelFindSubmodelInfo(void) {
+-	for (int i = 0; i < g_studio_current.entmodel->model_info->submodels_count; ++i) {
+-		r_studio_submodel_info_t *const subinfo = g_studio_current.entmodel->model_info->submodels + i;
++// The current entity draws another model with its own bones: a player and the weapon in hand
++static r_studio_entity_model_t *studioAttachedModelGet(r_studio_entity_model_t *owner) {
++	r_studio_entity_model_t *attached = owner->attached;
++	if (attached && attached->studio_header != m_pStudioHeader) {
++		studioEntityModelDestroy(attached);
++		Mem_Free(attached);
++		attached = owner->attached = NULL;
++	}
++
++	if (!attached) {
++		const r_studio_model_info_t *const info = getStudioAttachedModelInfo(m_pStudioHeader);
++		if (!info)
++			return NULL;
++
++		attached = Mem_Calloc(vk_core.pool, sizeof(*attached));
++		attached->studio_header = m_pStudioHeader;
++		attached->model_info = info;
++		attached->bodyparts_count = m_pStudioHeader->numbodyparts;
++		attached->bodyparts = Mem_Calloc(vk_core.pool, sizeof(*attached->bodyparts) * attached->bodyparts_count);
++		owner->attached = attached;
++	}
++
++	Matrix4x4_Copy(attached->transform, owner->transform);
++	Matrix4x4_Copy(attached->prev_transform, owner->prev_transform);
++	return attached;
++}
++
++static r_studio_submodel_info_t *studioModelFindSubmodelInfo(const r_studio_entity_model_t *entmodel) {
++	for (int i = 0; i < entmodel->model_info->submodels_count; ++i) {
++		r_studio_submodel_info_t *const subinfo = entmodel->model_info->submodels + i;
+ 		if (subinfo->submodel_key == m_pSubModel)
+ 			return subinfo;
+ 	}
+@@ -2330,10 +2365,19 @@
+ 		Matrix3x4_Copy(g_studio_current.entmodel->transform, g_studio.rotationmatrix);
+ 	}
+ 
++	r_studio_entity_model_t *entmodel = g_studio_current.entmodel;
++	if (entmodel->studio_header != m_pStudioHeader) {
++		entmodel = studioAttachedModelGet(entmodel);
++		if (!entmodel) {
++			ERROR_THROTTLED(10, "Model %s, carried by %s, is not available", m_pStudioHeader->name, g_studio_current.entmodel->studio_header->name);
++			return;
++		}
++	}
++
+ 	ASSERT(g_studio_current.bodypart_index >= 0);
+-	ASSERT(g_studio_current.bodypart_index < g_studio_current.entmodel->bodyparts_count);
+-
+-	r_studio_submodel_render_t *render_submodel = g_studio_current.entmodel->bodyparts[g_studio_current.bodypart_index];
++	ASSERT(g_studio_current.bodypart_index < entmodel->bodyparts_count);
++
++	r_studio_submodel_render_t *render_submodel = entmodel->bodyparts[g_studio_current.bodypart_index];
+ 
+ 	// Submodels for bodyparts can potentially change at runtime
+ 	if (!render_submodel || render_submodel->_.info->submodel_key != m_pSubModel) {
+@@ -2342,16 +2386,16 @@
+ 			DEBUG("Detected bodypart submodel change from %s to %s for model %s entity %p(%d)", render_submodel->_.info->submodel_key->name, m_pSubModel->name, m_pStudioHeader->name, RI.currententity, RI.currententity->index);
+ 
+ 			studioSubmodelRenderModelRelease(render_submodel);
+-			render_submodel = g_studio_current.entmodel->bodyparts[g_studio_current.bodypart_index] = NULL;
+-		}
+-
+-		r_studio_submodel_info_t *const subinfo = studioModelFindSubmodelInfo();
++			render_submodel = entmodel->bodyparts[g_studio_current.bodypart_index] = NULL;
++		}
++
++		r_studio_submodel_info_t *const subinfo = studioModelFindSubmodelInfo(entmodel);
+ 		if (!subinfo) {
+ 			ERR("Submodel %s info not found for model %s, this should be impossible", m_pSubModel->name, m_pStudioHeader->name);
+ 			return;
+ 		}
+ 
+-		render_submodel = g_studio_current.entmodel->bodyparts[g_studio_current.bodypart_index] = studioSubmodelRenderModelAcquire(subinfo);
++		render_submodel = entmodel->bodyparts[g_studio_current.bodypart_index] = studioSubmodelRenderModelAcquire(subinfo);
+ 		ASSERT(render_submodel);
+ 		ASSERT(render_submodel->_.info);
+ 	}
+@@ -2389,8 +2433,8 @@
+ 		.material_mode = material_mode,
+ 		.material_flags = kMaterialFlag_CullBackFace_Bit, // TODO for transparent only?
+ 		.color = &color,
+-		.transform = &g_studio_current.entmodel->transform,
+-		.prev_transform = &g_studio_current.entmodel->prev_transform,
++		.transform = &entmodel->transform,
++		.prev_transform = &entmodel->prev_transform,
+ 		.override = {
+ 			.material = NULL,
+ 			.old_texture = -1,
+@@ -2508,6 +2552,16 @@
  
  ===============
  */
@@ -1004,7 +1111,7 @@
  static void R_StudioClientEvents( void )
  {
  	mstudioseqdesc_t	*pseqdesc;
-@@ -2557,6 +2571,26 @@
+@@ -2557,6 +2611,26 @@
  	{
  		if( !FBitSet( pseqdesc->flags, STUDIO_LOOPING ))
  			start = -0.01f;
@@ -1031,7 +1138,7 @@
  	}
  
  	for( i = 0; i < pseqdesc->numevents; i++ )
-@@ -3284,9 +3318,10 @@
+@@ -3284,9 +3358,10 @@
  
  	RI.currentmodel = RI.currententity->model;
  
@@ -1044,7 +1151,7 @@
  
  	// backface culling for left-handed weapons
  	if( R_AllowFlipViewModel( RI.currententity ) || g_iBackFaceCull )
-@@ -3317,9 +3352,10 @@
+@@ -3317,9 +3392,10 @@
  	RI.currententity = NULL;
  	RI.currentmodel = NULL;
  
