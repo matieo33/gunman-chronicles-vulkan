@@ -1,8 +1,6 @@
-diff --git a/engine/client/console.c b/engine/client/console.c
-index 4563721..8e4b526 100644
 --- a/engine/client/console.c
 +++ b/engine/client/console.c
-@@ -300,6 +300,13 @@ static void Con_MessageMode2_f( void )
+@@ -300,6 +300,13 @@
  	Key_SetKeyDest( key_message );
  }
  
@@ -16,24 +14,23 @@ index 4563721..8e4b526 100644
  /*
  ================
  Con_ToggleConsole_f
-@@ -310,6 +317,12 @@ void Con_ToggleConsole_f( void )
+@@ -309,6 +316,12 @@
+ {
  	if( !host.allow_console || UI_CreditsActive( ))
  		return; // disabled
- 
++
 +	if( Dm_Active( ))
 +	{
 +		Dm_Close();
 +		return;
 +	}
-+
+ 
  	SCR_EndLoadingPlaque();
  
- 	// show console only in game, from menu, or to close console
-@@ -507,6 +520,299 @@ static void Con_AddLine( const char *line, int length, qboolean newline )
- 	}
+@@ -508,6 +521,299 @@
  }
  
-+/*
+ /*
 +==============================================================================
 +
 +WINDOWED CONSOLE
@@ -326,10 +323,11 @@ index 4563721..8e4b526 100644
 +		conwin.thumb.right - conwin.thumb.left, thumbH, 150, 172, 230, active ? 230 : 150 );
 +}
 +
- /*
++/*
  ================
  Con_GetSafeArea
-@@ -515,6 +821,13 @@ Con_GetSafeArea
+ 
+@@ -515,6 +821,13 @@
  */
  static void Con_GetSafeArea( int lines, wrect_t *rc )
  {
@@ -343,7 +341,7 @@ index 4563721..8e4b526 100644
  	rc->left = refState.width * host.window_insets[0];
  	rc->right = refState.width - (int)( refState.width * host.window_insets[2] );
  	rc->top = refState.height * host.window_insets[1];
-@@ -566,7 +879,17 @@ static void Con_CheckResize( void )
+@@ -566,7 +879,17 @@
  	wrect_t safe;
  	Con_GetSafeArea( refState.height, &safe );
  
@@ -362,7 +360,7 @@ index 4563721..8e4b526 100644
  	if( !ref.initialized ) width = (640 / 5);
  
  	// don't let typed text go under the buttons
-@@ -661,6 +984,9 @@ qboolean Con_FixedFont( void )
+@@ -661,6 +984,9 @@
  }
  
  
@@ -372,7 +370,7 @@ index 4563721..8e4b526 100644
  /*
  ================
  Con_LoadConsoleFont
-@@ -671,14 +997,14 @@ INTERNAL RESOURCE
+@@ -671,14 +997,14 @@
  static void Con_LoadConsoleFont( int fontNumber, cl_font_t *font )
  {
  	qboolean success = false;
@@ -389,7 +387,7 @@ index 4563721..8e4b526 100644
  	}
  	else
  	{
-@@ -691,14 +1017,14 @@ static void Con_LoadConsoleFont( int fontNumber, cl_font_t *font )
+@@ -691,14 +1017,14 @@
  			if( Q_snprintf( path, sizeof( path ),
  				"font%i_%s.fnt", fontNumber, Cvar_VariableString( "con_charset" )) > 0 )
  			{
@@ -406,7 +404,7 @@ index 4563721..8e4b526 100644
  		}
  	}
  
-@@ -706,11 +1032,34 @@ static void Con_LoadConsoleFont( int fontNumber, cl_font_t *font )
+@@ -706,9 +1032,32 @@
  	{
  		// quake fixed font as fallback
  		// keep source to print directly into conback image
@@ -414,8 +412,8 @@ index 4563721..8e4b526 100644
 +		if( !Con_LoadFixedWidthFont( "gfx/conchars", font, scale, &con_fontrender, TF_FONT|con_texnearest|TF_KEEP_SOURCE ))
  			Con_DPrintf( S_ERROR "failed to load console font\n" );
  	}
- }
- 
++}
++
 +
 +// subtitles: same font as the console but loaded with smooth filtering at a given scale
 +qboolean Con_LoadSubFont( cl_font_t *font, float scale )
@@ -437,12 +435,91 @@ index 4563721..8e4b526 100644
 +	con_texnearest = TF_NEAREST;
 +	con_scale_override = 0.0f;
 +	return font->valid;
+ }
+ 
+ /*
+@@ -746,19 +1095,74 @@
+ Convert utf char to current font's single-byte encoding
+ ============================
+ */
+-int Con_UtfProcessCharForce( int in )
++// U+00C0 to U+017F without their accents, for letters that the font's codepage does not have
++static const char con_latin_base[] =
++	"AAAAAAACEEEEIIII" "DNOOOOOxOUUUUYTs" "aaaaaaaceeeeiiii" "dnooooo/ouuuuyty"
++	"AaAaAaCcCcCcCcDd" "DdEeEeEeEeEeGgGg" "GgGgHhHhIiIiIiIi" "IiIiJjKkkLlLlLlL"
++	"lLlNnNnNnnNnOoOo" "OoOoRrRrRrSsSsSs" "SsTtTtTtUuUuUuUu" "UuUuWwYyYZzZzZzs";
++
++// Polish letters are put together from the plain letter and a mark; returns the character that serves as the mark
++static int Con_AccentForChar( uint32_t ch )
++{
++	switch( ch )
++	{
++	case 0x00D3: case 0x00F3: case 0x0106: case 0x0107: case 0x0143: case 0x0144:
++	case 0x015A: case 0x015B: case 0x0179: case 0x017A:
++		return '\'';
++	case 0x0104: case 0x0105: case 0x0118: case 0x0119:
++		return ',';
++	case 0x017B: case 0x017C:
++		return '.';
++	case 0x0141: case 0x0142:
++		return '-';
++	}
++	return 0;
 +}
 +
- /*
- ================
- Con_LoadConchars
-@@ -908,6 +1257,9 @@ void Con_Init( void )
++static int Con_UtfDecodeChar( int in, int *accent )
+ {
+ 	// TODO: get rid of global state where possible
+ 	static utfstate_t state = { 0 };
+ 
+ 	uint32_t ch = Q_DecodeUTF8( &state, in );
++	int number = '?'; // other codepages are not implemented yet
++
++	if( accent )
++		*accent = 0;
+ 
+ 	if( g_codepage == 1251 )
+-		return Q_UnicodeToCP1251( ch );
+-	if( g_codepage == 1252 )
+-		return Q_UnicodeToCP1252( ch );
+-
+-	return '?'; // not implemented yet
++		number = Q_UnicodeToCP1251( ch );
++	else if( g_codepage == 1252 )
++		number = Q_UnicodeToCP1252( ch );
++
++	if( number == '?' && ch >= 0xC0 && ch < 0xC0 + sizeof( con_latin_base ) - 1 )
++	{
++		number = con_latin_base[ch - 0xC0];
++		if( accent )
++			*accent = Con_AccentForChar( ch );
++	}
++	return number;
++}
++
++int Con_UtfProcessCharForce( int in )
++{
++	return Con_UtfDecodeChar( in, NULL );
++}
++
++/*
++============================
++Con_UtfProcessCharAccent
++
++Same as Con_UtfProcessChar, for callers that can draw a mark over the letter
++============================
++*/
++int Con_UtfProcessCharAccent( int in, int *accent )
++{
++	*accent = 0;
++	if( !cls.accept_utf8 )
++		return in;
++
++	return Con_UtfDecodeChar( in, accent );
+ }
+ 
+ int GAME_EXPORT Con_UtfProcessChar( int in )
+@@ -908,6 +1312,9 @@
  	Cvar_RegisterVariable( &scr_drawversion );
  	Cvar_RegisterVariable( &con_oldfont );
  	Cvar_RegisterVariable( &con_showcompletion );
@@ -452,7 +529,7 @@ index 4563721..8e4b526 100644
  
  	// init the console buffer
  	con.bufsize = CON_TEXTSIZE;
-@@ -925,10 +1277,14 @@ void Con_Init( void )
+@@ -925,10 +1332,14 @@
  	con.chat.widthInChars = con.linewidth;
  
  	Cmd_AddCommand( "toggleconsole", Con_ToggleConsole_f, "opens or closes the console" );
@@ -467,7 +544,7 @@ index 4563721..8e4b526 100644
  	con.initialized = true;
  
  	Con_Printf( "Console initialized.\n" );
-@@ -1834,9 +2190,26 @@ Con_MouseMove
+@@ -1834,8 +2245,25 @@
  */
  void Con_MouseMove( int x, int y )
  {
@@ -479,7 +556,7 @@ index 4563721..8e4b526 100644
 +
  	con.mouse_x = x;
  	con.mouse_y = y;
- 
++
 +	if( conwin.drag != CONWIN_NONE )
 +	{
 +		if( Key_IsDown( K_MOUSE1 ))
@@ -490,11 +567,10 @@ index 4563721..8e4b526 100644
 +
 +		Con_WindowEndDrag();
 +	}
-+
+ 
  	if( !con.sel.dragging )
  		return;
- 
-@@ -1854,6 +2227,56 @@ Con_MouseClick
+@@ -1854,6 +2282,56 @@
  */
  static void Con_MouseClick( void )
  {
@@ -551,7 +627,7 @@ index 4563721..8e4b526 100644
  	switch( Con_ButtonAt( con.mouse_x, con.mouse_y ))
  	{
  	case CON_BUTTON_SELECT_ALL:
-@@ -1887,6 +2310,12 @@ Handles history and console scrollback
+@@ -1887,6 +2365,12 @@
  */
  void Key_Console( int key )
  {
@@ -564,7 +640,7 @@ index 4563721..8e4b526 100644
  	// exit the console by pressing MINUS on NSwitch
  	// or both Back(Select)/Start buttons for everyone else
  	if( key == K_BACK_BUTTON || key == K_START_BUTTON || key == K_ESCAPE )
-@@ -2306,7 +2735,27 @@ static int Con_DrawConsoleLine( const wrect_t *safe, int y, int lineno )
+@@ -2306,7 +2790,27 @@
  			ref.dllFuncs.FillRGBA( kRenderTransTexture, x + x1, y, x2 - x1, con.curFont->charHeight, 60, 100, 180, 160 );
  		}
  
@@ -593,7 +669,7 @@ index 4563721..8e4b526 100644
  	}
  
  	return con.curFont->charHeight;
-@@ -2363,12 +2812,31 @@ static void Con_DrawSolidConsole( int lines )
+@@ -2363,12 +2867,31 @@
  
  	if( lines <= 0 ) return;
  
@@ -631,7 +707,7 @@ index 4563721..8e4b526 100644
  
  	if( !con.curFont || !host.allow_console )
  		return; // nothing to draw
-@@ -2391,7 +2859,8 @@ static void Con_DrawSolidConsole( int lines )
+@@ -2391,7 +2914,8 @@
  	// the top of the screen might be hidden by the on-screen keyboard panning
  	Con_DrawString( start, safe.bottom - charH, curbuild, color );
  #else
@@ -641,7 +717,7 @@ index 4563721..8e4b526 100644
  #endif
  
  	// draw the text
-@@ -2404,6 +2873,7 @@ static void Con_DrawSolidConsole( int lines )
+@@ -2404,6 +2928,7 @@
  		int	lastline;
  
  		Con_LastVisibleLine( Q_max( 1, rows ), &lastline );
@@ -649,7 +725,7 @@ index 4563721..8e4b526 100644
  		y = ymax - con.curFont->charHeight;
  
  		if( con.backscroll )
-@@ -2435,6 +2905,14 @@ static void Con_DrawSolidConsole( int lines )
+@@ -2435,6 +2960,14 @@
  		con.draw_firstline = x;
  	}
  
@@ -664,7 +740,7 @@ index 4563721..8e4b526 100644
  	// draw the input prompt, user text, and cursor if desired
  	Con_DrawInput( &safe );
  	Con_DrawButtons( &safe );
-@@ -2445,6 +2923,648 @@ static void Con_DrawSolidConsole( int lines )
+@@ -2445,6 +2978,648 @@
  	ref.dllFuncs.Color4ub( 255, 255, 255, 255 );
  }
  
@@ -1313,10 +1389,11 @@ index 4563721..8e4b526 100644
  /*
  ==================
  Con_DrawConsole
-@@ -2456,6 +3576,17 @@ void Con_DrawConsole( void )
+@@ -2455,6 +3630,17 @@
+ 	// never draw console when changelevel in-progress
  	if( cls.state != ca_disconnected && ( cls.changelevel || cls.changedemo ))
  		return;
- 
++
 +	if( Dm_Active( ))
 +	{
 +		if( cls.key_dest != key_console )
@@ -1327,11 +1404,10 @@ index 4563721..8e4b526 100644
 +			return;
 +		}
 +	}
-+
+ 
  	// check for console width changes from a vid mode change
  	Con_CheckResize ();
- 
-@@ -2717,6 +3848,13 @@ Console input
+@@ -2717,6 +3903,13 @@
  */
  void Con_CharEvent( int key )
  {

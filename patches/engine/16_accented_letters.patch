@@ -1,0 +1,10 @@
+--- a/engine/client/client.h
++++ b/engine/client/client.h
+@@ -1173,6 +1173,7 @@
+ void Con_DrawConsole( void );
+ void Con_DrawVersion( void );
+ int Con_UtfProcessChar( int in );
++int Con_UtfProcessCharAccent( int in, int *accent );
+ int Con_UtfProcessCharForce( int in );
+ const char *Con_GetEditText( void );
+ int Con_UtfMoveLeft( char *str, int pos );

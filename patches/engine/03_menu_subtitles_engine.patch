@@ -144,6 +144,61 @@
  	}
  
  	return true;
+@@ -187,6 +290,33 @@
+ 		return tab * 2 - x % tab; // select next
+ 
+ 	return stop;
++}
++
++// The mark of an accented letter, borrowed from the punctuation of the same font
++static void CL_DrawAccent( float x, float y, int letter, int accent, cl_font_t *font, int flags )
++{
++	const qboolean upper = letter >= 'A' && letter <= 'Z';
++	const float letterw = font->charWidths[letter], markw = font->charWidths[accent], h = font->charHeight;
++
++	switch( accent )
++	{
++	case '\'':
++		x += ( letterw - markw ) * 0.5f + 1.0f;
++		y -= upper ? h * 0.26f : h * 0.12f;
++		break;
++	case ',':
++		x += letterw - markw;
++		y += h * 0.05f;
++		break;
++	case '.':
++		x += ( letterw - markw ) * 0.5f;
++		y -= upper ? h * 0.72f : h * 0.55f;
++		break;
++	case '-':
++		x += upper ? -markw * 0.25f : ( letterw - markw ) * 0.5f - 1.0f;
++		break;
++	}
++	CL_DrawCharacter( x, y, accent, NULL, font, ( flags & ~FONT_DRAW_UTF8 ) | FONT_DRAW_NOCOLOR | FONT_DRAW_NORENDERMODE );
+ }
+ 
+ int CL_DrawCharacter( float x, float y, int number, const rgba_t color, cl_font_t *font, int flags )
+@@ -204,8 +334,9 @@
+ 		return 0;
+ 	}
+ 
++	int accent = 0;
+ 	if( FBitSet( flags, FONT_DRAW_UTF8 ))
+-		number = Con_UtfProcessChar( number & 255 );
++		number = Con_UtfProcessCharAccent( number & 255, &accent );
+ 	else number &= 255;
+ 
+ 	if( !number || !font->charWidths[number])
+@@ -239,6 +370,9 @@
+ 		CL_SetFontColor( font, color );
+ 
+ 	ref.dllFuncs.R_DrawStretchPic( x, y, w, h, s1, t1, s2, t2, font->hFontTexture );
++
++	if( accent )
++		CL_DrawAccent( x, y, number, accent, font, flags );
+ 
+ 	return font->charWidths[number];
+ }
 --- a/engine/client/cl_main.c
 +++ b/engine/client/cl_main.c
 @@ -3921,6 +3921,7 @@
