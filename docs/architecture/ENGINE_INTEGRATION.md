@@ -35,6 +35,7 @@ file (`dlls/hl.def`). Shared struct layouts are checked by `scripts/check_abi.py
 | `engine/09_crash_dumps_to_logs` | Crash dumps go to `logs/` |
 | `ui/10_mainui_renderer_restart` | Video modes offers to restart when the renderer changes (command `vid_restart_renderer` in `engine/03`) |
 | `ui/12_mainui_no_update` | No "Update" button in the Configuration menu |
+| `ui/13_mainui_4k_font` | Font texture page grows to fit large fonts; 4K crashed without it |
 | `renderer/vk/05_ref_vk_fixes` | Vulkan: loading screens, late-loaded models, view model depth range, light pool, sky names and custom skies, studio events, staging ring, video textures, gamma, VSync, thumbnails |
 | `renderer/gl/08_ref_gl_effects` | OpenGL: post-processing, world lighting, compute ray tracing, decal and texture guards |
 | `renderer/vk/11_ref_vk_post` | Vulkan: the post-processing and world lighting port, water ripples, underwater fog, water seen from below |

@@ -3,6 +3,10 @@
 Work before 2026-12-21 (Git history starts that day) is summarised from the archived
 [PLAN.md](../archive/PLAN.md), which has the full reasoning for each fix.
 
+## 2026-12-22: 4K startup crash
+
+- Fixed: the game crashed at startup at 3840x2160, because the menu title font did not fit its texture page.
+
 ## 2026-12-22: soundtrack, render scale, settings
 
 - Music: staging uses CD track rips (`Track N.mp3`) for the maps' tracks and plays track 12 in the main menu.
