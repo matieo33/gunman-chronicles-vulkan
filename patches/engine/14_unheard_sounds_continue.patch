@@ -1,0 +1,69 @@
+--- a/engine/client/sound/s_mix.c
++++ b/engine/client/sound/s_mix.c
+@@ -18,6 +18,7 @@
+ #include "client.h"
+ 
+ static portable_samplepair_t roombuffer[(PAINTBUFFER_SIZE+1)], paintbuffer[(PAINTBUFFER_SIZE+1)];
++static portable_samplepair_t skipbuffer[(PAINTBUFFER_SIZE+1)]; // output of sounds that are out of earshot, never played
+ 
+ #define S_MakeMixMono( x ) \
+ 	static void S_MixMono ## x( portable_samplepair_t *pbuf, const int *volume, const void *buf, int num_samples ) \
+@@ -359,22 +360,19 @@
+ 			continue;
+ 		}
+ 
+-		// if the sound is unaudible, skip it
+-		// if it's also not looping, free it
+-		if( ch->leftvol < 8 && ch->rightvol < 8 )
+-		{
+-			if( !FBitSet( sc->flags, SOUND_LOOPED ) || !FBitSet( ch->flags, FL_CHAN_USE_LOOP ))
+-			{
+-				if( ch->inauduble_free_time == 0.0f )
+-					ch->inauduble_free_time = host.realtime + MAX_CHANNEL_INAUDIBLE_TIME;
+-				else if( host.realtime > ch->inauduble_free_time )
+-					S_FreeChannel( ch );
+-			}
+-
+-			continue;
+-		}
+-
+-		ch->inauduble_free_time = 0.0f;
++		// if the sound is unaudible, don't play it. If it's also not looping, let it run on unheard until its end,
++		// so that a long line of dialogue is still there when the player comes back into range
++		const qboolean audible = ch->leftvol >= 8 || ch->rightvol >= 8;
++		portable_samplepair_t *out = dst;
++
++		if( !audible )
++		{
++			if( FBitSet( sc->flags, SOUND_LOOPED ) && FBitSet( ch->flags, FL_CHAN_USE_LOOP ))
++				continue;
++
++			memset( skipbuffer, 0, num_samples * sizeof( *skipbuffer ));
++			out = skipbuffer;
++		}
+ 
+ 		if( ch->entchannel == CHAN_VOICE || ch->entchannel == CHAN_STREAM )
+ 		{
+@@ -393,18 +391,19 @@
+ 
+ 		double pitch = VOX_ModifyPitch( ch, ch->basePitch * 0.01 ) * pitch_mult;
+ 
+-		num_mixed_channels++;
++		if( audible )
++			num_mixed_channels++;
+ 
+ 		if( ch->words )
+ 		{
+-			VOX_MixChannelToBuffer( dst, ch, num_samples, out_rate, pitch );
++			VOX_MixChannelToBuffer( out, ch, num_samples, out_rate, pitch );
+ 
+ 			if( FBitSet( ch->flags, FL_CHAN_SENTENCE_FINISHED ))
+ 				S_FreeChannel( ch );
+ 		}
+ 		else
+ 		{
+-			S_MixChannelToBuffer( dst, ch, num_samples, out_rate, pitch, 0, 0 );
++			S_MixChannelToBuffer( out, ch, num_samples, out_rate, pitch, 0, 0 );
+ 
+ 			if( FBitSet( ch->flags, FL_CHAN_FINISHED ))
+ 				S_FreeChannel( ch );

@@ -33,6 +33,7 @@ file (`dlls/hl.def`). Shared struct layouts are checked by `scripts/check_abi.py
 | `ui/04_mainui_modern` | Modern menu; effects page under both renderers, OpenGL's compute ray tracing page, Vulkan's ray tracing page, field of view slider |
 | `ui/07_freevgui_fixes` | freevgui load crash, image loading, seek results |
 | `engine/09_crash_dumps_to_logs` | Crash dumps go to `logs/` |
+| `engine/14_unheard_sounds_continue` | `s_mix.c`: a sound out of earshot runs on silently instead of being dropped |
 | `ui/10_mainui_renderer_restart` | Video modes offers to restart when the renderer changes (command `vid_restart_renderer` in `engine/03`) |
 | `ui/12_mainui_no_update` | No "Update" button in the Configuration menu |
 | `ui/13_mainui_4k_font` | Font texture page grows to fit large fonts; 4K crashed without it |
