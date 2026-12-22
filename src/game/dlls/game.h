@@ -24,6 +24,12 @@ extern cvar_t	mapcyclefile;
 extern cvar_t	servercfgfile;
 extern cvar_t	lservercfgfile;
 
+// co-op server rules
+extern cvar_t	coop_respawn;
+extern cvar_t	coop_respawn_delay;
+extern cvar_t	coop_respawn_limit;
+extern cvar_t	coop_drop_weapon;
+
 // multiplayer server rules
 extern cvar_t	fraglimit;
 extern cvar_t	timelimit;

@@ -3066,10 +3066,12 @@ edict_t *EntSelectSpawnPoint( CBaseEntity *pPlayer )
 // choose a info_player_deathmatch point
 	if (g_pGameRules->IsCoOp())
 	{
-		pSpot = UTIL_FindEntityByClassname( g_pLastSpawn, "info_player_coop");
+		// Everyone at the same spot: players do not collide. Do not cycle through the starts, the others
+		// are far away (rust1: 3000 units). The first is where the campaign arrives.
+		pSpot = UTIL_FindEntityByClassname( NULL, "info_player_coop");
 		if ( !FNullEnt(pSpot) )
 			goto ReturnSpot;
-		pSpot = UTIL_FindEntityByClassname( g_pLastSpawn, "info_player_start");
+		pSpot = UTIL_FindEntityByClassname( NULL, "info_player_start");
 		if ( !FNullEnt(pSpot) ) 
 			goto ReturnSpot;
 	}
@@ -3170,6 +3172,7 @@ void CBasePlayer::Spawn( void )
 
 	g_engfuncs.pfnSetPhysicsKeyValue( edict(), "slj", "0" );
 	g_engfuncs.pfnSetPhysicsKeyValue( edict(), "hl", "1" );
+	g_engfuncs.pfnSetPhysicsKeyValue( edict(), "coop", g_pGameRules->IsCoOp() ? "1" : "0" );	// see PM_IgnorePlayers
 
 	m_iFOV				= 0;// init field of view.
 	m_iClientFOV		= -1; // make sure fov reset is sent
@@ -5358,7 +5361,12 @@ void CRevertSaved :: MessageThink( void )
 
 void CRevertSaved :: LoadThink( void )
 {
-	if ( !gpGlobals->deathmatch )
+	if ( g_pGameRules->IsCoOp() )
+	{
+		// "reload" would load the host's single player save, and does not exist on a dedicated server
+		CHANGE_LEVEL( (char *)STRING( gpGlobals->mapname ), NULL );
+	}
+	else if ( !gpGlobals->deathmatch )
 	{
 		SERVER_COMMAND("reload\n");
 	}

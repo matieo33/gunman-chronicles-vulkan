@@ -28,6 +28,12 @@ cvar_t  lservercfgfile = {"lservercfgfile","listenserver.cfg"};
 cvar_t	fragsleft	= {"mp_fragsleft","0", FCVAR_SERVER | FCVAR_UNLOGGED };	  // Don't spam console/log files/users with this changing
 cvar_t	timeleft	= {"mp_timeleft","0" , FCVAR_SERVER | FCVAR_UNLOGGED };	  // "      "
 
+// co-op server rules, see coop_gamerules.cpp
+cvar_t	coop_respawn		= {"coop_respawn","1", FCVAR_SERVER };		// 0: the dead watch until the next level
+cvar_t	coop_respawn_delay	= {"coop_respawn_delay","0", FCVAR_SERVER };	// seconds
+cvar_t	coop_respawn_limit	= {"coop_respawn_limit","0", FCVAR_SERVER };	// per player and level, 0: no limit
+cvar_t	coop_drop_weapon	= {"coop_drop_weapon","0", FCVAR_SERVER };	// 1: lose a weapon on death
+
 // multiplayer server rules
 cvar_t	teamplay	= {"mp_teamplay","0" };
 cvar_t	fraglimit	= {"mp_fraglimit","0", FCVAR_SERVER };
@@ -407,6 +413,11 @@ void GameDLLInit( void )
 	CVAR_REGISTER (&mapcyclefile);
 	CVAR_REGISTER (&servercfgfile);
 	CVAR_REGISTER (&lservercfgfile);
+
+	CVAR_REGISTER (&coop_respawn);
+	CVAR_REGISTER (&coop_respawn_delay);
+	CVAR_REGISTER (&coop_respawn_limit);
+	CVAR_REGISTER (&coop_drop_weapon);
 
 	CVAR_REGISTER (&teamplay);
 	CVAR_REGISTER (&fraglimit);

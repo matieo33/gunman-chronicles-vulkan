@@ -114,6 +114,8 @@ void CIDPanel::GetIDString( char *pszBuf, int iLen, int iPlayer, int iLocalPlaye
 	team_info_t *pLocalTeam = &g_TeamInfo[iLocalPlayer];
 
 	bool bFriend = pPlayerTeam && pLocalTeam && pPlayerTeam->teamnumber == pLocalTeam->teamnumber && gHUD.m_Teamplay;
+	if ( gHUD.m_bCoop )
+		bFriend = true;
 
 	if ( !bFriend )
 	{

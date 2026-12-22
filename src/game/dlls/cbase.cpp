@@ -121,6 +121,22 @@ int GetEntityAPI2( DLL_FUNCTIONS *pFunctionTable, int *interfaceVersion )
 	return TRUE;
 }
 
+extern int ShouldCollide( edict_t *pentTouched, edict_t *pentOther );	// coop_gamerules.cpp
+
+// Optional: the engine works without it, and the retail DLL does not have it.
+extern "C" EXPORT int GetNewDLLFunctions( NEW_DLL_FUNCTIONS *pFunctionTable, int *interfaceVersion )
+{
+	if ( !pFunctionTable || *interfaceVersion != NEW_DLL_FUNCTIONS_VERSION )
+	{
+		*interfaceVersion = NEW_DLL_FUNCTIONS_VERSION;
+		return FALSE;
+	}
+
+	memset( pFunctionTable, 0, sizeof( NEW_DLL_FUNCTIONS ) );
+	pFunctionTable->pfnShouldCollide = ShouldCollide;
+	return TRUE;
+}
+
 int DispatchSpawn( edict_t *pent )
 {
 	CBaseEntity *pEntity = (CBaseEntity *)GET_PRIVATE(pent);

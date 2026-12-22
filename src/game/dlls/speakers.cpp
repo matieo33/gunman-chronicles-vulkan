@@ -363,7 +363,16 @@ void CDirectSentence::Spawn( void )
 
 void CDirectSentence::PlaySound( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value )
 {
-	CBaseEntity *pPlayer = CBaseEntity::Instance( INDEXENT( 1 ) );
+	CBaseEntity *pPlayer = UTIL_EventPlayer( pActivator );
+	if ( !pPlayer )
+		return;
+
+	if ( g_pGameRules->IsCoOp() )
+	{
+		// once, but heard by everyone wherever they are
+		EMIT_SOUND_DYN( pPlayer->edict(), CHAN_STATIC, STRING( m_iszSentence ), 1.0, ATTN_NONE, 0, PITCH_NORM );
+		return;
+	}
 
 	EMIT_SOUND_DYN( pPlayer->edict(), CHAN_STATIC,
  STRING( m_iszSentence ), 1.0, 0.8, 0, PITCH_NORM );

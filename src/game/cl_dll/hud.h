@@ -648,6 +648,7 @@ public:
 	int		m_iHideHUDDisplay;
 	int		m_iFOV;
 	int		m_Teamplay;
+	bool	m_bCoop;	// everyone is a friend; GAMEMODE_COOP in dlls/gamerules.h
 	int		m_iRes;
 	cvar_t  *m_pCvarStealMouse;
 

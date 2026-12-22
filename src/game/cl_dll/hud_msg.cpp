@@ -62,7 +62,9 @@ void CHud :: MsgFunc_InitHUD( const char *pszName, int iSize, void *pbuf )
 int CHud :: MsgFunc_GameMode(const char *pszName, int iSize, void *pbuf )
 {
 	BEGIN_READ( pbuf, iSize );
-	m_Teamplay = READ_BYTE();
+	int iMode = READ_BYTE();
+	m_Teamplay = ( iMode == 1 );
+	m_bCoop = ( iMode == 2 );
 
 	return 1;
 }

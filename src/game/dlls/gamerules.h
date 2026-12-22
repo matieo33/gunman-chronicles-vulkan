@@ -356,4 +356,37 @@ protected:
 	void SendMOTDToClient( edict_t *client );
 };
 
+//=========================================================
+// CCoopRules - the campaign for several players (coop_gamerules.cpp)
+//=========================================================
+#define GAMEMODE_COOP	2	// GameMode message; 0 is deathmatch, 1 is teamplay
+
+class CCoopRules : public CHalfLifeRules
+{
+public:
+	CCoopRules( void );
+
+	virtual BOOL IsCoOp( void );
+	virtual void UpdateGameMode( CBasePlayer *pPlayer );
+
+	virtual void InitHUD( CBasePlayer *pl );
+	virtual void ClientDisconnected( edict_t *pClient );
+
+	virtual BOOL FPlayerCanTakeDamage( CBasePlayer *pPlayer, CBaseEntity *pAttacker );
+	virtual BOOL ShouldAutoAim( CBasePlayer *pPlayer, edict_t *target );
+	virtual int PlayerRelationship( CBaseEntity *pPlayer, CBaseEntity *pTarget );
+
+	virtual void Think( void );
+	virtual void PlayerThink( CBasePlayer *pPlayer );
+	virtual void PlayerSpawn( CBasePlayer *pPlayer );
+	virtual void PlayerKilled( CBasePlayer *pVictim, entvars_t *pKiller, entvars_t *pInflictor );
+	virtual BOOL FPlayerCanRespawn( CBasePlayer *pPlayer );
+
+	virtual BOOL CanHavePlayerItem( CBasePlayer *pPlayer, CBasePlayerItem *pWeapon );
+	virtual void PlayerGotWeapon( CBasePlayer *pPlayer, CBasePlayerItem *pWeapon );
+};
+
+CBaseEntity *UTIL_EventPlayer( CBaseEntity *pActivator );
+void CoopSaveLoadouts( const char *pszNextMap );
+
 extern DLL_GLOBAL CGameRules*	g_pGameRules;

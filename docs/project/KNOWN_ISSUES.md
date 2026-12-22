@@ -16,6 +16,8 @@
 | Hidden video options | Overbright, texture filtering and VBO are OpenGL features and are hidden under Vulkan |
 | OpenGL limitations | Ray tracing scope and cost: [OpenGL renderer](../rendering/gl/OVERVIEW.md#limitations) |
 | First visit to a map is slower | The game builds its own node graph because the shipped 32-bit files cannot be read |
+| Co-op is a first step | A player who leaves and rejoins starts with fists and Gauss pistol, and alive, also with `coop_respawn 0`. A level started from the console (`map`, `changelevel`) does not carry anything over. Doors, scripts, cameras, `player_giveitems`, `player_weaponstrip`, `trigger_gunmanteleport` and music still act on one player. The tank and most maps are untested with several players |
+| Vulkan: other players' weapons are not drawn | `Submodel guasspistol info not found for model ... p_357.mdl`, logged thousands of times (`vk_studio.c`). OpenGL is not checked |
 | `/Zc:forScope-` is deprecated | MSVC warns (D9035) that a future version will remove it. The game source depends on it |
 | `printf` format mismatches | `src/game/dlls/nodes.cpp` lines 1276, 1885, 1890, 1895, 2008 (C4477, C4474), all in debug output |
 | Pointer cast to `int` | `src/game/cl_dll/entity.cpp:653-654`. Only seeds a sine phase; harmless |
@@ -31,7 +33,11 @@
 - The round 9-12 fixes were built; no result of a play test is recorded.
 - The pushable block fix in play, and the scientist crash fix (the crash was not reproduced after the change).
 - Raster frame rate in play. [Ray tracing frame rate](../rendering/vk/OVERVIEW.md#frame-rate) was measured standing still only.
-- Multiplayer. Linux. Other GPUs.
+- Multiplayer over a real network, with latency, or in a long session. Co-op was only played on one PC, deathmatch only run with scripted
+  clients, and prediction was not measured.
+- Co-op loadouts, respawn options and watching in real play: tested with two scripted clients on one PC, OpenGL only. The dedicated server
+  was tested with one client.
+- Linux. Other GPUs.
 
 ## Not bugs
 

@@ -128,12 +128,12 @@ if (Test-Path "$rw\controls_modern.cfg") {
 # -quietlog (engine patch): hides chatter/repeats in engine.log and the console; the full output goes to engine_verbose.log. Remove it from the bat for the raw log.
 # devmenu.cfg (give* aliases for the F1 menu) is run on every launch because aliases are not saved.
 # $renderer is the ref_*.dll suffix. $rt is rt_force_disable and only means something to Vulkan.
-function New-Launcher([string]$renderer, [string]$title, [string]$rt) {
 # Game and run folder both inside the project: use a relative path, so the launchers survive moving or renaming the project.
 $runFull = (Resolve-Path -LiteralPath $RunDir).ProviderPath.TrimEnd('\')
 $gameArg = if ((Split-Path $runFull -Parent) -eq $Root -and $GameDir.StartsWith("$Root\", [StringComparison]::OrdinalIgnoreCase)) {
   "%~dp0.." + $GameDir.Substring($Root.Length).Replace('%', '%%')
 } else { $GameDir.Replace('%', '%%') }
+function New-Launcher([string]$renderer, [string]$title, [string]$rt) {
 $ref = if ($renderer) { "-ref $renderer " } else { "" }
 # Always written: the video menu can restart any launcher into Vulkan.
 $vkCfg = @"
@@ -164,5 +164,32 @@ Set-Content "$RunDir\play_opengl.bat" (New-Launcher "gl" "OpenGL" "0") -Encoding
 Set-Content "$RunDir\play_vulkan.bat" (New-Launcher "vk" "Vulkan, ray tracing available in the video menu" "0") -Encoding Oem
 # Raster (non-ray-traced): RT needs per-map .rad light files that Gunman lacks ("The map will be completely black").
 Set-Content "$RunDir\play_vulkan_raster.bat" (New-Launcher "vk" "Vulkan, plain raster (ray tracing force-disabled)" "1") -Encoding Oem
+# Co-op: a dedicated server, which needs no player or window of its own. Its settings are written once and then belong to the user.
+if (-not (Test-Path -LiteralPath "$rw\coop.cfg")) {
+  Set-Content "$rw\coop.cfg" @"
+// Co-op server settings. Written once by scripts/stage.ps1; edit as you like.
+hostname "Gunman co-op"
+maxplayers 4
+coop 1
+
+// 1: the dead respawn in the same level. 0: they watch the others and return in the next level.
+coop_respawn 1
+// Seconds before a dead player can respawn.
+coop_respawn_delay 0
+// Respawns per player and level. 0: no limit.
+coop_respawn_limit 0
+// 1: a player who dies loses a weapon. It stays on the ground for anyone who does not have it.
+coop_drop_weapon 0
+"@ -Encoding ASCII
+}
+# -log server: a log of its own, so that a game can run from the same folder. server.cfg of the game is for deathmatch.
+@"
+@echo off
+cd /d "%~dp0"
+rem Dedicated co-op server. Another map: play_server.bat rust2a. Settings: rewolf\coop.cfg. Players: connect <address of this PC>
+set COOPMAP=%~1
+if "%COOPMAP%"=="" set COOPMAP=rust1
+xash3d.exe -dedicated -rodir "$gameArg" -game rewolf -dev 1 -log server +servercfgfile coop.cfg +exec coop.cfg +map %COOPMAP%
+"@ | Set-Content "$RunDir\play_server.bat" -Encoding Oem
 Write-Host "Staged $RunDir  (game data: $GameDir read-only)"
 Get-ChildItem "$rw\dlls","$rw\cl_dlls" | ForEach-Object { Write-Host ("  {0}  {1:N0} bytes" -f $_.FullName, $_.Length) }

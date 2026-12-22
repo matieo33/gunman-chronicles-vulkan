@@ -3,6 +3,29 @@
 Work before 2026-12-21 (Git history starts that day) is summarised from the archived
 [PLAN.md](../archive/PLAN.md), which has the full reasoning for each fix.
 
+## 2026-12-22: co-op campaign, respawn options and dedicated server
+
+- New server options: respawning on or off, a delay, a limit per level, and losing a weapon on death that others can pick up. Dead players watch
+  a teammate meanwhile. When nobody is left, the level restarts ([details](../architecture/GAME_SERVER.md#co-op)).
+- `stage.ps1` writes `play_server.bat`, a dedicated co-op server, and its settings `coop.cfg`.
+
+## 2026-12-22: co-op campaign, loadouts
+
+- In co-op, weapons, their customization, ammo, health and armor now carry over to the next level
+  ([details](../architecture/GAME_SERVER.md#co-op)). Players keep their weapons and ammo when they
+  die. A mission failure restarts the level with what they entered it with.
+- Existing saves do not load with the new `gunman.dll`.
+
+## 2026-12-22: co-op campaign, first step
+
+- `coop 1` with more than one slot now has its own rules ([game server](../architecture/GAME_SERVER.md#co-op)): players start together with fists and
+  Gauss pistol, pass through each other and each other's shots, and cannot hurt each other. They can still hurt themselves.
+- Fixed in co-op: server crash when a level exit or a `player_speaker` narration ran while the first player slot was empty.
+- In co-op a mission failure restarts the map instead of loading a single-player save.
+- Existing saves do not load with the new `gunman.dll`.
+- Long sounds such as dialogue no longer stop for good when the player is out of earshot for 0.1 s: they run on unheard and can be
+  heard again on return. Engine change, also in single-player.
+
 ## 2026-12-22: cleanup after the folder rename
 
 - Fixed: `build.ps1 -Target game` failed after the project folder was renamed, because CMake refuses a cache made in another folder. The

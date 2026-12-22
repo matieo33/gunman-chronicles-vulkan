@@ -1012,7 +1012,7 @@ void CBaseTrigger :: HurtTouch ( CBaseEntity *pOther )
 	// HACKHACK -- In multiplayer, players touch this based on packet receipt.
 	// So the players who send packets later aren't always hurt.  Keep track of
 	// how much time has passed and whether or not you've touched that player
-	if ( g_pGameRules->IsMultiplayer() )
+	if ( g_pGameRules->IsMultiplayer() || g_pGameRules->IsCoOp() )
 	{
 		if ( pev->dmgtime > gpGlobals->time )
 		{
@@ -1562,7 +1562,9 @@ void CChangeLevel :: ChangeLevelNow( CBaseEntity *pActivator )
 	pev->dmgtime = gpGlobals->time;
 
 
-	CBaseEntity *pPlayer = CBaseEntity::Instance( g_engfuncs.pfnPEntityOfEntIndex( 1 ) );
+	CBaseEntity *pPlayer = UTIL_EventPlayer( pActivator );
+	if ( !pPlayer )
+		return;
 	if ( !InTransitionVolume( pPlayer, m_szLandmarkName ) )
 	{
 		ALERT( at_aiconsole, "Player isn't in the transition volume %s, aborting\n", m_szLandmarkName );
@@ -1599,6 +1601,7 @@ void CChangeLevel :: ChangeLevelNow( CBaseEntity *pActivator )
 	}
 //	ALERT( at_console, "Level touches %d levels\n", ChangeList( levels, 16 ) );
 	ALERT( at_console, "CHANGE LEVEL: %s %s\n", st_szNextMap, st_szNextSpot );
+	CoopSaveLoadouts( st_szNextMap );
 	CHANGE_LEVEL( st_szNextMap, st_szNextSpot );
 }
 
@@ -2477,7 +2480,12 @@ void CTriggerCamera::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYP
 	}
 	if ( !pActivator || !pActivator->IsPlayer() )
 	{
-		pActivator = CBaseEntity::Instance(g_engfuncs.pfnPEntityOfEntIndex( 1 ));
+		pActivator = UTIL_EventPlayer( pActivator );
+		if ( !pActivator )
+		{
+			m_state = 0;
+			return;
+		}
 	}
 		
 	m_hPlayer = pActivator;

@@ -3305,12 +3305,44 @@ invoked by each side as appropriate.  There should be no distinction, internally
 and client.  This will ensure that prediction behaves appropriately.
 */
 
+// Co-op: players walk through each other. The server sets the "coop" key when a player spawns, and the
+// client gets it with its own state, so both sides agree.
+static void PM_IgnorePlayers( void )
+{
+	int i, count = 1;	// 0 is the world
+	int onground = pmove->onground;
+
+	if ( atoi( pmove->PM_Info_ValueForKey( pmove->physinfo, "coop" ) ) != 1 )
+		return;
+
+	for ( i = 1; i < pmove->numphysent; i++ )
+	{
+		if ( pmove->physents[ i ].player )
+		{
+			if ( pmove->onground == i )
+				onground = -1;
+			continue;
+		}
+		if ( i != count )
+		{
+			// onground is an index into this list
+			if ( pmove->onground == i )
+				onground = count;
+			pmove->physents[ count ] = pmove->physents[ i ];
+		}
+		count++;
+	}
+	pmove->numphysent = count;
+	pmove->onground = onground;
+}
+
 void PM_Move ( struct playermove_s *ppmove, int server )
 {
 	assert( pm_shared_initialized );
 
 	pmove = ppmove;
 	
+	PM_IgnorePlayers();
 	PM_PlayerMove( ( server != 0 ) ? true : false );
 
 	if ( pmove->onground != -1 )

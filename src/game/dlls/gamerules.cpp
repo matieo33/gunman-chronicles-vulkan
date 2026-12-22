@@ -243,6 +243,9 @@ CGameRules *InstallGameRules( void )
 
 	if ( !gpGlobals->deathmatch )
 	{
+		if ( gpGlobals->coop && gpGlobals->maxClients > 1 )
+			return new CCoopRules;
+
 		// generic half-life
 		return new CHalfLifeRules;
 	}

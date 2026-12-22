@@ -27,7 +27,7 @@
 
 **Reference**: [The decompiled SDK](reference/DECOMPILATION.md): origin, contents, how it relates to `src/game`
 
-**Research** (nothing in these is implemented in the game): [Co-op campaign feasibility](research/COOP_FEASIBILITY.md) ·
+**Research** (studies, not descriptions of the game; co-op has [begun](architecture/GAME_SERVER.md#co-op)): [Co-op campaign feasibility](research/COOP_FEASIBILITY.md) ·
 [Texture remaster](research/TEXTURE_REMASTER.md)
 
 **Archive**: [Superseded material](archive/README.md)

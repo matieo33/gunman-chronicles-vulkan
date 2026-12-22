@@ -472,6 +472,13 @@ int EV_HLDM_CheckTracer( int idx, float *vecSrc, float *end, float *forward, flo
 	return tracer;
 }
 
+// Add the players that a shot can hit. In co-op, shots pass through the other players.
+static void EV_SetSolidTargets( int idx )
+{
+	if ( !gHUD.m_bCoop )
+		gEngfuncs.pEventAPI->EV_SetSolidPlayers( idx - 1 );
+}
+
 /*
 ================
 FireBullets
@@ -517,7 +524,7 @@ void EV_HLDM_FireBullets( int idx, float *forward, float *right, float *up, int 
 		gEngfuncs.pEventAPI->EV_PushPMStates();
 	
 		// Now add in all of the players.
-		gEngfuncs.pEventAPI->EV_SetSolidPlayers ( idx - 1 );	
+		EV_SetSolidTargets( idx );	
 
 		gEngfuncs.pEventAPI->EV_SetTraceHull( 2 );
 		gEngfuncs.pEventAPI->EV_PlayerTrace( vecSrc, vecEnd, PM_STUDIO_BOX, -1, &tr );
@@ -1577,7 +1584,7 @@ void EV_FireGauss( event_args_t *args )
 	gEngfuncs.pEventAPI->EV_PushPMStates();
 
 	// Now add in all of the players.
-	gEngfuncs.pEventAPI->EV_SetSolidPlayers ( idx - 1 );	
+	EV_SetSolidTargets( idx );	
 
 	gEngfuncs.pEventAPI->EV_SetTraceHull( 2 );
 
@@ -1700,7 +1707,7 @@ void EV_RustbitImpact( event_args_t *args )
 
 	gEngfuncs.pEventAPI->EV_SetUpPlayerPrediction( false, true );
 	gEngfuncs.pEventAPI->EV_PushPMStates();
-	gEngfuncs.pEventAPI->EV_SetSolidPlayers ( idx - 1 );	
+	EV_SetSolidTargets( idx );	
 	gEngfuncs.pEventAPI->EV_SetTraceHull( 2 );
 
 	origin = origin + forward * -10;
@@ -1753,7 +1760,7 @@ void EV_BallLightning( event_args_t *args )
 
 	gEngfuncs.pEventAPI->EV_SetUpPlayerPrediction( false, true );
 	gEngfuncs.pEventAPI->EV_PushPMStates();
-	gEngfuncs.pEventAPI->EV_SetSolidPlayers ( idx - 1 );	
+	EV_SetSolidTargets( idx );	
 	gEngfuncs.pEventAPI->EV_SetTraceHull( 2 );
 
 	origin = origin + forward * -10;
@@ -1829,7 +1836,7 @@ void EV_KataImpact( event_args_t *args )
 
 	gEngfuncs.pEventAPI->EV_SetUpPlayerPrediction( false, true );
 	gEngfuncs.pEventAPI->EV_PushPMStates();
-	gEngfuncs.pEventAPI->EV_SetSolidPlayers ( idx - 1 );	
+	EV_SetSolidTargets( idx );	
 	gEngfuncs.pEventAPI->EV_SetTraceHull( 2 );
 
 	origin = origin + forward * -10;
@@ -1896,7 +1903,7 @@ void EV_SniperShot( event_args_t *args )
 
 	gEngfuncs.pEventAPI->EV_SetUpPlayerPrediction( false, true );
 	gEngfuncs.pEventAPI->EV_PushPMStates();
-	gEngfuncs.pEventAPI->EV_SetSolidPlayers ( idx - 1 );	
+	EV_SetSolidTargets( idx );	
 	gEngfuncs.pEventAPI->EV_SetTraceHull( 2 );
 
 	gEngfuncs.pEventAPI->EV_PlayerTrace( vecSrc, vecDest, PM_STUDIO_BOX, -1, &tr );
@@ -1974,7 +1981,7 @@ void EV_ChargedImpact( event_args_t *args )
 
 	gEngfuncs.pEventAPI->EV_SetUpPlayerPrediction( false, true );
 	gEngfuncs.pEventAPI->EV_PushPMStates();
-	gEngfuncs.pEventAPI->EV_SetSolidPlayers ( idx - 1 );	
+	EV_SetSolidTargets( idx );	
 	gEngfuncs.pEventAPI->EV_SetTraceHull( 2 );
 
 	origin = origin + forward * -10;
@@ -2053,7 +2060,7 @@ void EV_RapidImpact( event_args_t *args )
 
 	gEngfuncs.pEventAPI->EV_SetUpPlayerPrediction( false, true );
 	gEngfuncs.pEventAPI->EV_PushPMStates();
-	gEngfuncs.pEventAPI->EV_SetSolidPlayers ( idx - 1 );	
+	EV_SetSolidTargets( idx );	
 	gEngfuncs.pEventAPI->EV_SetTraceHull( 2 );
 
 	origin = origin + forward * -10;
@@ -2114,7 +2121,7 @@ void EV_ChemicalSpray( event_args_t *args )
 
 	gEngfuncs.pEventAPI->EV_SetUpPlayerPrediction( false, true );
 	gEngfuncs.pEventAPI->EV_PushPMStates();
-	gEngfuncs.pEventAPI->EV_SetSolidPlayers ( idx - 1 );	
+	EV_SetSolidTargets( idx );	
 	gEngfuncs.pEventAPI->EV_SetTraceHull( 2 );
 
 	gEngfuncs.pEventAPI->EV_PlayerTrace( origin, velocity * 10, PM_STUDIO_BOX, -1, &tr );
@@ -2144,7 +2151,7 @@ void EV_ClusterExplosion( event_args_t *args )
 
 	gEngfuncs.pEventAPI->EV_SetUpPlayerPrediction( false, true );
 	gEngfuncs.pEventAPI->EV_PushPMStates();
-	gEngfuncs.pEventAPI->EV_SetSolidPlayers ( idx - 1 );	
+	EV_SetSolidTargets( idx );	
 	gEngfuncs.pEventAPI->EV_SetTraceHull( 2 );
 
 	gEngfuncs.pEventAPI->EV_PlayerTrace( origin, velocity * 10, PM_STUDIO_BOX, -1, &tr );
@@ -2248,7 +2255,7 @@ void EV_Lightning( event_args_t *args )
 
 	gEngfuncs.pEventAPI->EV_SetUpPlayerPrediction( false, true );
 	gEngfuncs.pEventAPI->EV_PushPMStates();
-	gEngfuncs.pEventAPI->EV_SetSolidPlayers ( idx - 1 );	
+	EV_SetSolidTargets( idx );	
 	gEngfuncs.pEventAPI->EV_SetTraceHull( 2 );
 
 	gEngfuncs.pEventAPI->EV_PlayerTrace( vecSrc, vecDest, PM_STUDIO_BOX, -1, &tr );
