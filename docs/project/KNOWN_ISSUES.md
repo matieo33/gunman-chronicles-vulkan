@@ -9,8 +9,7 @@
 | `vk/patch: Too many map target entities` | Logged 167 times in one run. A `ref_vk` limit; not investigated |
 | Vulkan renderer gaps | Custom skyboxes, gamma, screen rotation and others only log `NOT_IMPLEMENTED`. See [Vulkan status](../rendering/vk/OVERVIEW.md) |
 | Hidden video options | Overbright, detail textures, texture filtering, water ripples and VBO are OpenGL features and are hidden under Vulkan |
-| OpenGL limitations | Ray tracing scope and cost, raw labels on the graphics pages: [OpenGL renderer](../rendering/gl/OVERVIEW.md#limitations) |
-| Renderer menu choice does not stick | The launchers pass `-ref`, which wins over Video modes. Use the other launcher |
+| OpenGL limitations | Ray tracing scope and cost: [OpenGL renderer](../rendering/gl/OVERVIEW.md#limitations) |
 | First visit to a map is slower | The game builds its own node graph because the shipped 32-bit files cannot be read |
 | `/Zc:forScope-` is deprecated | MSVC warns (D9035) that a future version will remove it. The game source depends on it |
 | `printf` format mismatches | `src/game/dlls/nodes.cpp` lines 1276, 1885, 1890, 1895, 2008 (C4477, C4474), all in debug output |

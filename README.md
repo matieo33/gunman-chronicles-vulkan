@@ -9,6 +9,8 @@ Vulkan ray tracing starts but maps are black. Details: [overview](docs/project/O
 
 ## Two renderers
 
+`run\play.bat` starts the renderer chosen in the video menu. These start a particular one:
+
 | Renderer | Start with | Guide |
 |---|---|---|
 | **Vulkan** | `run\play_vulkan_raster.bat` | [docs/rendering/vk](docs/rendering/vk/OVERVIEW.md) |

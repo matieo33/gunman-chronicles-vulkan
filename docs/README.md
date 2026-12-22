@@ -8,7 +8,8 @@
 [Game server](architecture/GAME_SERVER.md) · [Game client](architecture/GAME_CLIENT.md) ·
 [Shared code](architecture/SHARED_CODE.md) · [UI](architecture/UI_INTEGRATION.md) · [Data flow](architecture/DATA_FLOW.md)
 
-**Rendering**: [Both renderers: differences and where to change code](rendering/OVERVIEW.md)
+**Rendering**: [Both renderers: differences and where to change code](rendering/OVERVIEW.md) · [Compatibility](rendering/COMPATIBILITY.md) ·
+[Changing renderer during a game](rendering/LIVE_SWITCHING.md)
 
 **OpenGL renderer**: [Overview and status](rendering/gl/OVERVIEW.md)
 

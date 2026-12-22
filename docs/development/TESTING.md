@@ -55,7 +55,7 @@ Do it once with `run\play_vulkan_raster.bat` and once with `run\play_opengl.bat`
 4. Save, load, die and reload, change level twice.
 5. Change the resolution and the window mode; the HUD stays in place.
 6. Maps that failed before: `city1a`, `rebar2a`, `rebar2b`, `west3a`, `rust7c` to `rust7d`.
-7. Quit. Check `run\engine_verbose.log` for `Error`, `staging exhausted`, `Invalid function pointer`.
+7. Quit. Check `run\logs\engine_verbose.log` for `Error`, `staging exhausted`, `Invalid function pointer`.
 
 ## Engine unit tests
 

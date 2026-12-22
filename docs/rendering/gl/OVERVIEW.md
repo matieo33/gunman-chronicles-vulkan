@@ -52,6 +52,5 @@ the ray tracing options started without errors. No play test.
 | Ray tracing cost | The 32-bit build fell from about 144 to 30 fps with everything on at full resolution. Not measured here |
 | Probe lighting can leak | Probes that sit inside walls |
 | First map with a ray tracing effect pauses briefly | The acceleration structure is built then |
-| Menu pages | `GameUI_OK` and `GameUI_VSync` show as raw names and the OK button crowds the first column |
 
 Debugging: `-dev 2` logs the GL version and extensions; `r_post 0` tells whether a fault is in post-processing.

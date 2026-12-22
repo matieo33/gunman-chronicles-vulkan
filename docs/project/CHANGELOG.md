@@ -3,6 +3,13 @@
 Work before 2026-12-21 (Git history starts that day) is summarised from the archived
 [PLAN.md](../archive/PLAN.md), which has the full reasoning for each fix.
 
+## 2026-12-22: menu text, logs folder, renderer restart
+
+- Menu labels no longer show raw names: staging installs the string file.
+- Engine logs and crash dumps go to `run/logs/`.
+- Changing renderer in Video modes restarts the game and returns there. New launcher `play.bat`.
+- Fixed: Vulkan was missing from the renderer list (the code tested a macro the build does not define).
+
 ## 2026-12-22: game inside the project folder
 
 - `stage.ps1` uses a copy of the game in `gamedata\` (ignored by Git) when no other game folder is set.

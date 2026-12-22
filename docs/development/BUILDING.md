@@ -71,6 +71,12 @@ The game folder is the one that contains `rewolf\liblist.gam`. `run\` is not one
 
 The launchers keep the full path, so stage again after moving the game or the project.
 
+### Files the retail game does not have
+
+Menu labels come from `src/compat/menu_strings_english.txt`, which staging copies. Subtitles (`subtitles.txt`), the 1920 wide HUD text
+scheme and fonts, the menu background camera (`scripts/menu_bgcam.txt`), tank models and `controls_modern.cfg` come from the 32-bit
+Remake and are not in this repository. Put them in the game folder's `rewolf` (for example `gamedata\rewolf`) to have them.
+
 ## Clean build
 
 Delete `build\` and `external\xash3d-fwgs\build\`. Never delete `run\`: it holds saves and settings.

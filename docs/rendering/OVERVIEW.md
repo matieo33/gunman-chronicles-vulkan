@@ -54,7 +54,10 @@ renderer and engine patches one at a time.
 
 ## Choosing a renderer
 
-Use the launcher. Each passes `-ref gl` or `-ref vk`, which overrides the renderer picked under Video modes in the menu.
+Pick it under Options > Video > Video modes. The game restarts and returns to that page. `play.bat` starts with the saved choice (OpenGL
+if nothing is saved). The other launchers force a renderer with `-ref` at each start.
+
+More: [compatibility](COMPATIBILITY.md), [changing renderer during a game](LIVE_SWITCHING.md).
 
 ## Why the code lives where it does
 

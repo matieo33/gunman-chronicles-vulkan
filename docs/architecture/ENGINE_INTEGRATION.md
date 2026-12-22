@@ -32,6 +32,8 @@ file (`dlls/hl.def`). Shared struct layouts are checked by `scripts/check_abi.py
 | `engine/06_engine_64bit_fixes` | Function names in saves, `-quietlog` |
 | `ui/04_mainui_modern` | Modern menu; graphics pages shown under OpenGL only |
 | `ui/07_freevgui_fixes` | freevgui load crash, image loading, seek results |
+| `engine/09_crash_dumps_to_logs` | Crash dumps go to `logs/` |
+| `ui/10_mainui_renderer_restart` | Video modes offers to restart when the renderer changes |
 | `renderer/vk/05_ref_vk_fixes` | Vulkan: loading screens, late-loaded models, view model depth range, raster flashlight, light pool, sky names, studio events, staging ring size and diagnostics, ring allocator fix |
 | `renderer/gl/08_ref_gl_effects` | OpenGL: post-processing, world lighting, compute ray tracing, decal and texture guards |
 
