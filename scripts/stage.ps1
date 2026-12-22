@@ -71,6 +71,34 @@ if ($intro) {
   Set-Content "$rw\media\StartupVids.txt" $intro -Encoding ASCII
 }
 
+# devmenu.cfg runs on every launch. The Remake's copy unbinds F2-F10, INS, HOME and END to clear old cheat keys and binds F1,
+# which threw away whatever the player had bound to those keys. Run a copy that changes no binds; F1 is bound on the first
+# launch only (controls_modern.cfg below) and can be changed in the Controls menu like any other key.
+$dev = Join-Path "$GameDir\rewolf" "devmenu.cfg"
+if (Test-Path -LiteralPath $dev) {
+  Set-Content "$rw\devmenu.cfg" (Get-Content -LiteralPath $dev | Where-Object { $_ -notmatch '^\s*(un)?bind\s' }) -Encoding ASCII
+}
+
+# List the debug menu on the Controls page, and keep its key when "Use defaults" is chosen there.
+$shell = Join-Path "$GameDir\rewolf" "gfx\shell"
+foreach ($list in @{ File = "kb_act.lst"; Line = "`"devmenu`"`t`t`t`t`"Debug menu`"" }, @{ File = "kb_def.lst"; Line = "`"F1`"`t`t`t`"devmenu`"" }) {
+  $src = Join-Path $shell $list.File
+  if (Test-Path -LiteralPath $src) {
+    New-Item -ItemType Directory -Force "$rw\gfx\shell" | Out-Null
+    Set-Content "$rw\gfx\shell\$($list.File)" (@(Get-Content -LiteralPath $src | Where-Object { $_ -notmatch 'devmenu' }) + $list.Line) -Encoding ASCII
+  }
+}
+
+# The soundtrack was on the game CD: maps ask for audio tracks 2 to 12 and the menu played track 12. Rips named "Track N.mp3" in
+# the game's media folder are used when present; without them the engine keeps its default playlist.
+if (Test-Path -LiteralPath (Join-Path $media "Track 12.mp3")) {
+  New-Item -ItemType Directory -Force "$rw\media" | Out-Null
+  $playlist = @("blank") + (2..12 | ForEach-Object { "`"Track $_.mp3`"" })
+  Set-Content "$rw\media\cdaudio.txt" $playlist -Encoding ASCII
+  Copy-Item -LiteralPath (Join-Path $media "Track 12.mp3") "$rw\media\gamestartup.mp3" -Force
+  Write-Host "CD soundtrack: playlist and menu music written to $rw\media"
+}
+
 # The Remake's controls_modern.cfg still contains the obsolete +attack2/-attack2 key setup. The original file is read-only and shared with
 # the Remake, so write a cleaned copy into the run folder (the engine reads $RunDir\rewolf before the read-only game folder).
 $ctl = Join-Path "$GameDir\rewolf" "controls_modern.cfg"
@@ -79,7 +107,7 @@ if (Test-Path -LiteralPath $ctl) {
     if ($l -match 'attack2' -and $l.TrimStart().StartsWith('//')) { continue }   # drop the comment about it
     $l -replace ';\s*[+-]attack2', ''
   }
-  Set-Content "$rw\controls_modern.cfg" $clean -Encoding ASCII
+  Set-Content "$rw\controls_modern.cfg" (@($clean) + 'bind "F1" "devmenu"') -Encoding ASCII
   if (Select-String -Path "$rw\controls_modern.cfg" -Pattern 'attack2' -Quiet) { throw "attack2 still present in cleaned controls_modern.cfg" }
   Write-Host "controls_modern.cfg: +attack2 removed (copy in $rw)"
 }
@@ -98,7 +126,7 @@ if (Test-Path "$rw\controls_modern.cfg") {
 # The launcher only replaces that ONE line of vk.cfg (everything else the engine saved there is kept).
 # First launch only: window size args and the modern key binds. Afterwards video/controls changes made in the menus are saved and kept.
 # -quietlog (engine patch): hides chatter/repeats in engine.log and the console; the full output goes to engine_verbose.log. Remove it from the bat for the raw log.
-# devmenu.cfg (F1-F10 test keys, give* aliases) is run on every launch because aliases are not saved.
+# devmenu.cfg (give* aliases for the F1 menu) is run on every launch because aliases are not saved.
 # $renderer is the ref_*.dll suffix. $rt is rt_force_disable and only means something to Vulkan.
 function New-Launcher([string]$renderer, [string]$title, [string]$rt) {
 $gameArg = $GameDir.Replace('%', '%%')
