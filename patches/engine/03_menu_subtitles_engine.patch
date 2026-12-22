@@ -417,12 +417,16 @@
  		Con_DrawVersion();
 --- a/engine/client/dll_int/cl_game.c
 +++ b/engine/client/dll_int/cl_game.c
-@@ -894,6 +894,10 @@
+@@ -894,6 +894,14 @@
  
  void CL_DrawHUD( int state )
  {
 +	// no HUD or crosshair on the menu background map
 +	if( cl.background && ( state == CL_ACTIVE || state == CL_PAUSED ))
++		return;
++
++	// nor behind the in-game menu, where the health and armour readouts showed through
++	if( UI_IsVisible() && ( state == CL_ACTIVE || state == CL_PAUSED ))
 +		return;
 +
  	if( state == CL_ACTIVE && !cl.video_prepped )
