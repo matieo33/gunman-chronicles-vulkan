@@ -10,10 +10,10 @@ Double-click in the project folder:
 |---|---|
 | `RUN_ME_bootstrap.bat` | First time: installs missing tools (asks for administrator rights), fetches, builds, stages |
 | `RUN_ME_rebuild_all.bat` | Engine + game DLLs + stage |
-| `RUN_ME_rebuild_engine.bat` | Engine, renderer, menu + stage |
+| `RUN_ME_rebuild_engine.bat` | Engine, both renderers, menu + stage |
 | `RUN_ME_rebuild_game.bat` | Game DLLs + stage |
 
-Then start `run\play_vulkan_raster.bat`.
+Then start `run\play_vulkan_raster.bat` or `run\play_opengl.bat`.
 
 > Staging a changed `gunman.dll` makes existing saves unusable. Copy `run\rewolf\save` first, or build without staging.
 

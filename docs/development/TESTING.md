@@ -27,10 +27,11 @@ There are **no automated gameplay or rendering tests**. A passing run does not m
 | `src/game/cl_dll` | `test.ps1`; HUD, resolution change, weapon switching |
 | `src/game/pm_shared` or a weapon file | Both rows above: this code is in both DLLs |
 | Headers in `src/game/{engine,common,pm_shared}` | The ABI check must pass; rebuild both DLLs |
+| `ref/gl` | `test.ps1`; one indoor and one outdoor map; also with `r_post 0` |
 | `ref/vk` | `test.ps1`; one indoor and one outdoor map in raster mode; also `-vkvalidate` |
 | Shaders | SPIR-V validation, then as above |
 | `3rdparty/mainui` | Every menu page, change and reload settings |
-| `engine/` | Start, new game, save and load, console, clean exit |
+| `engine/` | Under both renderers: start, new game, save and load, console, clean exit |
 | `scripts/`, CMake | Build from a clean clone; stage into a scratch folder with `-RunDir` |
 
 ## Smoke test without touching `run/`
@@ -42,11 +43,11 @@ Set-Content D:\Temp\gunman-smoke\rewolf\vk.cfg 'rt_force_disable "1"'
 
 Then, in that folder:
 `xash3d.exe -rodir "C:\MagiPacks\Gunman Chronicles" -game rewolf -ref vk -windowed -width 640 -height 480 -dev 2 -log -quietlog +map city1a`.
-The log must reach `Game started` and contain only messages listed in [known issues](../project/KNOWN_ISSUES.md#not-bugs).
+For OpenGL use `-ref gl`; `vk.cfg` does not matter. The log must reach `Game started` and contain only messages listed in [known issues](../project/KNOWN_ISSUES.md#not-bugs).
 
 ## Manual play test
 
-Use `run\play_vulkan_raster.bat`.
+Do it once with `run\play_vulkan_raster.bat` and once with `run\play_opengl.bat`.
 
 1. Menu appears with its background map; settings survive a restart.
 2. New game: HUD visible, weapon panel opens, text and subtitles readable (`sub_test`).

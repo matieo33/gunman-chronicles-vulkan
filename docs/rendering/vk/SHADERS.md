@@ -22,7 +22,7 @@ starting.
 1. Edit in `external/xash3d-fwgs/ref/vk/shaders`.
 2. `RUN_ME_rebuild_engine.bat`, or `scripts\build.ps1 -Target engine`.
 3. `scripts\test.ps1` validates every module with `spirv-val` for Vulkan 1.3. On 2026-12-21 all 30 were valid.
-4. Write the change into its patch: [Changing the engine](../architecture/ENGINE_INTEGRATION.md#changing-the-engine).
+4. Write the change into its patch: [Changing the engine](../../architecture/ENGINE_INTEGRATION.md#changing-the-engine).
 
 Ray tracing shaders can be reloaded without a restart: rebuild, copy `rt.meat` to `run/`, and enter `rt_debug_reload_pipelines` in the
 console. Raster shaders need a restart.

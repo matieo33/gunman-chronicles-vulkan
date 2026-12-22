@@ -1,4 +1,4 @@
-# Debugging the renderer
+# Debugging the Vulkan renderer
 
 Add options at the end of the launcher, for example `run\play_vulkan_raster.bat -vkdebug`.
 

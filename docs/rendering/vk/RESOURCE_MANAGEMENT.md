@@ -22,7 +22,7 @@ the ring. The second one then moved `tail` beyond the live data, so the ring bel
 with a tag newer than `head` is now ignored while the ring has not wrapped. If you see "exhausted" with little actually allocated,
 suspect the tags, not the size.
 
-The upstream unit test for this allocator passes with the fix; see [testing](../development/TESTING.md#engine-unit-tests).
+The upstream unit test for this allocator passes with the fix; see [testing](../../development/TESTING.md#engine-unit-tests).
 
 ## Adding a resource
 

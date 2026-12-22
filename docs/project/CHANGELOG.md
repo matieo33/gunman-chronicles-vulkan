@@ -3,6 +3,13 @@
 Work before 2026-12-21 (Git history starts that day) is summarised from the archived
 [PLAN.md](../archive/PLAN.md), which has the full reasoning for each fix.
 
+## 2026-12-22: OpenGL and Vulkan in one project
+
+- The OpenGL Remake's renderer effects and its two graphics menu pages are in this build. New launcher: `play_opengl.bat`.
+- Renderer patches are in `patches/renderer/gl` and `patches/renderer/vk`; `patches.py` enforces the split. Vulkan pages moved to
+  `docs/rendering/vk`.
+- Not brought over from the 32-bit Remake: glow lights (`r_glow_lights`, an engine feature) and the `pm_trace.c` log filter.
+
 ## 2026-12-22: branches renamed
 
 - `release` is now `vulkan` (the base game) and `main` is now `remake` (custom features, still the default). Older entries use the old names.

@@ -1,6 +1,6 @@
 # Instructions for AI agents
 
-Gunman Chronicles (2000) on a 64-bit Xash3D engine with a Vulkan renderer. Two halves: an upstream engine fetched at a pinned commit and
+Gunman Chronicles (2000) on a 64-bit Xash3D engine with two renderers, OpenGL and Vulkan. Two halves: an upstream engine fetched at a pinned commit and
 patched, and the game's own DLLs built from decompiled source. Windows x64, C/C++, MSVC.
 
 ## Where things are
@@ -12,7 +12,9 @@ patched, and the game's own DLLs built from decompiled source. Windows x64, C/C+
 | Server game code (weapons, monsters, saves) | `src/game/dlls` · [guide](docs/architecture/GAME_SERVER.md) |
 | Client code (HUD, input, prediction) | `src/game/cl_dll` · [guide](docs/architecture/GAME_CLIENT.md) |
 | Player movement, in both DLLs | `src/game/pm_shared` · [guide](docs/architecture/SHARED_CODE.md) |
-| Vulkan renderer | `external/xash3d-fwgs/ref/vk` · [guide](docs/rendering/OVERVIEW.md) |
+| Both renderers: differences, where code goes | [guide](docs/rendering/OVERVIEW.md) |
+| OpenGL renderer | `external/xash3d-fwgs/ref/gl` · `patches/renderer/gl` · [guide](docs/rendering/gl/OVERVIEW.md) |
+| Vulkan renderer | `external/xash3d-fwgs/ref/vk` · `patches/renderer/vk` · [guide](docs/rendering/vk/OVERVIEW.md) |
 | Engine, console, subtitles | `external/xash3d-fwgs/engine` · [guide](docs/architecture/ENGINE_INTEGRATION.md) |
 | Main menu | `external/xash3d-fwgs/3rdparty/mainui` · [guide](docs/architecture/UI_INTEGRATION.md) |
 | Why it is built this way | [docs/decisions](docs/decisions/README.md) |
@@ -33,7 +35,8 @@ patched, and the game's own DLLs built from decompiled source. Windows x64, C/C+
 7. **Do not push or add a licence unless the user asks.** The repository is public and has no licence ([details](docs/project/DEPENDENCIES.md)). Never commit game data
    or binaries.
 8. **Do not work around a failure** by disabling a target, removing a source file or loosening a check. Report it.
-9. Do not claim something works because it compiles. There are no automated gameplay or rendering tests; say what you did not test.
+9. **Keep the renderers apart.** `ref/gl` changes go in `patches/renderer/gl`, `ref/vk` changes in `patches/renderer/vk`; no other patch touches `ref/`.
+10. Do not claim something works because it compiles. There are no automated gameplay or rendering tests; say what you did not test.
 
 ## Commands
 

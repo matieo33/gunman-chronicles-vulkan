@@ -5,7 +5,7 @@ flowchart TD
   exe[xash3d.exe] --> eng[xash.dll engine]
   eng --> fs[filesystem_stdio.dll]
   eng --> menu[menu.dll main menu]
-  eng --> ref[ref_vk.dll Vulkan renderer]
+  eng --> ref[ref_gl.dll or ref_vk.dll renderer]
   eng <--> srv[gunman_amd64.dll game server]
   eng <--> cl[client_amd64.dll HUD, input, prediction]
   cl --- vgui[freevgui, linked in]
@@ -16,7 +16,8 @@ flowchart TD
 | Module | Built from | Build system |
 |---|---|---|
 | `xash3d.exe`, `xash.dll`, `filesystem_stdio.dll` | `external/xash3d-fwgs` + `patches/engine` | waf |
-| `ref_vk.dll`, `*.spv`, `rt.meat` | `external/xash3d-fwgs/ref/vk` + patches 05, 06 | waf, glslc |
+| `ref_gl.dll` | `external/xash3d-fwgs/ref/gl` + `patches/renderer/gl` | waf |
+| `ref_vk.dll`, `*.spv`, `rt.meat` | `external/xash3d-fwgs/ref/vk` + `patches/renderer/vk` | waf, glslc |
 | `menu.dll` | `external/xash3d-fwgs/3rdparty/mainui` + patch 04 | waf |
 | `gunman_amd64.dll` | `src/game/dlls`, `src/game/pm_shared` | CMake |
 | `client_amd64.dll` | `src/game/cl_dll`, eight weapon files from `dlls`, `pm_shared`, freevgui + patch 07 | CMake |

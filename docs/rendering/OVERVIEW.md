@@ -1,42 +1,62 @@
 # Rendering overview
 
-The renderer is `ref_vk`, a Vulkan 1.3 renderer for Xash3D written by w23 and contributors. This project uses it at a pinned commit
-and changes it with patch 05 and parts of patch 06. There is no separate project renderer.
+The game has two renderers. Each is a separate DLL that the engine loads at start; only one runs at a time.
 
-All source paths in `docs/rendering/` are relative to `external/xash3d-fwgs/ref/vk/`. The descriptions were made by reading the code
-at commit `c3c8dad5` on 2026-12-21.
-
-## Status
-
-| Feature | Status | Notes |
+| | OpenGL | Vulkan |
 |---|---|---|
-| Raster: world, models, sprites, beams, particles, decals, lightmaps, sky | Implemented | The recommended way to play |
-| 2D: HUD, menu, console, fonts | Implemented | Some calls log `NOT_IMPLEMENTED` without visible effect |
-| Raster flashlight | Implemented by patch 05 | One spotlight, no shadows, no surface normals. Play test result not recorded |
-| Loading screens that keep the last frame | Implemented by patch 05 | |
-| Hardware ray tracing | Experimental | Needs KHR ray tracing extensions. Black maps in Gunman: no `.rad` light files |
-| Ray traced denoising, reflections, spatial reconstruction | Experimental | Upstream, controlled by `rt_*` cvars |
-| Gamma, screen rotation and scale, custom skybox calls, `GL_UpdateTexture` | Not implemented | Functions exist and only log |
-| Choosing a GPU (`vk_device_target_id`) | Not implemented | The cvar exists, the selection code is disabled |
-| VSync off, HDR output | Not implemented | Present mode and image format are fixed |
-| Post-processing: bloom, FXAA, colour grading, SSAO | Planned | See the [roadmap](../project/ROADMAP.md) |
+| Module | `ref_gl.dll` | `ref_vk.dll` |
+| Launcher | `play_opengl.bat` | `play_vulkan_raster.bat`, `play_vulkan.bat` (ray tracing allowed) |
+| Source | `external/xash3d-fwgs/ref/gl` | `external/xash3d-fwgs/ref/vk` |
+| Project changes | [patches/renderer/gl](../../patches/renderer/gl) | [patches/renderer/vk](../../patches/renderer/vk) |
+| Guide | [gl/](gl/OVERVIEW.md) | [vk/](vk/OVERVIEW.md) |
+| Settings file in `run/rewolf` | `opengl.cfg` | `vk.cfg` |
+| Cvars of its own | `gl_*`, post-processing and lighting `r_*`, `r_rt_*`, `r_probe_gi*` | `vk_*`, `rt_*` |
 
-47 places call `PRINT_NOT_IMPLEMENTED`, 38 of them in `vk_rmain.c`.
+## Behaviour that differs
 
-## Where to look
+| | OpenGL | Vulkan |
+|---|---|---|
+| Post-processing (bloom, SSAO, FXAA, grading) | Yes, on by default | No |
+| World lighting (sun, light shafts, bounce, reflections) | Yes | No |
+| Flashlight | Cone of light (`r_flashlight`) | One spotlight, no shadows |
+| Ray tracing | Compute shaders, optional, static map geometry only, off by default | Hardware ray tracing; maps are black without `.rad` files |
+| Video menu | Also has "Graphics effects" and "Experimental" | Neither page; OpenGL-only options are hidden |
+| VSync | `gl_vsync`; switched on once at first start | Fixed, cannot be turned off |
 
-| Task | File |
-|---|---|
-| Engine calls into the renderer | `vk_rmain.c` (`GetRefAPI`, function table) |
-| Frame begin, submit, present | `vk_framectl.c` |
-| Scene and camera | `vk_scene.c` |
-| Draw commands, raster pipelines, UBO | `vk_render.c` |
-| World geometry and surfaces | `vk_brush.c`, `vk_lightmap.c` |
-| Models | `vk_studio.c`, `vk_studio_model.c` |
-| Sprites, beams, particles, triangle API | `vk_sprite.c`, `vk_beams.c`, `vk_rpart.c`, `vk_triapi.c` |
-| 2D | `vk_overlay.c` |
-| Textures, sky | `r_textures.c`, `vk_textures.c` |
-| Ray tracing | `vk_rtx.c`, `vk_ray_model.c`, `vk_light.c`, `rt_kusochki.c`, `vulkan/VRayAccel.c` |
-| Vulkan wrappers | `vulkan/V*.c` |
+Game logic, saves, HUD code, subtitles and the console are the same under both.
 
-"Kusochki" (Russian for "little pieces") are per-geometry records the ray tracing shaders read.
+## Where to add or change code
+
+| The change | Goes in | Patch folder |
+|---|---|---|
+| Only affects OpenGL drawing | `ref/gl` | `patches/renderer/gl/` |
+| Only affects Vulkan drawing or shaders | `ref/vk` | `patches/renderer/vk/` |
+| Should work under both | The engine (`engine/`) if it can be done there, otherwise once in each renderer | `patches/engine/` |
+| Menu entry | `3rdparty/mainui` | `patches/ui/` |
+
+Rules:
+
+1. A patch in `patches/renderer/<gl or vk>/` touches only `ref/<gl or vk>/`, and no other patch touches `ref/`. `patches.py` rejects a
+   patch that breaks this.
+2. Engine and menu code that serves one renderer only must check the loaded renderer (`r_refdll_loaded`, value `gl` or `vk`).
+3. Neither renderer includes code from the other. `ref/gl` and `ref/vk` share only upstream's `ref/` headers and the engine interface.
+4. A setting that both renderers should honour needs the same cvar name in both, because a renderer's cvars are removed when it unloads.
+5. Test under both renderers after any change outside `ref/`.
+
+A new patch for a renderer:
+
+```powershell
+python -I scripts\patches.py refresh external\xash3d-fwgs --new patches\renderer\gl\09_short_name.patch
+```
+
+`refresh` already puts edits to an owned file back into its patch. `--new` collects every unowned file into one patch, so create
+renderer and engine patches one at a time.
+
+## Choosing a renderer
+
+Use the launcher. Each passes `-ref gl` or `-ref vk`, which overrides the renderer picked under Video modes in the menu.
+
+## Why the code lives where it does
+
+`ref/gl` and `ref/vk` are upstream folders, so upstream updates stay easy to apply. The project adds the matching `patches/renderer/`
+and `docs/rendering/` folders with the same two names. See [decision 0005](../decisions/0005-one-project-two-renderers.md).

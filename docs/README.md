@@ -8,10 +8,14 @@
 [Game server](architecture/GAME_SERVER.md) · [Game client](architecture/GAME_CLIENT.md) ·
 [Shared code](architecture/SHARED_CODE.md) · [UI](architecture/UI_INTEGRATION.md) · [Data flow](architecture/DATA_FLOW.md)
 
-**Rendering**: [Overview and status](rendering/OVERVIEW.md) · [Vulkan architecture](rendering/VULKAN_ARCHITECTURE.md) ·
-[Device initialisation](rendering/DEVICE_INITIALIZATION.md) · [Swapchain](rendering/SWAPCHAIN.md) ·
-[Resources and memory](rendering/RESOURCE_MANAGEMENT.md) · [Pipelines and descriptors](rendering/PIPELINES_AND_DESCRIPTORS.md) ·
-[Shaders](rendering/SHADERS.md) · [Synchronisation](rendering/SYNCHRONIZATION.md) · [Debugging](rendering/DEBUGGING.md)
+**Rendering**: [Both renderers: differences and where to change code](rendering/OVERVIEW.md)
+
+**OpenGL renderer**: [Overview and status](rendering/gl/OVERVIEW.md)
+
+**Vulkan renderer**: [Overview and status](rendering/vk/OVERVIEW.md) · [Architecture](rendering/vk/VULKAN_ARCHITECTURE.md) ·
+[Device initialisation](rendering/vk/DEVICE_INITIALIZATION.md) · [Swapchain](rendering/vk/SWAPCHAIN.md) ·
+[Resources and memory](rendering/vk/RESOURCE_MANAGEMENT.md) · [Pipelines and descriptors](rendering/vk/PIPELINES_AND_DESCRIPTORS.md) ·
+[Shaders](rendering/vk/SHADERS.md) · [Synchronisation](rendering/vk/SYNCHRONIZATION.md) · [Debugging](rendering/vk/DEBUGGING.md)
 
 **Development**: [Building](development/BUILDING.md) · [Windows setup](development/WINDOWS_SETUP.md) ·
 [Linux](development/LINUX_SETUP.md) · [Testing](development/TESTING.md) · [Debugging](development/DEBUGGING.md) ·

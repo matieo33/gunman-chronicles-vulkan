@@ -1,10 +1,10 @@
 # User interface
 
-Four separate systems draw 2D. All of them end in the renderer's 2D path (`ref/vk/vk_overlay.c`).
+Four separate systems draw 2D. All of them end in the loaded renderer's 2D path (`ref/gl` or `ref/vk/vk_overlay.c`).
 
 | UI | Lives in | Notes |
 |---|---|---|
-| Main menu | `menu.dll`, `3rdparty/mainui` + patch 04 | Settings are engine cvars; new pages `GraphicsFx.cpp` and `GraphicsExperimental.cpp` compile but are not reachable, as they drive OpenGL-only cvars |
+| Main menu | `menu.dll`, `3rdparty/mainui` + patch 04 | Settings are engine cvars; the pages `GraphicsFx.cpp` and `GraphicsExperimental.cpp` drive OpenGL cvars and appear under Video only when `ref_gl` is loaded |
 | Menu background map | Engine, patch 03 | A real map running behind the menu, muted, with camera sway (`menu_bgsway`) |
 | HUD sprites | `client.dll`, `cl_dll/*.cpp` | Drawn in `HUD_Redraw` |
 | HUD panels (VGUI) | `client.dll`, `vgui_*.cpp` + freevgui | Ammo panel, metal frame, temperature, target ID |
@@ -19,6 +19,6 @@ Four separate systems draw 2D. All of them end in the renderer's 2D path (`ref/v
 
 ## Settings
 
-- Menu changes are saved in `run/rewolf/*.cfg` (`config.cfg`, `video.cfg`, `vk.cfg`).
+- Menu changes are saved in `run/rewolf/*.cfg` (`config.cfg`, `video.cfg`, `opengl.cfg`, `vk.cfg`).
 - The launcher applies window size and modern key binds on the first start only. Delete `run/rewolf/.first_run` to repeat that.
 - `controls_always.cfg` and `devmenu.cfg` run at every start, because the engine does not save aliases.

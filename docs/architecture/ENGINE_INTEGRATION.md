@@ -8,7 +8,7 @@
 | Server entities | One export per entity class (`LINK_ENTITY_TO_CLASS`) | n/a | `sv_game.c` | 440 uses across `dlls/` |
 | Client DLL | `Initialize`, `HUD_*`, `CL_*`, `CAM_*`, `IN_*` exports | 7 | `engine/client/dll_int/cl_game.c` | `cl_dll/cdll_int.cpp`, `entity.cpp`, `input.cpp`, `view.cpp`, `hl/hl_weapons.cpp` |
 | VGUI | `GetVGUISupportAPI` | 1 | client module probe | freevgui inside `client.dll` |
-| Renderer | `GetRefAPI` | 20 | `engine/client/dll_int/ref_common.c` | `ref/vk/vk_rmain.c:676` |
+| Renderer | `GetRefAPI` | 20 | `engine/client/dll_int/ref_common.c` | `ref/vk/vk_rmain.c:676`, `ref/gl/gl_opengl.c` |
 | Menu | menu API | n/a | `engine/client/dll_int/cl_gameui.c` | `3rdparty/mainui` |
 
 Paths without a prefix are in `external/xash3d-fwgs` for the engine and `src/game` for the game. The server exports use a `.def`
@@ -29,10 +29,13 @@ file (`dlls/hl.def`). Shared struct layouts are checked by `scripts/check_abi.py
 | `engine/01_tank_spawning` | `spawn_tank`, `spawn_block`, menu background camera on the server |
 | `engine/02_console_window` | Movable, resizable console: `con_window`, `con_winrect`, `con_winalpha`, `con_winreset`, `bgcam_save` |
 | `engine/03_menu_subtitles_engine` | `subtitles.c` (`sub_*`), background map behaviour, video mode and window state, sound de-duplication (`s_dedupe_ms`, `s_logstart`), `hud_reinit` |
-| `engine/05_ref_vk_fixes` | Renderer: loading screens, late-loaded models, view model depth range, raster flashlight, light pool, sky names, studio events |
-| `engine/06_engine_64bit_fixes` | Function names in saves, `-quietlog`, staging ring size and diagnostics, ring allocator fix |
-| `ui/04_mainui_modern` | Modern menu |
+| `engine/06_engine_64bit_fixes` | Function names in saves, `-quietlog` |
+| `ui/04_mainui_modern` | Modern menu; graphics pages shown under OpenGL only |
 | `ui/07_freevgui_fixes` | freevgui load crash, image loading, seek results |
+| `renderer/vk/05_ref_vk_fixes` | Vulkan: loading screens, late-loaded models, view model depth range, raster flashlight, light pool, sky names, studio events, staging ring size and diagnostics, ring allocator fix |
+| `renderer/gl/08_ref_gl_effects` | OpenGL: post-processing, world lighting, compute ray tracing, decal and texture guards |
+
+Renderer patches are kept apart; see [where to add code](../rendering/OVERVIEW.md#where-to-add-or-change-code).
 
 ## Changing the engine
 
