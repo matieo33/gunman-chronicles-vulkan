@@ -1,0 +1,18 @@
+[settings]
+# Temperature limits in degrees Celsius
+gpu_limit = 85
+hotspot_limit = 100
+cpu_limit = 80
+
+# yes or no
+use_gpu = yes
+# Should the CPU do AI work too? It always cuts and saves the pictures. Tested on this PC: one piece of AI work on one core
+# already takes the CPU above 80 C and adds less than 5% speed. Worth trying only with a stronger CPU cooler.
+use_cpu = no
+
+# What to convert, in this order
+world = yes
+models = yes
+skies = yes
+sprites = yes
+decals = yes
