@@ -127,7 +127,7 @@ void CHudZoom::Reset(void)
 
 	int def_fov = CVAR_GET_FLOAT( "default_fov" );
 	gHUD.m_iFOV = def_fov;
-	g_lastFOV = def_fov;
+	g_lastFOV = 0;	// "the default", so that a later change of default_fov applies
 	gHUD.m_flMouseSensitivity = 0;
 
 	m_flOffTime = 0;

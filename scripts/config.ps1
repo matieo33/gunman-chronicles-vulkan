@@ -10,9 +10,15 @@ $EngineCommit = "c3c8dad5dbc6e5942636ef1e25ba92fdd6a1b590"
 $SdlVersion   = "2.32.10"
 $SdlSha256    = "af347939395a58b365846aaea27391e69f9ec9d4dd650d6ac40802159b418a6e"
 
+# FFmpeg (LGPL shared build from BtbN/FFmpeg-Builds) for the intro videos. A month-end release, which that project keeps.
+$FfmpegRelease = "autobuild-2026-11-30-12-45"
+$FfmpegName    = "ffmpeg-n8.1.3-1018-g945159fc5b-win64-lgpl-shared-8.1"
+$FfmpegSha256  = "ee25bbe9f737686b2184ff119cada3f3db3371e73d9a5839c63feaee84537d4e"
+
 $Root      = Split-Path -Parent $PSScriptRoot
 $EngineDir = Join-Path $Root "external\xash3d-fwgs"
 $SdlDir    = Join-Path $Root "external\SDL2"
+$FfmpegDir = Join-Path $Root "external\ffmpeg"
 $BuildDir  = Join-Path $Root "build"
 $RunDir    = Join-Path $Root "run"
 

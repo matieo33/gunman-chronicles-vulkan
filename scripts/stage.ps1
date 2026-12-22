@@ -63,6 +63,14 @@ Copy-Item "$BuildDir\x64\bin\Release\client.dll" "$rw\cl_dlls\client_amd64.dll" 
 New-Item -ItemType Directory -Force "$rw\resource" | Out-Null
 Copy-Item "$Root\src\compat\menu_strings_english.txt" "$rw\resource\rewolf_english.txt" -Force
 
+# The intro videos, played by the engine through FFmpeg. The retail list names a valve.avi that Gunman does not ship.
+$media = Join-Path "$GameDir\rewolf" "media"
+$intro = @("sierra.avi", "rewolf.bik" | Where-Object { Test-Path -LiteralPath (Join-Path $media $_) } | ForEach-Object { "media/$_" })
+if ($intro) {
+  New-Item -ItemType Directory -Force "$rw\media" | Out-Null
+  Set-Content "$rw\media\StartupVids.txt" $intro -Encoding ASCII
+}
+
 # The Remake's controls_modern.cfg still contains the obsolete +attack2/-attack2 key setup. The original file is read-only and shared with
 # the Remake, so write a cleaned copy into the run folder (the engine reads $RunDir\rewolf before the read-only game folder).
 $ctl = Join-Path "$GameDir\rewolf" "controls_modern.cfg"
@@ -119,9 +127,9 @@ echo Game exited with code %RC%. See logs\\engine.log in this folder.
 pause
 "@
 }
-Set-Content "$RunDir\play.bat" (New-Launcher "" "Renderer chosen in the video menu" "1") -Encoding Oem
-Set-Content "$RunDir\play_opengl.bat" (New-Launcher "gl" "OpenGL" "1") -Encoding Oem
-Set-Content "$RunDir\play_vulkan.bat" (New-Launcher "vk" "Vulkan, ray tracing ON if the GPU supports it" "0") -Encoding Oem
+Set-Content "$RunDir\play.bat" (New-Launcher "" "Renderer chosen in the video menu" "0") -Encoding Oem
+Set-Content "$RunDir\play_opengl.bat" (New-Launcher "gl" "OpenGL" "0") -Encoding Oem
+Set-Content "$RunDir\play_vulkan.bat" (New-Launcher "vk" "Vulkan, ray tracing available in the video menu" "0") -Encoding Oem
 # Raster (non-ray-traced): RT needs per-map .rad light files that Gunman lacks ("The map will be completely black").
 Set-Content "$RunDir\play_vulkan_raster.bat" (New-Launcher "vk" "Vulkan, plain raster (ray tracing force-disabled)" "1") -Encoding Oem
 Write-Host "Staged $RunDir  (game data: $GameDir read-only)"

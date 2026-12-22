@@ -1,6 +1,148 @@
 --- a/ref/vk/r_textures.c
 +++ b/ref/vk/r_textures.c
-@@ -900,6 +900,23 @@
+@@ -2,6 +2,7 @@
+ #include "vk_textures.h"
+ 
+ #include "vk_common.h"
++#include "vk_core.h" // vk_core.pool
+ #include "vk_const.h"
+ #include "vk_mapents.h" // wadlist
+ #include "vk_logs.h"
+@@ -212,19 +213,19 @@
+ 	// white texture
+ 	pic = Common_FakeImage( 4, 4, 1, IMAGE_HAS_COLOR );
+ 	for( x = 0; x < 16; x++ )
+-		buffer[x] = 0xFFFFFFFF;
++		PTR_CAST(uint, pic->buffer)[x] = 0xFFFFFFFF;
+ 	tglob.whiteTexture = R_TextureUploadFromBufferNew( REF_WHITE_TEXTURE, pic, TF_COLORMAP );
+ 
+ 	// gray texture
+ 	pic = Common_FakeImage( 4, 4, 1, IMAGE_HAS_COLOR );
+ 	for( x = 0; x < 16; x++ )
+-		buffer[x] = 0xFF7F7F7F;
++		PTR_CAST(uint, pic->buffer)[x] = 0xFF7F7F7F;
+ 	tglob.grayTexture = R_TextureUploadFromBufferNew( REF_GRAY_TEXTURE, pic, TF_COLORMAP );
+ 
+ 	// black texture
+ 	pic = Common_FakeImage( 4, 4, 1, IMAGE_HAS_COLOR );
+ 	for( x = 0; x < 16; x++ )
+-		buffer[x] = 0xFF000000;
++		PTR_CAST(uint, pic->buffer)[x] = 0xFF000000;
+ 	tglob.blackTexture = R_TextureUploadFromBufferNew( REF_BLACK_TEXTURE, pic, TF_COLORMAP );
+ 
+ 	// cinematic dummy
+@@ -257,6 +258,13 @@
+ 
+ 	if (tglob.defaultTexture > 0)
+ 		R_TextureFree( tglob.defaultTexture );
++}
++
++static void freeSource( vk_texture_t *tex )
++{
++	if( tex->source )
++		Mem_Free( tex->source );
++	tex->source = NULL;
+ }
+ 
+ static void ProcessImage( vk_texture_t *tex, rgbdata_t *pic )
+@@ -311,6 +319,15 @@
+ 
+ 		// processing image before uploading (force to rgba, make luma etc)
+ 		if( pic->buffer ) gEngine.Image_Process( &pic, 0, 0, img_flags, emboss_scale );
++
++		// water keeps its pixels for the ripple effect (copied before mipmaps are built in place)
++		if( FBitSet( tex->flags, TF_KEEP_SOURCE ) && FBitSet( tex->flags, TF_EXPAND_SOURCE ) && pic->buffer && pic->type == PF_RGBA_32 )
++		{
++			const size_t size = (size_t)pic->width * pic->height * 4;
++			freeSource( tex );
++			tex->source = Mem_Malloc( vk_core.pool, size );
++			memcpy( tex->source, pic->buffer, size );
++		}
+ 
+ 		if( FBitSet( tex->flags, TF_LUMINANCE ))
+ 			ClearBits( pic->flags, IMAGE_HAS_COLOR );
+@@ -593,6 +610,7 @@
+ 		gEngine.FS_FreeImage( tex->original );
+ 	*/
+ 
++	freeSource( tex );
+ 	R_VkTextureDestroy( texnum, tex );
+ 	tex->refcount = 0;
+ 	tex->ref_interface_visible = false;
+@@ -721,6 +739,37 @@
+ 	return insert.index;
+ }
+ 
++// GL_UpdateTexture of the ref interface: new pixels, possibly a new size, for an existing texture (video frames)
++void R_TextureUpdate( int texnum, int cols, int rows, int width, int height, const byte *buffer, pixformat_t fmt ) {
++	vk_texture_t *const tex = R_TextureGetByIndex( texnum );
++	if( !tex || !buffer || cols <= 0 || rows <= 0 )
++		return;
++
++	if( fmt != PF_RGBA_32 && fmt != PF_BGRA_32 ) {
++		ERR("%s: unsupported pixel format %d", __FUNCTION__, fmt);
++		return;
++	}
++
++	// the previous frame has not been sent to the GPU yet: skip this one
++	if( tex->vk.image.image != VK_NULL_HANDLE && tex->vk.image.upload_slot >= 0 )
++		return;
++
++	rgbdata_t pic = {
++		.width = cols, .height = rows, .depth = 1,
++		.type = fmt,
++		.size = (size_t)cols * rows * 4,
++		.buffer = (byte*)buffer,
++		.numMips = 1,
++	};
++
++	// a new size replaces the image and its descriptor, which frames on the GPU may still be reading
++	if( tex->vk.image.image != VK_NULL_HANDLE && ((int)tex->vk.image.width != cols || (int)tex->vk.image.height != rows) )
++		XVK_CHECK(vkDeviceWaitIdle(vk_core.device));
++
++	SetBits( tex->flags, TF_NOMIPMAP );
++	R_VkTextureUpload( texnum, tex, &pic, kColorspaceGamma );
++}
++
+ static void skyboxParseInfo( const char *name ) {
+ 	// Start with default info
+ 	g_textures.skybox.info = (r_skybox_info_t) {
+@@ -890,16 +939,53 @@
+ 	tglob.fCustomSkybox = is_custom;
+ }
+ 
++// R_SetupSky of the ref interface: the engine has loaded the six faces of the sky the game asked for. We keep the sky
++// as one cubemap, so take its name from the first face ("gfx/env/<name>[_]rt.<ext>") and load that.
+ void R_TextureSetupCustomSky( int *skyboxTextures ) {
+-	PRINT_NOT_IMPLEMENTED();
+-//void R_TextureSetupCustomSky( const char *skyboxname ) {
+-	//const qboolean is_custom = true;
+-	//const qboolean force_reload = false;
+-	//skyboxSetup(skyboxname, is_custom, force_reload);
++	if( !skyboxTextures )
++		return; // "unload": always followed by the new sky, or by the next map's
++
++	const vk_texture_t *const face = R_TextureGetByIndex( skyboxTextures[0] );
++	if( !face )
++		return;
++
++	const char *const prefix = "gfx/env/";
++	const char *name = TEX_NAME(face);
++	if( Q_strnicmp( name, prefix, Q_strlen( prefix )))
++		return;
++
++	char basename[64];
++	Q_strncpy( basename, name + Q_strlen( prefix ), sizeof( basename ));
++	COM_StripExtension( basename );
++	const int len = Q_strlen( basename );
++	if( len <= 2 )
++		return;
++	basename[len - 2] = '\0'; // "rt"
++
++	// the old cubemap may still be in use by a frame on the GPU
++	XVK_CHECK(vkDeviceWaitIdle(vk_core.device));
++	skyboxSetup( basename, true, false );
+ }
  
  void R_TextureSetupSky( const char *skyboxname, qboolean force_reload ) {
  	const qboolean is_custom = false;
@@ -26,7 +168,7 @@
  
 --- a/ref/vk/shaders/brush.frag
 +++ b/ref/vk/shaders/brush.frag
-@@ -1,6 +1,15 @@
+@@ -1,6 +1,17 @@
  #version 450
  
  layout (constant_id = 0) const float alpha_test_threshold = 0.;
@@ -38,11 +180,13 @@
 +	vec4 flash_pos;   // xyz, w = range
 +	vec4 flash_dir;   // xyz, w = cos(outer cone)
 +	vec4 flash_color; // rgb, w = cos(inner cone)
++	vec4 fog_color;   // rgb, w = density
++	vec4 fog_mode;    // x = 1 for lightmapped surfaces
 +} ubo;
  
  layout(set=1,binding=0) uniform sampler2D sTexture0;
  layout(set=2,binding=0) uniform sampler2D sLightmap;
-@@ -8,6 +17,7 @@
+@@ -8,6 +19,7 @@
  layout(location=0) in vec2 vTexture0;
  layout(location=1) in vec2 vLightmapUV;
  layout(location=2) in vec4 vColor;
@@ -50,7 +194,7 @@
  
  layout(location=0) out vec4 outColor;
  
-@@ -18,6 +28,18 @@
+@@ -18,6 +30,31 @@
  	if (baseColor.a < alpha_test_threshold)
  		discard;
  
@@ -69,6 +213,19 @@
 +	}
 +
  	outColor = vec4(lightmap * baseColor.rgb, baseColor.a);
++
++	// Underwater fog, exponential in view depth like GL_EXP
++	if (ubo.fog_color.w > 0.) {
++		const float f = clamp(exp(-ubo.fog_color.w / gl_FragCoord.w), 0., 1.);
++		if (ubo.fog_mode.x > 0.) {
++			// OpenGL fogs the texture pass and the lightmap pass separately
++			const vec3 tex = mix(ubo.fog_color.rgb, baseColor.rgb * 0.75, f);
++			const vec3 light = mix(ubo.fog_color.rgb, lightmap * (4. / 3.), f);
++			outColor.rgb = tex * light;
++		} else {
++			outColor.rgb = mix(ubo.fog_color.rgb, outColor.rgb, f);
++		}
++	}
  }
 --- a/ref/vk/shaders/brush.vert
 +++ b/ref/vk/shaders/brush.vert
@@ -119,12 +276,23 @@
  // Allocates a new aligned region and returns offset to it (AllocFailed if allocation failed)
 --- a/ref/vk/vk_framectl.c
 +++ b/ref/vk/vk_framectl.c
-@@ -109,17 +109,17 @@
+@@ -1,6 +1,7 @@
+ #include "vk_framectl.h"
+ 
+ #include "vk_overlay.h"
++#include "vk_post.h"
+ #include "vk_scene.h"
+ #include "vk_render.h"
+ #include "vk_cvar.h"
+@@ -109,28 +110,31 @@
  	VK_FORMAT_UNDEFINED
  };
  
 -static VkRenderPass createRenderPass( VkFormat depth_format, qboolean ray_tracing ) {
-+static VkRenderPass createRenderPass( VkFormat depth_format, qboolean ray_tracing, qboolean keep_presented ) {
++static VkFormat g_depth_format;
++
++// offscreen: the 3D scene for post-processing. Compatible with the window pass, but keeps colour and depth for sampling
++static VkRenderPass createRenderPass( VkFormat depth_format, qboolean ray_tracing, qboolean keep_presented, qboolean offscreen ) {
  	VkRenderPass render_pass;
  
  	const VkAttachmentDescription attachments[] = {{
@@ -136,11 +304,40 @@
  		.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
  		.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
 -		.initialLayout = ray_tracing ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
+-		.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
 +		.initialLayout = ray_tracing ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : (keep_presented ? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR : VK_IMAGE_LAYOUT_UNDEFINED),
- 		.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
++		.finalLayout = offscreen ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
  	}, {
  		// Depth
-@@ -253,6 +253,12 @@
+ 		.format = depth_format,
+ 		.samples = VK_SAMPLE_COUNT_1_BIT,
+ 		.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+-		.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
++		.storeOp = offscreen ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE,
+ 		.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+ 		.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+ 		.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+-		.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
++		.finalLayout = offscreen ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+ 	}};
+ 
+ 	const VkAttachmentReference color_attachment = {
+@@ -200,6 +204,14 @@
+ 	return render_pass;
+ }
+ 
++VkRenderPass VK_FrameCtlCreateScenePass( void ) {
++	return createRenderPass(g_depth_format, false, false, true);
++}
++
++VkFormat VK_FrameCtlDepthFormat( void ) {
++	return g_depth_format;
++}
++
+ static void waitForFrameFence( void ) {
+ 
+ 	// TODO: wait for small amount of time (~1-10ms?), calling gEngine.CL_ExtraUpdate() each time we wake up
+@@ -253,6 +265,12 @@
  }
  */
  
@@ -153,7 +350,7 @@
  void R_BeginFrame( qboolean clearScene ) {
  	if (g_frame.current.phase == Phase_FrameBegan) {
  		WARN("R_BeginFrame() called without finishing the previous frame");
-@@ -311,12 +317,15 @@
+@@ -311,12 +329,15 @@
  	// Mind the frame & resolution, though
  	VK_RenderBegin( vk_frame.rtx_enabled );
  
@@ -169,10 +366,17 @@
  	ASSERT(g_frame.current.phase == Phase_FrameBegan || g_frame.current.phase == Phase_FrameRendered);
  	APROF_SCOPE_BEGIN(render_frame);
  	VK_SceneRender( rvp );
-@@ -347,8 +356,26 @@
+@@ -347,8 +368,33 @@
  		});
  	}
  
++	const qboolean post = draw && !vk_frame.rtx_enabled && s_scene_rendered
++		&& R_VkPostBeginScene( cmdbuf, frame_width, frame_height );
++	if (post) {
++		VK_RenderEnd( combuf, draw, frame_width, frame_height, g_frame.current.index );
++		R_VkPostProcess( cmdbuf, g_frame.current.index );
++	}
++
 +	qboolean keep_image = false;
  	if (draw) {
 -		{
@@ -197,7 +401,7 @@
  			Barrier barrier = barrierMake(VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT);
  			barrierAddImage(&barrier, (r_vkcombuf_barrier_image_t) {
  				.image = &g_frame.current.framebuffer.image,
-@@ -360,12 +387,12 @@
+@@ -360,12 +406,12 @@
  
  		const VkClearValue clear_value[] = {
  			// *_UNORM is float
@@ -212,20 +416,36 @@
  			.renderArea.extent.width = frame_width,
  			.renderArea.extent.height = frame_height,
  			.clearValueCount = ARRAYSIZE(clear_value),
-@@ -518,9 +545,10 @@
+@@ -388,7 +434,9 @@
+ 		}
+ 	}
+ 
+-	if (!vk_frame.rtx_enabled)
++	if (post)
++		R_VkPostComposite( cmdbuf, g_frame.current.index );
++	else if (!vk_frame.rtx_enabled)
+ 		VK_RenderEnd( combuf, draw,
+ 			frame_width, frame_height,
+ 			g_frame.current.index
+@@ -518,9 +566,11 @@
  	const VkFormat depth_format = findSupportedImageFormat(depth_formats, VK_IMAGE_TILING_OPTIMAL, VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT);
  
  	// FIXME move this out to renderers
 -	vk_frame.render_pass.raster = createRenderPass(depth_format, false);
-+	vk_frame.render_pass.raster = createRenderPass(depth_format, false, false);
-+	vk_frame.render_pass.raster_keep = createRenderPass(depth_format, false, true);
++	g_depth_format = depth_format;
++	vk_frame.render_pass.raster = createRenderPass(depth_format, false, false, false);
++	vk_frame.render_pass.raster_keep = createRenderPass(depth_format, false, true, false);
  	if (vk_core.rtx)
 -		vk_frame.render_pass.after_ray_tracing = createRenderPass(depth_format, true);
-+		vk_frame.render_pass.after_ray_tracing = createRenderPass(depth_format, true, false);
++		vk_frame.render_pass.after_ray_tracing = createRenderPass(depth_format, true, false, false);
  
  	if (!R_VkSwapchainInit(vk_frame.render_pass.raster, depth_format))
  		return false;
-@@ -570,6 +598,7 @@
+@@ -567,9 +617,11 @@
+ 		R_VkFenceDestroy(frame->fence_done);
+ 	}
+ 
++	R_VkPostShutdown();
  	R_VkSwapchainShutdown();
  
  	vkDestroyRenderPass(vk_core.device, vk_frame.render_pass.raster, NULL);
@@ -233,6 +453,19 @@
  	if (vk_core.rtx)
  		vkDestroyRenderPass(vk_core.device, vk_frame.render_pass.after_ray_tracing, NULL);
  }
+@@ -788,9 +840,10 @@
+ 		}
+ 		break;
+ 	case VID_MINISHOT:
++		// the same size as ref_gl writes, so save thumbnails look alike whichever renderer made them
+ 		flags |= IMAGE_RESAMPLE;
+-		height = 200;
+-		width = 320;
++		height = 360;
++		width = Q_rint( height * ((double)r_shot->width / r_shot->height ));
+ 		break;
+ 	case VID_MAPSHOT:
+ 		flags |= IMAGE_RESAMPLE|IMAGE_QUANTIZE;	// GoldSrc request overviews in 8-bit format
 --- a/ref/vk/vk_framectl.h
 +++ b/ref/vk/vk_framectl.h
 @@ -19,6 +19,9 @@
@@ -245,9 +478,26 @@
  	} render_pass;
  
  	qboolean rtx_enabled;
+@@ -29,6 +32,10 @@
+ qboolean VK_FrameCtlInit( void );
+ void VK_FrameCtlShutdown( void );
+ 
++// render pass and depth format of the offscreen scene used by vk_post.c
++VkRenderPass VK_FrameCtlCreateScenePass( void );
++VkFormat VK_FrameCtlDepthFormat( void );
++
+ void R_BeginFrame( qboolean clearScene );
+ void VK_RenderFrame( const struct ref_viewpass_s *rvp );
+ void R_EndFrame( void );
 --- a/ref/vk/vk_light.c
 +++ b/ref/vk/vk_light.c
-@@ -11,6 +11,7 @@
+@@ -1,4 +1,5 @@
+ #include "vk_light.h"
++#include "vk_cvar.h"
+ #include "vulkan/VBuffer.h"
+ #include "vk_mapents.h"
+ #include "r_textures.h"
+@@ -11,6 +12,7 @@
  #include "r_speeds.h"
  #include "vk_logs.h"
  #include "vk_framectl.h"
@@ -255,7 +505,7 @@
  #include "vulkan/VResource.h"
  
  #include "mod_local.h"
-@@ -942,6 +943,16 @@
+@@ -942,6 +944,16 @@
  		le.dir[0], le.dir[1], le.dir[2]);
  	*/
  
@@ -272,9 +522,42 @@
  	const float solid_angle_unused = 0.;
  	addSpotLight(&le, radius, 0, solid_angle_unused, hack_attenuation, false);
  }
-@@ -1018,7 +1029,9 @@
+@@ -1017,8 +1029,42 @@
+ 	APROF_SCOPE_END(static_lights);
  }
  
++// The game ships no .rad files (the list of textures that give off light, only needed by the map compiler), so
++// guess from the names: Gunman's lamp panels are called "light..." or "...lamp...". A .rad entry wins.
++static void addLampTextures( const model_t *map ) {
++	const float strength = 20.f * bound( 0.f, rt_lamps->value, 8.f ); // 20 = a .rad intensity of 200
++	if (strength <= 0.f)
++		return;
++
++	for (int i = 0; i < map->numtextures; ++i) {
++		const texture_t *const tex = map->textures[i];
++		if (!tex || tex->gl_texturenum <= 0 || tex->gl_texturenum >= MAX_TEXTURES)
++			continue;
++
++		if (!Q_stristr(tex->name, "light") && !Q_stristr(tex->name, "lamp"))
++			continue;
++
++		vk_emissive_texture_t *const etex = g_lights_.map.emissive_textures + tex->gl_texturenum;
++		if (etex->set)
++			continue;
++
++		vec3_t color = { 1.f, .92f, .8f };
++		if (Q_stristr(tex->name, "red") || Q_stristr(tex->name, "lightrd"))
++			VectorSet(color, 1.f, .2f, .1f);
++		else if (Q_stristr(tex->name, "blu"))
++			VectorSet(color, .35f, .55f, 1.f);
++		else if (Q_stristr(tex->name, "yel"))
++			VectorSet(color, 1.f, .8f, .3f);
++
++		VectorScale(color, strength, etex->emissive);
++		etex->set = true;
++	}
++}
++
  void RT_LightsLoadBegin( const struct model_s *map ) {
 -	// Load RAD data based on map name
 +	// Load RAD data based on map name. Without ray tracing (no RT hardware or rt_force_disable) none of the RT light
@@ -283,7 +566,20 @@
  	{
  		int name_len = Q_strlen(map->name);
  
-@@ -1047,7 +1060,8 @@
+@@ -1028,9 +1074,9 @@
+ 
+ 		memset(g_lights_.map.emissive_textures, 0, sizeof(g_lights_.map.emissive_textures));
+ 		const qboolean loaded = loadRadData( map, "maps/lights.rad" ) | loadRadData( map, "%.*s.rad", name_len, map->name );
+-		if (!loaded) {
+-			ERR("No RAD files loaded. The map will be completely black");
+-		}
++		if (!loaded)
++			DEBUG("No RAD files for this map, lit textures come from their names");
++		addLampTextures( map );
+ 	}
+ 
+ 	// Clear static lights counts
+@@ -1047,7 +1093,8 @@
  		}
  	}
  
@@ -293,7 +589,7 @@
  }
  
  void RT_LightsLoadEnd( void ) {
-@@ -1498,6 +1512,12 @@
+@@ -1498,6 +1545,12 @@
  
  static void lightsProduce(struct Producer* p, struct vk_combuf_s *combuf, const FrameContext *ctx) {
  	ASSERT(p->frame_sequence_tag != ctx->frame_sequence);
@@ -321,7 +617,22 @@
  	unsigned expected_fields = 0;
 --- a/ref/vk/vk_render.c
 +++ b/ref/vk/vk_render.c
-@@ -40,7 +40,28 @@
+@@ -1,3 +1,6 @@
++#include "vk_fog.h"
++#include "vk_common.h"
++#include "pmove.h" // movevars_t
+ #include "vk_render.h"
+ 
+ #include "vk_core.h"
+@@ -19,6 +22,7 @@
+ #include "r_speeds.h"
+ #include "camera.h"
+ #include "r_decals.h"
++#include "vk_post.h"
+ 
+ #include "eiface.h"
+ #include "xash3d_mathlib.h"
+@@ -40,7 +44,30 @@
  typedef struct {
  	matrix4x4 mvp;
  	vec4_t color;
@@ -330,6 +641,8 @@
 +	vec4_t flash_pos;   // xyz, w = range
 +	vec4_t flash_dir;   // xyz, w = cos(outer cone)
 +	vec4_t flash_color; // rgb, w = cos(inner cone); rgb == 0 means off
++	vec4_t fog_color;   // rgb, w = density; w == 0 means off
++	vec4_t fog_mode;    // x = 1 for lightmapped surfaces
  } uniform_data_t;
 +
 +static struct {
@@ -350,7 +663,25 @@
  
  typedef struct {
  	matrix4x4 mvp;
-@@ -371,12 +392,14 @@
+@@ -48,6 +75,8 @@
+ 	matrix4x4 inv_view;
+ 	vec2_t resolution;
+ 	float pad_[2];
++	vec4_t fog_color;   // rgb, w = density; w == 0 means off
++	vec4_t fog_forward; // xyz = view direction, w = half size of the sky box
+ } sky_uniform_data_t;
+ 
+ enum {
+@@ -172,7 +201,7 @@
+ 
+ 		.depthTestEnable = VK_TRUE,
+ 		.depthWriteEnable = VK_TRUE,
+-		.depthCompareOp = VK_COMPARE_OP_LESS,
++		.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL, // the sky is drawn at the far plane
+ 
+ 		.blendEnable = VK_FALSE,
+ 
+@@ -371,12 +400,14 @@
  	DrawLabelEnd,
  	DrawDraw,
  	DrawSky,
@@ -365,7 +696,7 @@
  		render_draw_t draw;
  		render_draw_sky_t draw_sky;
  	};
-@@ -574,6 +597,18 @@
+@@ -574,6 +605,18 @@
  	draw_command->type = DrawDraw;
  }
  
@@ -384,7 +715,16 @@
  static void drawCmdPushDrawSky( const render_draw_sky_t *draw_sky )
  {
  	draw_command_t *draw_command;
-@@ -653,6 +688,13 @@
+@@ -635,6 +678,8 @@
+ 		vkCmdBindIndexBuffer(cmdbuf, geom->buffer, 0, VK_INDEX_TYPE_UINT16);
+ 	}
+ 
++	float depth_min = 0.f, depth_max = 1.f;
++
+ 	for (int i = 0; i < g_render_state.num_draw_commands; ++i) {
+ 		const draw_command_t *const draw = g_render_state.draw_commands + i;
+ 
+@@ -653,6 +698,15 @@
  				vkCmdEndDebugUtilsLabelEXT(cmdbuf);
  				continue;
  
@@ -392,13 +732,42 @@
 +			{
 +				const VkViewport viewport = {0.f, 0.f, (float)width, (float)height, draw->depth_range.min_depth, draw->depth_range.max_depth};
 +				vkCmdSetViewport(cmdbuf, 0, 1, &viewport);
++				depth_min = draw->depth_range.min_depth;
++				depth_max = draw->depth_range.max_depth;
 +				continue;
 +			}
 +
  			case DrawSky:
  			{
  				const render_draw_sky_t *draw_sky = &draw->draw_sky;
-@@ -844,6 +886,10 @@
+@@ -671,6 +725,12 @@
+ 
+ 						sky_ubo->resolution[0] = width;
+ 						sky_ubo->resolution[1] = height;
++
++						// OpenGL fogs the sky box at half density
++						R_VkFogGet(false, sky_ubo->fog_color);
++						sky_ubo->fog_color[3] *= 0.5f;
++						VectorCopy(g_camera.vforward, sky_ubo->fog_forward);
++						sky_ubo->fog_forward[3] = Q_max(256.f, globals.movevars ? globals.movevars->zmax * 1.73f : 0.f) / 1.732f; // as camera.c
+ 
+ 						// TODO DRY, this is copypasted from vk_rtx.c
+ 						matrix4x4 proj_inv, view_inv;
+@@ -699,7 +759,13 @@
+ 				}
+ 
+ 				ASSERT(draw_sky->index_offset >= 0);
++				// push the sky to the far plane so post-processing can tell sky from geometry
++				const VkViewport far_plane = {0.f, 0.f, (float)width, (float)height, 1.f, 1.f};
++				vkCmdSetViewport(cmdbuf, 0, 1, &far_plane);
+ 				vkCmdDrawIndexed(cmdbuf, draw_sky->element_count, 1, draw_sky->index_offset, draw_sky->vertex_offset, 0);
++				const VkViewport restore = {0.f, 0.f, (float)width, (float)height, depth_min, depth_max};
++				vkCmdSetViewport(cmdbuf, 0, 1, &restore);
++				R_VkPostSkySeen();
+ 
+ 				// Reset current draw state
+ 				cur.texture = -1;
+@@ -844,12 +910,23 @@
  	// TODO get rid of this dirty ubo thing
  	uboComputeAndSetMVPFromModel( *args.transform );
  	Vector4Copy(*args.color, g_render_state.dirty_uniform_data.color);
@@ -409,6 +778,19 @@
  	if( args.lightmap > 0 )
  	{
  		// Match the GL multipass overbright blending path.
+ 		VectorScale( g_render_state.dirty_uniform_data.color, 4.0f / 3.0f,
+ 			g_render_state.dirty_uniform_data.color );
+ 	}
++
++	// no fog on additive things (glows, muzzle flashes, particles), as in the OpenGL renderer
++	const qboolean additive = args.render_type == kVkRenderType_A_1 || args.render_type == kVkRenderType_A_1_R;
++	Vector4Set(g_render_state.dirty_uniform_data.fog_color, 0.f, 0.f, 0.f, 0.f);
++	Vector4Set(g_render_state.dirty_uniform_data.fog_mode, 0.f, 0.f, 0.f, 0.f);
++	if (!additive && R_VkFogGet(args.lightmap > 0, g_render_state.dirty_uniform_data.fog_color))
++		g_render_state.dirty_uniform_data.fog_mode[0] = args.lightmap > 0 ? 1.f : 0.f;
+ 
+ 	ASSERT(args.lightmap <= MAX_LIGHTMAPS);
+ 	const int lightmap = args.lightmap > 0 ? tglob.lightmapTextures[args.lightmap - 1] : tglob.whiteTexture;
 --- a/ref/vk/vk_render.h
 +++ b/ref/vk/vk_render.h
 @@ -170,6 +170,11 @@
@@ -425,6 +807,30 @@
  struct vk_combuf_s;
 --- a/ref/vk/vk_rmain.c
 +++ b/ref/vk/vk_rmain.c
+@@ -254,10 +254,8 @@
+ 	*/
+ 		return R_TexturesGetParm( parm, arg );
+ 	case PARM_MODERNFLASHLIGHT:
+-		if (CVAR_TO_BOOL( rt_enable )) {
+-			return true;
+-		}
+-		return false;
++		// only ray tracing draws its own; otherwise the engine creates the Half-Life flashlight
++		return vk_frame.rtx_enabled;
+ 	case PARM_WIDESCREEN:
+ 		return gpGlobals->wideScreen;
+ 	case PARM_FULLSCREEN:
+@@ -451,7 +449,9 @@
+ 
+ static void R_GammaChanged( qboolean do_reset_gamma )
+ {
+-	PRINT_NOT_IMPLEMENTED_ARGS("do_reset_gamma=%d", do_reset_gamma);
++	(void)do_reset_gamma;
++	// the engine has rebuilt its gamma tables; lightmaps are the baked copy of them
++	VK_ForceRebuildLightmaps();
+ }
+ 
+ static qboolean R_Init(void) {
 @@ -478,7 +478,9 @@
  }
  
@@ -436,9 +842,25 @@
  }
  
  // Fill render_api_t with renderer-specific functions (called by engine)
+@@ -635,7 +637,7 @@
+ 	.R_OverrideTextureSourceSize = R_OverrideTextureSourceSize,
+ 
+ 	// glState related calls (used by engine directly)
+-	.GL_UpdateTexture = NULL, // not implemented
++	.GL_UpdateTexture = R_TextureUpdate,
+ 	.GL_Bind = GL_Bind,
+ 
+ 	// passed through R_RenderFrame (0 - use engine renderer, 1 - use custom client renderer)
 --- a/ref/vk/vk_scene.c
 +++ b/ref/vk/vk_scene.c
-@@ -12,6 +12,7 @@
+@@ -1,3 +1,6 @@
++#include "vk_fog.h"
++#include "vk_ripple.h"
++#include "vk_post.h"
+ #include "vk_scene.h"
+ #include "vk_brush.h"
+ #include "vk_studio.h"
+@@ -12,6 +15,7 @@
  #include "vk_beams.h"
  #include "r_decals.h"
  #include "vk_light.h"
@@ -446,13 +868,10 @@
  #include "vk_rtx.h"
  #include "r_textures.h"
  #include "vk_cvar.h"
-@@ -97,6 +98,21 @@
- 			default:
- 				break;
- 		}
-+	}
-+}
-+
+@@ -100,6 +104,21 @@
+ 	}
+ }
+ 
 +// Brush models that were precached after the map was loaded (spawn_tank, late precache, ...) were never
 +// given render data and were skipped with "wasn't loaded" every frame. Load them before the next scene.
 +static void loadLateBrushModels( void ) {
@@ -465,10 +884,21 @@
 +		R_VkMaterialsLoadForModel(m);
 +		if( !R_BrushModelLoad(m, false) )
 +			WARN("late brush model %s failed to load", m->name);
- 	}
- }
++	}
++}
++
+ static void loadMap(const model_t* const map, qboolean force_reload) {
+ 	VK_EntityDataClear();
  
-@@ -712,6 +728,8 @@
+@@ -278,6 +297,7 @@
+ 
+ // tell the renderer what new map is started
+ void R_NewMap( void ) {
++	R_VkRippleReset();
+ 	const model_t *const map = WORLDMODEL;
+ 
+ 	// Existence of cache.data for the world means that we've already have loaded this map
+@@ -712,12 +732,21 @@
  	gp_cl->time - gp_cl->oldtime
  	/* FIXME VK : 0.f */;
  
@@ -477,21 +907,32 @@
  	VK_RenderSetupCamera( rvp );
  
  	if( !CVAR_TO_BOOL( rt_enable ))
-@@ -727,6 +745,13 @@
+ 		VK_UpdateLightmapsIfNeeded();
+ 
+ 	VK_RenderDebugLabelBegin( "opaque" );
++
++	// underwater fog for this view
++	R_VkFogUpdate( rvp );
++
++	// water ripple simulation, stepped before the world is drawn
++	if( FBitSet( rvp->flags, RF_DRAW_WORLD ))
++		R_VkRippleAnimate();
+ 
+ 	// Draw view model
+ 	{
+@@ -727,6 +756,11 @@
  		APROF_SCOPE_END(draw_viewmodel);
  	}
  
 +	// Raster mode: the flashlight is a shader effect, so it has to be set up before the world is drawn
 +	if (!vk_frame.rtx_enabled) {
 +		VK_RenderSetFlashlight(NULL, NULL, NULL, 0.f, 0.f, 0.f);
-+		if( FBitSet( local_player->curstate.effects, EF_DIMLIGHT ))
-+			RT_LightAddFlashlight(local_player, true);
 +	}
 +
  	// Draw world brush
  	{
  		APROF_SCOPE_BEGIN(draw_worldbrush);
-@@ -741,7 +766,7 @@
+@@ -741,7 +775,7 @@
  
  	{
  		// Draw flashlight for local player
@@ -500,7 +941,7 @@
  			RT_LightAddFlashlight(local_player, true);
  		}
  	}
-@@ -754,7 +779,7 @@
+@@ -754,7 +788,7 @@
  		drawEntity(ent, kRenderNormal);
  
  		// Draw flashlight for other players
@@ -511,7 +952,30 @@
  	}
 --- a/ref/vk/vk_studio.c
 +++ b/ref/vk/vk_studio.c
-@@ -1754,7 +1754,10 @@
+@@ -1,3 +1,4 @@
++#include "vk_post.h"
+ #include "vk_studio.h"
+ #include "com_model.h"
+ #include "vk_common.h"
+@@ -1238,7 +1239,7 @@
+ 	{
+ 		dl = globals.dlights + lnum;
+ 
+-		if( dl->die < g_studio.time || !r_dynamic->value )
++		if( dl->die < g_studio.time || ( !r_dynamic->value && !R_VkIsFlashlight( dl )))
+ 			continue;
+ 
+ 		VectorSubtract( ent->origin, dl->origin, dist );
+@@ -1310,7 +1311,7 @@
+ 
+ 	g_studio.numlocallights = 0;
+ 
+-	if( !ent || !r_dynamic->value )
++	if( !ent || !VK_DynLightsOn() )
+ 		return;
+ 
+ 	for( i = 0; i < MAX_LOCALLIGHTS; i++ )
+@@ -1754,7 +1755,10 @@
  
  			{
  				const float normal_len2 = DotProduct(g_studio.norms[vi], g_studio.norms[vi]);
@@ -523,7 +987,7 @@
  					ERROR_THROTTLED(10,
  						"model=%s bodypart=%d vert=%d+%d=%d vi=%d normal=(%f,%f,%f) INVALID len2=%f",
  						g_studio_current.entmodel->studio_header->name,
-@@ -2508,6 +2511,16 @@
+@@ -2508,6 +2512,16 @@
  
  ===============
  */
@@ -540,7 +1004,7 @@
  static void R_StudioClientEvents( void )
  {
  	mstudioseqdesc_t	*pseqdesc;
-@@ -2557,6 +2570,26 @@
+@@ -2557,6 +2571,26 @@
  	{
  		if( !FBitSet( pseqdesc->flags, STUDIO_LOOPING ))
  			start = -0.01f;
@@ -567,7 +1031,7 @@
  	}
  
  	for( i = 0; i < pseqdesc->numevents; i++ )
-@@ -3284,9 +3317,10 @@
+@@ -3284,9 +3318,10 @@
  
  	RI.currentmodel = RI.currententity->model;
  
@@ -580,7 +1044,7 @@
  
  	// backface culling for left-handed weapons
  	if( R_AllowFlipViewModel( RI.currententity ) || g_iBackFaceCull )
-@@ -3317,9 +3351,10 @@
+@@ -3317,9 +3352,10 @@
  	RI.currententity = NULL;
  	RI.currentmodel = NULL;
  
@@ -623,3 +1087,79 @@
  	ASSERT(offset != ALO_ALLOC_FAILED && "FIXME: workaround: increase staging buffer size");
  
  	DEBUG("Lock alignment=%d size=%d region=%d..%d", alignment, size, offset, offset + size);
+--- a/ref/vk/r_textures.h
++++ b/ref/vk/r_textures.h
+@@ -49,6 +49,7 @@
+ int R_TextureUploadFromFile( const char *name, const byte *buf, size_t size, int flags );
+ int R_TextureUploadFromBuffer( const char *name, rgbdata_t *pic, texFlags_t flags, qboolean update_only );
+ void R_TextureFree( unsigned int texnum );
++void R_TextureUpdate( int texnum, int cols, int rows, int width, int height, const byte *buffer, pixformat_t fmt );
+ 
+ int R_TexturesGetParm( int parm, int arg );
+ 
+--- a/ref/vk/vulkan/VSwapchain.c
++++ b/ref/vk/vulkan/VSwapchain.c
+@@ -1,5 +1,7 @@
+ #include "VSwapchain.h"
+ #include "VImage.h"
++#include "vk_core.h"
++#include "vk_common.h"
+ #include "std/profiler.h"
+ 
+ #include "eiface.h" // ARRAYSIZE
+@@ -24,7 +26,27 @@
+ 	uint32_t width, height;
+ 
+ 	uint32_t recreate_requested;
++	qboolean vsync;
+ } g_swapchain = {0};
++
++static qboolean wantVsync( void ) {
++	const cvar_t *const cv = gEngine.pfnGetCvarPointer( "gl_vsync" );
++	return !cv || cv->value != 0.f;
++}
++
++// FIFO is the only mode every driver has; without vsync take one that does not wait for the screen
++static VkPresentModeKHR choosePresentMode( qboolean vsync ) {
++	if( vsync )
++		return VK_PRESENT_MODE_FIFO_KHR;
++
++	const VkPresentModeKHR wanted[] = { VK_PRESENT_MODE_IMMEDIATE_KHR, VK_PRESENT_MODE_MAILBOX_KHR };
++	for( int w = 0; w < ARRAYSIZE( wanted ); ++w )
++		for( uint32_t i = 0; i < vk_core.surface.num_present_modes; ++i )
++			if( vk_core.surface.present_modes[i] == wanted[w] )
++				return wanted[w];
++
++	return VK_PRESENT_MODE_FIFO_KHR;
++}
+ 
+ // TODO move to common
+ static uint32_t clamp_u32(uint32_t v, uint32_t min, uint32_t max) {
+@@ -91,6 +113,7 @@
+ 
+ 	g_swapchain.width = new_width;
+ 	g_swapchain.height = new_height;
++	g_swapchain.vsync = wantVsync();
+ 
+ 	{
+ 		VkSwapchainCreateInfoKHR create_info = {
+@@ -106,9 +129,7 @@
+ 			.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
+ 			.preTransform = surface_caps.currentTransform,
+ 			.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
+-			.presentMode = VK_PRESENT_MODE_FIFO_KHR, // TODO caps, MAILBOX is better
+-			//.presentMode = VK_PRESENT_MODE_MAILBOX_KHR, // TODO caps, MAILBOX is better
+-			//.presentMode = VK_PRESENT_MODE_IMMEDIATE_KHR, // TODO caps, MAILBOX is better
++			.presentMode = choosePresentMode( g_swapchain.vsync ),
+ 			.clipped = VK_TRUE,
+ 			.oldSwapchain = g_swapchain.swapchain,
+ 			.minImageCount = surface_caps.minImageCount + 1,
+@@ -217,7 +238,7 @@
+ 
+ 	for (;;) {
+ 		// Check that swapchain has the same size
+-		if (!recreateSwapchainIfNeeded(!!g_swapchain.recreate_requested)) {
++		if (!recreateSwapchainIfNeeded(!!g_swapchain.recreate_requested || g_swapchain.vsync != wantVsync())) {
+ 			goto finalize;
+ 		}
+ 

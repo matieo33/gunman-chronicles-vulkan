@@ -135,6 +135,17 @@
  inline void UI_FillRect( Point pos, Size size, const unsigned int color )
  {
  	UI_FillRect( pos.x, pos.y, size.w, size.h, color );
+--- a/3rdparty/mainui/controls/AnimatedBanner.cpp
++++ b/3rdparty/mainui/controls/AnimatedBanner.cpp
+@@ -168,7 +168,7 @@
+ 
+ void CMenuAnimatedBanner::Draw()
+ {
+-	if( EngFuncs::ClientInGame() && EngFuncs::GetCvarFloat( "ui_renderworld" ) != 0.0f )
++	if( EngFuncs::ClientInGame( ))
+ 		return;
+ 
+ 	Point logoPt( m_fLogoImageX, m_nLogoImageY );
 --- a/3rdparty/mainui/controls/BackgroundBitmap.cpp
 +++ b/3rdparty/mainui/controls/BackgroundBitmap.cpp
 @@ -65,7 +65,9 @@
@@ -143,12 +154,26 @@
  {
 -	UI_FillRect( m_scPos, m_scSize, uiColorBlack );
 +	extern float g_gfxPreview;
-+	int a = (int)( 255.0f * ( 1.0f - g_gfxPreview ));
++	int a = (int)( 125.0f * ( 1.0f - g_gfxPreview )); // gc: dim the game, do not hide it
 +	if( a > 0 ) UI_FillRect( m_scPos, m_scSize, PackRGBA( 0, 0, 0, a ));
  }
  
  void CMenuBackgroundBitmap::DrawColor()
-@@ -343,7 +345,7 @@
+@@ -125,11 +127,8 @@
+ 			return;
+ 		}
+ 
+-		if( EngFuncs::GetCvarFloat( "ui_renderworld" ) )
+-		{
+-			DrawInGameBackground();
+-			return;
+-		}
++		DrawInGameBackground();
++		return;
+ 	}
+ 
+ 	if( szPic )
+@@ -343,7 +342,7 @@
  
  	// Enable logo.avi only for WON background, disable otherwise
  	if( s_state == DRAW_WON )
@@ -416,11 +441,12 @@
  	if( !CMenuBackgroundBitmap::ShouldDrawLogoMovie() )
  		return;
  
+-	if( EngFuncs::ClientInGame() && EngFuncs::GetCvarFloat( "ui_renderworld" ))
 +	// 3D background map behind the menu: the painted galaxy is not shown
 +	if( EngFuncs::GetCvarFloat( "cl_background" ) != 0.0f )
 +		return;
 +
- 	if( EngFuncs::ClientInGame() && EngFuncs::GetCvarFloat( "ui_renderworld" ))
++	if( EngFuncs::ClientInGame( ))
  		return;
  
  	if( EngFuncs::GetLogoLength() <= 0 || EngFuncs::GetLogoWidth() <= 32 )
@@ -817,7 +843,7 @@
 +ADD_MENU( menu_graphicsexp, CMenuGraphicsExp, UI_GraphicsExp_Menu );
 --- /dev/null
 +++ b/3rdparty/mainui/menus/GraphicsFx.cpp
-@@ -0,0 +1,225 @@
+@@ -0,0 +1,224 @@
 +/*
 +Graphics effects menu: quality presets and per-effect switches for the post-processing renderer
 +*/
@@ -851,7 +877,7 @@
 +
 +	CMenuSpinControl quality;
 +
-+	CMenuCheckBox post, fxaa, dlights, flashlight, world, vsync;
++	CMenuCheckBox post, fxaa, dlights, world, vsync;
 +	CMenuSlider bloom, ssao, sharpen, bump, adapt;
 +	CMenuSlider shafts, sunshadow, bounce, reflections, volumetric, motionblur, dof;
 +	CMenuSlider smoke;
@@ -1027,7 +1053,6 @@
 +
 +	y = 270;
 +	dlights.szName = L( "Per-pixel lights" );             AddEntry( dlights, "r_dlights_post", c2, y ); y += step;
-+	flashlight.szName = L( "Flashlight cone" );           AddEntry( flashlight, "r_flashlight", c2, y ); y += step;
 +	smoke.szName = L( "Smoke density" ); smoke.Setup( 1.0f, 2.5f, 0.1f ); smoke.size.w = sw; AddEntry( smoke, "r_smoke", c2, y ); y += step;
 +	world.szName = L( "World lighting" );                 AddEntry( world, "r_world", c2, y ); y += step;
 +	shafts.szName = L( "Sun light shafts" ); shafts.Setup( 0.0f, 1.5f, 0.05f ); shafts.size.w = sw; AddEntry( shafts, "r_shafts", c2, y, 0.18f ); y += step;
@@ -1039,7 +1064,7 @@
 +	volumetric.szName = L( "Volumetric light" ); volumetric.Setup( 0.0f, 2.0f, 0.05f ); volumetric.size.w = sw; AddEntry( volumetric, "r_volumetric", c3, y, 0.24f ); y += step;
 +	motionblur.szName = L( "Motion blur" ); motionblur.Setup( 0.0f, 1.5f, 0.05f ); motionblur.size.w = sw; AddEntry( motionblur, "r_motionblur", c3, y, 0.18f ); y += step;
 +	dof.szName = L( "Depth of field" ); dof.Setup( 0.0f, 2.0f, 0.05f ); dof.size.w = sw; AddEntry( dof, "r_dof", c3, y, 0.24f ); y += step;
-+	vsync.szName = L( "GameUI_VSync" );                   AddEntry( vsync, "gl_vsync", c3, y ); y += step;
++	vsync.szName = L( "GameUI_VSync" );               AddEntry( vsync, "gl_vsync", c3, y ); y += step;
 +}
 +
 +ADD_MENU( menu_graphicsfx, CMenuGraphicsFx, UI_GraphicsFx_Menu );
@@ -1349,7 +1374,7 @@
 +
 +	// gc: after a renderer restart go back to the video settings. Loading the background map closes open menus, so
 +	// wait until this one has been drawn without a break
-+	if( EngFuncs::GetCvarFloat( "ui_openvideo" ) != 0.0f )
++	if( EngFuncs::GetCvarFloat( "ui_openvideo" ) == 1.0f )
 +	{
 +		static float last;
 +		static int frames;
@@ -1370,24 +1395,30 @@
  void CMenuMain::_VidInit()
 --- a/3rdparty/mainui/menus/Video.cpp
 +++ b/3rdparty/mainui/menus/Video.cpp
-@@ -24,6 +24,9 @@
+@@ -24,6 +24,10 @@
  
  #define ART_BANNER		"gfx/shell/head_video"
  
 +void UI_GraphicsFx_Menu( void );
++void UI_RayTracing_Menu( void );
 +void UI_GraphicsExp_Menu( void );
 +
  class CMenuVideo : public CMenuFramework
  {
  public:
-@@ -46,6 +49,12 @@
+@@ -46,6 +50,17 @@
  		menu_video->AddItem( menu_video->banner );
  		menu_video->AddButton( L( "Video options" ), L( "Set video options such as screen size, gamma and image quality." ), PC_VID_OPT, UI_VidOptions_Menu, QMF_NOTIFY );
  		menu_video->AddButton( L( "Video modes" ), L( "Set video modes and configure 3D accelerators." ), PC_VID_MODES, UI_VidModes_Menu, QMF_NOTIFY );
-+		// these pages drive ref_gl cvars only. Switching renderer needs a restart, so checking once is enough
-+		if( !stricmp( EngFuncs::GetCvarString( "r_refdll_loaded" ), "gl" ))
-+		{
++		// both renderers have the effects; the Experimental page is ref_gl's own, Ray tracing ref_vk's.
++		// Switching renderer needs a restart, so checking once is enough
++		const bool gl = !stricmp( EngFuncs::GetCvarString( "r_refdll_loaded" ), "gl" );
++		if( gl || !stricmp( EngFuncs::GetCvarString( "r_refdll_loaded" ), "vk" ))
 +			menu_video->AddButton( L( "Graphics effects" ), L( "Quality presets and switches for lighting, shadows, reflections and post-processing effects." ), PC_VID_OPT, UI_GraphicsFx_Menu, QMF_NOTIFY );
++		if( !stricmp( EngFuncs::GetCvarString( "r_refdll_loaded" ), "vk" ))
++			menu_video->AddButton( L( "Ray tracing" ), L( "Hardware ray tracing: on or off, quality and brightness. Off by default." ), PC_VID_OPT, UI_RayTracing_Menu, QMF_NOTIFY );
++		if( gl )
++		{
 +			menu_video->AddButton( L( "Experimental" ), L( "Ray traced shadows, ambient occlusion and reflections, and probe bounce lighting. Off by default." ), PC_VID_OPT, UI_GraphicsExp_Menu, QMF_NOTIFY );
 +		}
  		menu_video->AddButton( L( "Done" ), L( "Go back to the previous menu" ), PC_DONE, VoidCb( &CMenuFramework::Hide ), QMF_NOTIFY );
@@ -1395,20 +1426,344 @@
  
 --- a/3rdparty/mainui/menus/VideoOptions.cpp
 +++ b/3rdparty/mainui/menus/VideoOptions.cpp
-@@ -380,6 +380,16 @@
+@@ -57,6 +57,9 @@
+ #endif
+ 	CMenuSlider	gammaIntensity;
+ 	CMenuSlider	brightness;
++	CMenuSlider	fov;
++	char	fovName[48];
++	void	UpdateFovName( void );
+ 	CMenuCheckBox	vbo;
+ 	CMenuCheckBox	swwater;
+ 	CMenuCheckBox	overbright;
+@@ -68,6 +71,13 @@
+ 	HIMAGE		hTestImage;
+ };
+ 
++// the slider has no number of its own, so the label carries it
++void CMenuVidOptions::UpdateFovName( void )
++{
++	snprintf( fovName, sizeof( fovName ), "%s: %d", L( "Field of view" ), (int)( fov.GetCurrentValue() + 0.5f ));
++	fov.szName = fovName;
++}
++
+ /*
+ =================
+ CMenuVidOptions::UpdateConfig
+@@ -223,6 +233,15 @@
+ 	hudscale.szName = L( "Auto scale HUD" );
+ 	hudscale.SetCoord( 72, height );
+ 	height += 50;
++
++	fov.Setup( 70.0f, 120.0f, 1.0f );
++	fov.SetCoord( 390, 710 );
++	SET_EVENT_MULTI( fov.onChanged,
++	{
++		CMenuVidOptions *parent = (CMenuVidOptions *)pSelf->Parent();
++		( (CMenuSlider *)pSelf )->WriteCvar();
++		parent->UpdateFovName();
++	});
+ 
+ 	msgBox.SetMessage( L( "^1WARNING: This is an experimental option and turning it on might break mods!^7\n\nReload the game or reconnect to the server to apply the settings."));
+ 	msgBox.onNegative.pExtra = &hudscale;
+@@ -284,6 +303,7 @@
+ 	AddItem( filtering );
+ 	AddItem( hudscale );
+ 	AddItem( testImage );
++	AddItem( fov );
+ 
+ #if LEGACY_VIEWSIZE
+ 	screenSize.LinkCvar( "viewsize" );
+@@ -298,6 +318,7 @@
+ 	overbright.LinkCvar( "gl_overbright" );
+ 	// skip filtering.LinkCvar, different names in ref_gl and ref_soft
+ 	hudscale.LinkCvar( "hud_scale" );
++	fov.LinkCvar( "default_fov" );
+ }
+ 
+ void CMenuVidOptions::_VidInit()
+@@ -310,9 +331,10 @@
+ {
+ 	bool gl_active = !strnicmp( EngFuncs::GetCvarString( "r_refdll_loaded" ), "gl", 2 );
+ 	bool soft_active = !stricmp( EngFuncs::GetCvarString( "r_refdll_loaded" ), "soft" );
+-
+-	detailtex.SetGrayed( !gl_active );
+-	detailtex.SetInactive( !gl_active );
++	bool vk_active = !stricmp( EngFuncs::GetCvarString( "r_refdll_loaded" ), "vk" );
++
++	detailtex.SetGrayed( !gl_active && !vk_active );
++	detailtex.SetInactive( !gl_active && !vk_active );
+ 
+ 	vbo.SetGrayed( !gl_active );
+ 	vbo.SetInactive( !gl_active );
+@@ -337,8 +359,8 @@
+ 		}
+ 	}
+ 
+-	swwater.SetGrayed( !gl_active );
+-	swwater.SetInactive( !gl_active );
++	swwater.SetGrayed( !gl_active && !vk_active );
++	swwater.SetInactive( !gl_active && !vk_active );
+ 
+ 	overbright.SetGrayed( !gl_active );
+ 	overbright.SetInactive( !gl_active );
+@@ -380,7 +402,21 @@
  		filtering.SetInactive( true );
  	}
  
-+	// the options above only exist in ref_gl / ref_soft; ref_vk has none of these cvars, so don't show dead switches
++	// ref_vk has detail textures and water ripples, but not the rest: don't show dead switches
 +	if( !gl_active && !soft_active )
 +	{
-+		detailtex.Hide();
++		if( !vk_active )
++		{
++			detailtex.Hide();
++			swwater.Hide();
++		}
 +		vbo.Hide();
-+		swwater.Hide();
 +		overbright.Hide();
 +		filtering.Hide();
 +	}
 +
  	CMenuFramework::Reload();
++	UpdateFovName();
  }
  
+ ADD_MENU( menu_vidoptions, CMenuVidOptions, UI_VidOptions_Menu );
+--- /dev/null
++++ b/3rdparty/mainui/menus/RayTracing.cpp
+@@ -0,0 +1,235 @@
++/*
++Ray tracing page: settings of ref_vk's hardware path tracer
++*/
++
++#include "Framework.h"
++#include "Bitmap.h"
++#include "PicButton.h"
++#include "Slider.h"
++#include "CheckBox.h"
++#include "SpinControl.h"
++#include "Action.h"
++#include "StringArrayModel.h"
++
++#define ART_BANNER "gfx/shell/head_vidoptions"
++
++class CMenuRayTracing : public CMenuFramework
++{
++public:
++	CMenuRayTracing() : CMenuFramework( "CMenuRayTracing" ) { }
++
++	void MarkCustom();
++	void ApplyPreset();
++
++private:
++	void _Init() override;
++	void Reload() override;
++	void Refresh();
++	int CurrentPreset();
++
++	CMenuCheckBox enable, indirect, fullBounce, reflections, sharpen, smooth;
++	CMenuSpinControl quality;
++	CMenuSlider brightness, fill, lamps;
++	CMenuAction status, note;
++	bool refreshing;
++};
++
++// what each preset sets: indirect light, full (not only diffuse) bounces, reflection pass, its sharpening, smoothing of bounced light
++static const int rtPresets[3][5] =
++{
++	{ 0, 0, 0, 0, 0 },	// Performance
++	{ 1, 1, 0, 0, 0 },	// Balanced, the renderer's defaults
++	{ 1, 1, 1, 1, 1 },	// Quality
++};
++
++static void RtChanged( CMenuBaseItem *pSelf, void *pExtra )
++{
++	CMenuRayTracing *parent = (CMenuRayTracing *)pSelf->Parent();
++	if( !parent ) return;
++	( (CMenuEditable *)pSelf )->WriteCvar();
++	parent->MarkCustom();
++}
++
++static void RtWrite( CMenuBaseItem *pSelf, void *pExtra )
++{
++	( (CMenuEditable *)pSelf )->WriteCvar();
++}
++
++static void RtPresetChanged( CMenuBaseItem *pSelf, void *pExtra )
++{
++	CMenuRayTracing *parent = (CMenuRayTracing *)pSelf->Parent();
++	if( parent ) parent->ApplyPreset();
++}
++
++// some settings are stored the other way round ("disable GI", "only diffuse")
++static void RtInvertedWrite( CMenuBaseItem *pSelf, void *pExtra )
++{
++	CMenuCheckBox *box = (CMenuCheckBox *)pSelf;
++	EngFuncs::CvarSetValue( box->CvarName(), box->bChecked ? 0.0f : 1.0f );
++	( (CMenuRayTracing *)pSelf->Parent() )->MarkCustom();
++}
++
++int CMenuRayTracing::CurrentPreset()
++{
++	const int now[5] =
++	{
++		!EngFuncs::GetCvarFloat( "rt_disable_gi" ),
++		!EngFuncs::GetCvarFloat( "rt_only_diffuse_gi" ),
++		!!EngFuncs::GetCvarFloat( "rt_separated_reflection" ),
++		!!EngFuncs::GetCvarFloat( "rt_spatial_reconstruction" ),
++		!!EngFuncs::GetCvarFloat( "rt_denoise_gi_by_sh" ),
++	};
++
++	for( int i = 0; i < 3; i++ )
++	{
++		if( !memcmp( now, rtPresets[i], sizeof( now )))
++			return i;
++	}
++
++	return 3;	// Custom
++}
++
++void CMenuRayTracing::MarkCustom()
++{
++	if( refreshing ) return;
++	refreshing = true;
++	quality.SetCurrentValue( (float)CurrentPreset() );
++	refreshing = false;
++}
++
++void CMenuRayTracing::ApplyPreset()
++{
++	const int q = (int)quality.GetCurrentValue();
++	if( refreshing || q > 2 ) return;
++
++	EngFuncs::CvarSetValue( "rt_disable_gi", !rtPresets[q][0] );
++	EngFuncs::CvarSetValue( "rt_only_diffuse_gi", !rtPresets[q][1] );
++	EngFuncs::CvarSetValue( "rt_separated_reflection", rtPresets[q][2] );
++	EngFuncs::CvarSetValue( "rt_spatial_reconstruction", rtPresets[q][3] );
++	EngFuncs::CvarSetValue( "rt_denoise_gi_by_sh", rtPresets[q][4] );
++	Refresh();
++}
++
++void CMenuRayTracing::Refresh()
++{
++	refreshing = true;
++	enable.LinkCvar( "vk_raytracing" );
++	brightness.LinkCvar( "rt_brightness" );
++	lamps.LinkCvar( "rt_lamps" );
++	fill.LinkCvar( "rt_fill" );
++	reflections.LinkCvar( "rt_separated_reflection" );
++	sharpen.LinkCvar( "rt_spatial_reconstruction" );
++	smooth.LinkCvar( "rt_denoise_gi_by_sh" );
++	indirect.LinkCvar( "rt_disable_gi" );
++	indirect.bChecked = !EngFuncs::GetCvarFloat( "rt_disable_gi" );
++	fullBounce.LinkCvar( "rt_only_diffuse_gi" );
++	fullBounce.bChecked = !EngFuncs::GetCvarFloat( "rt_only_diffuse_gi" );
++	quality.SetCurrentValue( (float)CurrentPreset() );
++	refreshing = false;
++}
++
++void CMenuRayTracing::Reload()
++{
++	const bool capable = !!EngFuncs::GetCvarFloat( "rt_capable" );
++	CMenuEditable *items[] = { &enable, &quality, &indirect, &fullBounce, &reflections, &sharpen, &smooth, &brightness, &fill, &lamps };
++
++	for( int i = 0; i < V_ARRAYSIZE( items ); i++ )
++	{
++		items[i]->SetGrayed( !capable );
++		items[i]->SetInactive( !capable );
++	}
++
++	if( capable )
++		status.szName = L( "Traces light rays on the graphics card. Needs a fast card." );
++	else if( EngFuncs::GetCvarFloat( "rt_force_disable" ))
++		status.szName = L( "Switched off for this launch: start the game with play.bat." );
++	else
++		status.szName = L( "This graphics card or driver does not support ray tracing." );
++
++	CMenuFramework::Reload();
++	// after the framework has re-read the cvars, or it would undo the inverted checkboxes
++	Refresh();
++}
++
++void CMenuRayTracing::_Init()
++{
++	static const char *qualityStr[] = { L( "Performance" ), L( "Balanced" ), L( "Quality" ), L( "Custom" ) };
++	static CStringArrayModel qualityModel( qualityStr, V_ARRAYSIZE( qualityStr ));
++
++	refreshing = false;
++
++	banner.SetPicture( ART_BANNER );
++	AddItem( banner );
++	AddButton( L( "Done" ), L( "Go back to the previous menu" ), PC_DONE, VoidCb( &CMenuFramework::Hide ));
++
++	status.iFlags = QMF_INACTIVE;
++	status.SetCharSize( QM_SMALLFONT );
++	status.SetRect( 240, 190, 700, 32 );
++	AddItem( status );
++
++	enable.szName = L( "Ray tracing" );
++	enable.SetCoord( 240, 240 );
++	enable.onChanged = RtWrite;
++	AddItem( enable );
++
++	quality.szName = L( "Quality preset" );
++	quality.Setup( &qualityModel );
++	quality.SetRect( 240, 320, 300, 32 );
++	quality.SetCharSize( QM_SMALLFONT );
++	quality.onChanged = RtPresetChanged;
++	AddItem( quality );
++
++	indirect.szName = L( "Bounced light" );
++	indirect.SetCoord( 240, 390 );
++	indirect.onChanged = RtInvertedWrite;
++	AddItem( indirect );
++
++	fullBounce.szName = L( "Bounced reflections" );
++	fullBounce.SetCoord( 240, 440 );
++	fullBounce.onChanged = RtInvertedWrite;
++	AddItem( fullBounce );
++
++	reflections.szName = L( "Extra reflection pass" );
++	reflections.SetCoord( 600, 390 );
++	reflections.onChanged = RtChanged;
++	AddItem( reflections );
++
++	sharpen.szName = L( "Sharper reflections" );
++	sharpen.SetCoord( 600, 440 );
++	sharpen.onChanged = RtChanged;
++	AddItem( sharpen );
++
++	smooth.szName = L( "Smoother bounced light" );
++	smooth.SetCoord( 600, 490 );
++	smooth.onChanged = RtChanged;
++	AddItem( smooth );
++
++	brightness.szName = L( "Brightness" );
++	brightness.Setup( 1.0f, 10.0f, 0.5f );
++	brightness.SetCoord( 240, 580 );
++	brightness.size.w = 300;
++	brightness.onChanged = RtWrite;
++	AddItem( brightness );
++
++	fill.szName = L( "Fill light in dark places" );
++	fill.Setup( 0.0f, 0.1f, 0.005f );
++	fill.SetCoord( 240, 650 );
++	fill.size.w = 300;
++	fill.onChanged = RtWrite;
++	AddItem( fill );
++
++	lamps.szName = L( "Lamps (next map load)" );
++	lamps.Setup( 0.0f, 4.0f, 0.25f );
++	lamps.SetCoord( 600, 580 );
++	lamps.size.w = 300;
++	lamps.onChanged = RtWrite;
++	AddItem( lamps );
++
++	note.iFlags = QMF_INACTIVE;
++	note.SetCharSize( QM_SMALLFONT );
++	note.szName = L( "The classic lighting is the game's intended look; ray tracing lights maps differently." );
++	note.SetRect( 240, 700, 760, 32 );
++	AddItem( note );
++}
++
++ADD_MENU( menu_raytracing, CMenuRayTracing, UI_RayTracing_Menu );

@@ -10,12 +10,14 @@ $env:Path = "$env:VULKAN_SDK\Bin;$env:Path"
 
 Invoke-Checked "Applying patches" { python -I "$PSScriptRoot\patches.py" apply $EngineDir }
 
+if (-not (Test-Path "$FfmpegDir\lib\avformat.lib")) { throw "FFmpeg not found in $FfmpegDir (run scripts\fetch_deps.ps1)" }
+
 $out = Join-Path $BuildDir "engine"
 $ErrorActionPreference = "Continue"   # Windows PowerShell turns redirected stderr lines into errors
 Push-Location $EngineDir
 try {
   # --64bits is required: upstream defaults to 32-bit on Windows.
-  Invoke-Checked "waf configure" { python .\waf configure -T $Type --64bits --sdl2="$SdlDir" }
+  Invoke-Checked "waf configure" { python .\waf configure -T $Type --64bits --sdl2="$SdlDir" --enable-ffmpeg --ffmpeg-dir="$FfmpegDir" }
   Invoke-Checked "waf build" { python .\waf build }
 } finally { Pop-Location }
 
@@ -24,5 +26,8 @@ $files = @("engine\xash.dll", "game_launch\xash3d.exe", "ref\gl\ref_gl.dll", "re
            "filesystem\filesystem_stdio.dll", "ref\vk\shaders\rt.meat") | ForEach-Object { Join-Path "$EngineDir\build" $_ }
 $files += Get-ChildItem "$EngineDir\build\ref\vk" -Recurse -Filter *.spv | ForEach-Object { $_.FullName }
 $files += "$SdlDir\lib\x64\SDL2.dll"
+# the engine links these; avdevice and avfilter are not used
+$files += Get-ChildItem "$FfmpegDir\bin\*" -Include avcodec-*.dll, avformat-*.dll, avutil-*.dll, swresample-*.dll, swscale-*.dll | ForEach-Object { $_.FullName }
+$files += "$FfmpegDir\LICENSE.txt"
 Copy-Item $files $out -Force -ErrorAction Stop
 Write-Host "Engine: $($files.Count) files in $out"

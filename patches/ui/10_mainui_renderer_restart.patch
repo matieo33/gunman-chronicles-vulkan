@@ -15,7 +15,7 @@
  
 -	restartMsgBox.SetMessage( L( "Restart the game to apply changes" ) );
 -	restartMsgBox.onPositive = VoidCb( &CMenuVidModes::Hide );
-+	restartMsgBox.SetMessage( L( "Restart now to change the renderer? Unsaved progress will be lost." ) );
++	restartMsgBox.SetMessage( L( "Restart now to change the renderer? A running game is saved and reloaded." ) );
 +	SET_EVENT_MULTI( restartMsgBox.onPositive,
 +	{
 +		EngFuncs::ClientCmd( false, "vid_restart_renderer\n" );

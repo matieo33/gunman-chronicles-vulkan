@@ -98,7 +98,7 @@
 +	if( s_gc_quiet < 0 ) s_gc_quiet = Sys_CheckParm( "-quietlog" ) ? 1 : 0;
 +	if( !s_gc_quiet ) return false;
 +
-+	if( !s_gc_verbose ) s_gc_verbose = fopen( "logs/engine_verbose.log", "w" );
++	if( !s_gc_verbose ) s_gc_verbose = fopen( "logs/engine_verbose.log", Sys_CheckParm( "-changegame" ) ? "a" : "w" );
 +	if( s_gc_verbose ) { fputs( s, s_gc_verbose ); fflush( s_gc_verbose ); }
 +
 +	if( line_start ) hiding = GC_QuietHide( s );

@@ -1027,7 +1027,8 @@ int CHudAmmo::MsgFunc_CurWeapon(const char *pszName, int iSize, void *pbuf )
 
 	if ( !(gHUD.m_iHideHUDDisplay & ( HIDEHUD_WEAPONS | HIDEHUD_ALL )) )
 	{
-		if ( gHUD.m_iFOV >= 90 )
+		// a player may choose a default below 90: that is not zoomed either
+		if ( gHUD.m_iFOV >= min( 90, (int)CVAR_GET_FLOAT( "default_fov" ) ) )
 		{ // normal crosshairs
 			if (fOnTarget && m_pWeapon->hAutoaim)
 				SetCrosshair(m_pWeapon->hAutoaim, m_pWeapon->rcAutoaim, 255, 255, 255);

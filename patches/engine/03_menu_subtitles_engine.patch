@@ -186,7 +186,7 @@
  		ref.dllFuncs.GL_SetRenderMode( kRenderNormal );
  		ref.dllFuncs.R_DrawStretchPic( 0, 0, refState.width, refState.height, 0, 0, 1, 1, levelshot );
  		if( !cl.background ) CL_DrawHUD( CL_LOADING );
-@@ -673,7 +679,17 @@
+@@ -673,7 +679,31 @@
  {
  	qboolean screen_redraw = true; // assume screen has been redrawn
  
@@ -201,10 +201,24 @@
 +		if( scr_hud_reinit == 86 || scr_hud_reinit == 40 || scr_hud_reinit == 0 )
 +			SCR_HudReinit_f();
 +	}
++
++	// gc: a renderer restart reloaded the game: go straight back to the video settings, which also pauses it
++	if( cls.state == ca_active && cls.key_dest == key_game && !cl.background && Cvar_VariableValue( "ui_openvideo" ) == 2.0f )
++	{
++		static int frames;
++
++		if( ++frames > 2 )
++		{
++			Cvar_SetValue( "ui_openvideo", 0.0f );
++			UI_SetActiveMenu( true );
++			Cmd_ExecuteString( "menu_video" ); // not buffered: a pending "wait" must not delay the pause
++			Cmd_ExecuteString( "menu_vidmodes" );
++		}
++	}
  
  	switch( cls.state )
  	{
-@@ -870,6 +886,17 @@
+@@ -870,6 +900,17 @@
  SCR_VidInit
  ==================
  */
@@ -222,7 +236,7 @@
  void SCR_VidInit( void )
  {
  	if( !ref.initialized ) // don't call VidInit too soon
-@@ -906,6 +933,10 @@
+@@ -906,6 +947,10 @@
  	// restart console size
  	Con_VidInit ();
  	Touch_NotifyResize();
@@ -233,7 +247,7 @@
  }
  
  /*
-@@ -935,6 +966,7 @@
+@@ -935,6 +980,7 @@
  #endif // NDEBUG
  
  	// register our commands
@@ -324,6 +338,15 @@
  ==================
  V_PreRender
  
+@@ -394,7 +452,7 @@
+ 	ref_viewpass_t	rvp;
+ 	int		viewnum = 0;
+ 
+-	if( !cl.video_prepped || ( !ui_renderworld.value && UI_IsVisible() && !cl.background ))
++	if( !cl.video_prepped ) // gc: the game stays visible behind the menu
+ 		return; // still loading
+ 
+ 	V_CalcViewRect ();	// compute viewport rectangle
 @@ -414,6 +472,18 @@
  			clgame.viewent.curstate.animtime = cl.local.weaponstarttime;
  
@@ -465,7 +488,15 @@
  static void GAME_EXPORT GL_ProcessTexture( int texnum, float gamma, int topColor, int bottomColor )
 --- a/engine/client/dll_int/ref_common.c
 +++ b/engine/client/dll_int/ref_common.c
-@@ -716,7 +716,7 @@
+@@ -15,6 +15,7 @@
+ 
+ #include "common.h"
+ #include "client.h"
++#include "server.h" // gc: SV_SaveGame
+ #include "library.h"
+ #include "cl_tent.h"
+ #include "platform/platform.h"
+@@ -716,7 +717,7 @@
  #if XASH_REF_SOFT_ENABLED
  		"soft",
  #endif
@@ -474,7 +505,7 @@
  		"vk"
  #endif
  	};
-@@ -742,7 +742,7 @@
+@@ -742,7 +743,7 @@
  #if XASH_REF_SOFT_ENABLED
  		"Software",
  #endif
@@ -483,7 +514,7 @@
  		"Vulkan"
  #endif
  	};
-@@ -809,6 +809,80 @@
+@@ -809,6 +810,101 @@
  			R_DeviceTypeToString( device->deviceType ), device->deviceName );
  	}
  
@@ -516,16 +547,31 @@
 +	static char renderer[64];
 +	const char **args;
 +	int i, count = 0;
++	const qboolean ingame = SV_Active() && cls.state == ca_active && !cl.background;
++
++	// never throw progress away: if the game cannot be saved now, the choice waits for the next start
++	if( ingame && !SV_SaveGame( "vidrestart" ))
++	{
++		Con_Printf( S_ERROR "Cannot save right now, so not restarting. The renderer changes at the next start.\n" );
++		return;
++	}
 +
 +	Q_strncpy( renderer, r_refdll.string, sizeof( renderer ));
-+	args = (const char **)malloc(( host.argc + 7 ) * sizeof( *args ));
++	args = (const char **)malloc(( host.argc + 9 ) * sizeof( *args ));
 +
 +	for( i = 0; i < host.argc; i++ )
 +	{
 +		const char *arg = host.argv[i];
 +
 +		// options that would override what was just chosen, or repeat a one-off command
-+		if( !Q_stricmp( arg, "-ref" ) || !Q_stricmp( arg, "-width" ) || !Q_stricmp( arg, "-height" ) || !Q_stricmp( arg, "+map" ))
++		if( !Q_stricmp( arg, "-ref" ) || !Q_stricmp( arg, "-width" ) || !Q_stricmp( arg, "-height" ) || !Q_stricmp( arg, "+map" ) || !Q_stricmp( arg, "+load" ))
++		{
++			i++;
++			continue;
++		}
++
++		// the first-launch default binds would overwrite what the player has changed since
++		if( !Q_stricmp( arg, "+exec" ) && i + 1 < host.argc && !Q_stricmp( host.argv[i + 1], "controls_modern.cfg" ))
 +		{
 +			i++;
 +			continue;
@@ -548,12 +594,18 @@
 +			// first, so a "wait" in a config cannot delay it. The menu reads it and opens the video settings
 +			args[count++] = "+set";
 +			args[count++] = "ui_openvideo";
-+			args[count++] = "1";
++			args[count++] = ingame ? "2" : "1"; // 2: opened by SCR_UpdateScreen once the game is back
 +		}
 +	}
 +
 +	args[count++] = "-ref";
 +	args[count++] = renderer;
++
++	if( ingame )
++	{
++		args[count++] = "+load";
++		args[count++] = "vidrestart";
++	}
 +
 +	host.argv = (void *)args;
 +	host.argc = count;
@@ -564,7 +616,7 @@
  }
  
  qboolean R_Init( void )
-@@ -852,6 +926,7 @@
+@@ -852,6 +948,7 @@
  	Cvar_Get( "r_drawentities", "1", FCVAR_CHEAT, "render entities" );
  	Cvar_Get( "cl_himodels", "1", FCVAR_ARCHIVE, "draw high-resolution player models in multiplayer" );
  
@@ -572,7 +624,7 @@
  	Cmd_AddCommand( "r_show_devices", R_GetRenderDevices_f, "print all available GPUs in the system" );
  
  	// cvars are created, execute video config
-@@ -920,6 +995,11 @@
+@@ -920,6 +1017,11 @@
  		return false;
  	}
  
@@ -6752,3 +6804,23 @@
  
  	if( err != rserr_ok )
  		return err;
+--- a/engine/client/cl_video.c
++++ b/engine/client/cl_video.c
+@@ -98,7 +98,8 @@
+ 	}
+ #endif
+ 
+-	if( Sys_CheckParm( "-nointro" ) || cls.demonum != -1 || GameState->nextstate != STATE_RUNFRAME )
++	// -changegame: the engine restarted itself (renderer or game change), so the intro has been seen
++	if( Sys_CheckParm( "-nointro" ) || Sys_CheckParm( "-changegame" ) || cls.demonum != -1 || GameState->nextstate != STATE_RUNFRAME )
+ 	{
+ 		// don't run movies where we in developer-mode
+ 		cls.movienum = -1;
+@@ -176,6 +177,7 @@
+ 		return false;
+ 
+ 	ref.dllFuncs.GL_SetRenderMode( kRenderNormal );
++	ref.dllFuncs.Color4ub( 255, 255, 255, 255 ); // or the colour of the last text tints the picture
+ 	ref.dllFuncs.R_DrawStretchPic( 0, 0, refState.width, refState.height, 0, 0, 1, 1, R_GetBuiltinTexture( REF_BLACK_TEXTURE ));
+ 
+ 	if( !AVI_Think( cin_state ))

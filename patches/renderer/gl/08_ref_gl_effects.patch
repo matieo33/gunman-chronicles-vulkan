@@ -269,40 +269,39 @@
 +
 +=============================================================================
 +*/
-+CVAR_DEFINE_AUTO( r_post, "1", FCVAR_GLCONFIG, "enable post-processing of the 3D scene (needs shader objects and FBO)" );
-+static CVAR_DEFINE_AUTO( r_bloom, "0.45", FCVAR_GLCONFIG, "bloom strength (0 = off)" );
-+static CVAR_DEFINE_AUTO( r_bloom_threshold, "0.62", FCVAR_GLCONFIG, "brightness above which things glow" );
-+static CVAR_DEFINE_AUTO( r_exposure, "0.95", FCVAR_GLCONFIG, "scene brightness multiplier" );
-+static CVAR_DEFINE_AUTO( r_contrast, "1.06", FCVAR_GLCONFIG, "scene contrast" );
-+static CVAR_DEFINE_AUTO( r_saturation, "1.10", FCVAR_GLCONFIG, "scene colour saturation" );
-+static CVAR_DEFINE_AUTO( r_vignette, "0.35", FCVAR_GLCONFIG, "darkened screen corners" );
-+static CVAR_DEFINE_AUTO( r_ssao, "0.9", FCVAR_GLCONFIG, "screen-space ambient occlusion strength (0 = off)" );
-+static CVAR_DEFINE_AUTO( r_ssao_radius, "28", FCVAR_GLCONFIG, "ambient occlusion radius in world units" );
-+static CVAR_DEFINE_AUTO( r_fxaa, "1", FCVAR_GLCONFIG, "FXAA edge smoothing of the 3D scene" );
-+static CVAR_DEFINE_AUTO( r_dlights_post, "1", FCVAR_GLCONFIG, "per-pixel dynamic lights (muzzle flashes, explosions) with shadows and highlights; use with r_dynamic 0" );
-+static CVAR_DEFINE_AUTO( r_dlights_intensity, "1.1", FCVAR_GLCONFIG, "brightness of per-pixel dynamic lights" );
-+static CVAR_DEFINE_AUTO( r_dlights_spec, "0.25", FCVAR_GLCONFIG, "shininess of per-pixel dynamic lights" );
-+static CVAR_DEFINE_AUTO( r_bump, "0.5", FCVAR_GLCONFIG, "bump-style relief shading on textures derived from their brightness (0 = off)" );
-+static CVAR_DEFINE_AUTO( r_adapt, "1.0", FCVAR_GLCONFIG, "eye adaptation strength: bright flash when leaving dark areas (0 = off)" );
-+static CVAR_DEFINE_AUTO( r_adapt_key, "0.13", FCVAR_GLCONFIG, "scene brightness that looks neutral for eye adaptation" );
++CVAR_DEFINE_AUTO( r_post, "1", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "enable post-processing of the 3D scene (needs shader objects and FBO)" );
++static CVAR_DEFINE_AUTO( r_bloom, "0.45", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "bloom strength (0 = off)" );
++static CVAR_DEFINE_AUTO( r_bloom_threshold, "0.62", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "brightness above which things glow" );
++static CVAR_DEFINE_AUTO( r_exposure, "0.95", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "scene brightness multiplier" );
++static CVAR_DEFINE_AUTO( r_contrast, "1.06", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "scene contrast" );
++static CVAR_DEFINE_AUTO( r_saturation, "1.10", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "scene colour saturation" );
++static CVAR_DEFINE_AUTO( r_vignette, "0.35", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "darkened screen corners" );
++static CVAR_DEFINE_AUTO( r_ssao, "0.9", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "screen-space ambient occlusion strength (0 = off)" );
++static CVAR_DEFINE_AUTO( r_ssao_radius, "28", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "ambient occlusion radius in world units" );
++static CVAR_DEFINE_AUTO( r_fxaa, "1", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "FXAA edge smoothing of the 3D scene" );
++static CVAR_DEFINE_AUTO( r_dlights_post, "1", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "per-pixel dynamic lights (muzzle flashes, explosions) with shadows and highlights; use with r_dynamic 0" );
++static CVAR_DEFINE_AUTO( r_dlights_intensity, "1.1", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "brightness of per-pixel dynamic lights" );
++static CVAR_DEFINE_AUTO( r_dlights_spec, "0.25", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "shininess of per-pixel dynamic lights" );
++static CVAR_DEFINE_AUTO( r_bump, "0.5", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "bump-style relief shading on textures derived from their brightness (0 = off)" );
++static CVAR_DEFINE_AUTO( r_adapt, "1.0", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "eye adaptation strength: bright flash when leaving dark areas (0 = off)" );
++static CVAR_DEFINE_AUTO( r_adapt_key, "0.13", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "scene brightness that looks neutral for eye adaptation" );
 +static CVAR_DEFINE_AUTO( r_adapt_debug, "0", 0, "print measured scene brightness and adapted exposure" );
-+CVAR_DEFINE_AUTO( r_smoke, "1.7", FCVAR_GLCONFIG, "smoke density multiplier, makes smoke hide what is behind it" );
-+static CVAR_DEFINE_AUTO( r_flashlight, "1", FCVAR_GLCONFIG, "flashlight as a proper cone of light instead of a glowing spot" );
-+static CVAR_DEFINE_AUTO( r_world, "1", FCVAR_GLCONFIG, "world lighting effects pass: sun, light shafts, colour bounce, reflections, volumetric light, motion blur" );
-+static CVAR_DEFINE_AUTO( r_shafts, "0.6", FCVAR_GLCONFIG, "sun light shafts through gaps and past edges (outdoors)" );
-+static CVAR_DEFINE_AUTO( r_sunglow, "1.0", FCVAR_GLCONFIG, "sun disc and glow in the sky" );
-+static CVAR_DEFINE_AUTO( r_sunshadow, "0.4", FCVAR_GLCONFIG, "sharp contact shadows and sun highlights outdoors" );
-+static CVAR_DEFINE_AUTO( r_bounce, "0.6", FCVAR_GLCONFIG, "soft coloured light bounce into dark areas" );
-+static CVAR_DEFINE_AUTO( r_ssr, "0.12", FCVAR_GLCONFIG, "reflections on smooth floors" );
-+static CVAR_DEFINE_AUTO( r_skypunch, "0.25", FCVAR_GLCONFIG, "sky contrast and colour boost" );
-+static CVAR_DEFINE_AUTO( r_volumetric, "1.0", FCVAR_GLCONFIG, "glowing air around flashlights, muzzle flashes and explosions" );
-+static CVAR_DEFINE_AUTO( r_motionblur, "0.5", FCVAR_GLCONFIG, "camera motion blur while turning (0 = off)" );
-+static CVAR_DEFINE_AUTO( r_dof, "0", FCVAR_GLCONFIG, "depth of field strength (0 = off)" );
-+static CVAR_DEFINE_AUTO( r_dof_focus, "0", FCVAR_GLCONFIG, "depth of field focus distance in units, 0 = whatever is under the crosshair" );
-+static CVAR_DEFINE_AUTO( r_sharpen, "0.15", FCVAR_GLCONFIG, "sharpening amount" );
++CVAR_DEFINE_AUTO( r_smoke, "1.7", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "smoke density multiplier, makes smoke hide what is behind it" );
++static CVAR_DEFINE_AUTO( r_world, "1", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "world lighting effects pass: sun, light shafts, colour bounce, reflections, volumetric light, motion blur" );
++static CVAR_DEFINE_AUTO( r_shafts, "0.6", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "sun light shafts through gaps and past edges (outdoors)" );
++static CVAR_DEFINE_AUTO( r_sunglow, "1.0", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "sun disc and glow in the sky" );
++static CVAR_DEFINE_AUTO( r_sunshadow, "0.4", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "sharp contact shadows and sun highlights outdoors" );
++static CVAR_DEFINE_AUTO( r_bounce, "0.6", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "soft coloured light bounce into dark areas" );
++static CVAR_DEFINE_AUTO( r_ssr, "0.12", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "reflections on smooth floors" );
++static CVAR_DEFINE_AUTO( r_skypunch, "0.25", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "sky contrast and colour boost" );
++static CVAR_DEFINE_AUTO( r_volumetric, "1.0", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "glowing air around flashlights, muzzle flashes and explosions" );
++static CVAR_DEFINE_AUTO( r_motionblur, "0.5", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "camera motion blur while turning (0 = off)" );
++static CVAR_DEFINE_AUTO( r_dof, "0", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "depth of field strength (0 = off)" );
++static CVAR_DEFINE_AUTO( r_dof_focus, "0", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "depth of field focus distance in units, 0 = whatever is under the crosshair" );
++static CVAR_DEFINE_AUTO( r_sharpen, "0.15", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "sharpening amount" );
 +
-+static CVAR_DEFINE_AUTO( r_quality, "2", FCVAR_GLCONFIG, "graphics quality preset: 0 low, 1 medium, 2 high, 3 ultra, 4 custom" );
-+static CVAR_DEFINE_AUTO( r_gfx_version, "0", FCVAR_GLCONFIG, "internal: graphics settings migration" );
++static CVAR_DEFINE_AUTO( r_quality, "2", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "graphics quality preset: 0 low, 1 medium, 2 high, 3 ultra, 4 custom" );
++static CVAR_DEFINE_AUTO( r_gfx_version, "0", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "internal: graphics settings migration" );
 +
 +static const struct { const char *name; float v[4]; } gfx_presets[] =
 +{
@@ -314,7 +313,6 @@
 +	{ "r_sharpen",        { 0.0f, 0.1f, 0.15f, 0.2f }},
 +	{ "r_dlights_post",   { 0.0f, 1.0f, 1.0f, 1.0f }},
 +	{ "r_dynamic",        { 1.0f, 0.0f, 0.0f, 0.0f }},
-+	{ "r_flashlight",     { 0.0f, 1.0f, 1.0f, 1.0f }},
 +	{ "r_bump",           { 0.0f, 0.3f, 0.5f, 0.7f }},
 +	{ "r_adapt",          { 0.0f, 0.6f, 1.0f, 1.0f }},
 +	{ "r_world",          { 0.0f, 0.0f, 1.0f, 1.0f }},
@@ -364,7 +362,6 @@
 +	gEngfuncs.Cvar_RegisterVariable( &r_quality );
 +	gEngfuncs.Cvar_RegisterVariable( &r_gfx_version );
 +	gEngfuncs.Cvar_RegisterVariable( &r_smoke );
-+	gEngfuncs.Cvar_RegisterVariable( &r_flashlight );
 +	gEngfuncs.Cvar_RegisterVariable( &r_world );
 +	gEngfuncs.Cvar_RegisterVariable( &r_shafts );
 +	gEngfuncs.Cvar_RegisterVariable( &r_sunglow );
@@ -766,6 +763,22 @@
 +	return prog;
 +}
 +
++// the dlight CL_UpdateFlashlight (engine/client/cl_tent.c) puts where the local player is looking
++qboolean GL_IsFlashlight( const dlight_t *dl )
++{
++	return dl->key == gp_cl->playernum + 1 && dl->radius == 80.0f;
++}
++
++qboolean GL_FlashlightOn( void )
++{
++	for( int i = 0; i < MAX_DLIGHTS; i++ )
++	{
++		if( gp_dlights[i].die >= gp_cl->time && GL_IsFlashlight( &gp_dlights[i] ))
++			return true;
++	}
++	return false;
++}
++
 +qboolean GL_PerPixelDlights( void )
 +{
 +	// true while dynamic lights are drawn by the post pass (then vanilla r_dynamic stays off)
@@ -936,7 +949,7 @@
 +				float d2, fade;
 +				int j, slot;
 +
-+				if( dl->die < gp_cl->time || dl->radius <= 1.0f || dl->dark )
++				if( dl->die < gp_cl->time || dl->radius <= 1.0f || dl->dark || GL_IsFlashlight( dl ))
 +					continue;
 +
 +				Matrix4x4_VectorTransform( RI.worldviewMatrix, dl->origin, v );
@@ -959,19 +972,6 @@
 +				post_ldir[slot][0] = post_ldir[slot][1] = post_ldir[slot][3] = 0.0f; post_ldir[slot][2] = 1.0f;
 +				dist2[slot] = d2;
 +
-+				// the player's flashlight is a lamp at the spot being looked at: turn it into a cone from the eye
-+				if( r_flashlight.value && dl->key == gp_cl->playernum + 1 )
-+				{
-+					float ox = 1.5f, oy = -2.5f, dx = v[0] - ox, dy = v[1] - oy, dz = -v[2], dl2 = sqrt( dx * dx + dy * dy + dz * dz );
-+
-+					if( dl2 > 1.0f )
-+					{
-+						post_lpos[slot][0] = ox; post_lpos[slot][1] = oy; post_lpos[slot][2] = 0.0f; post_lpos[slot][3] = 700.0f;
-+						post_lcol[slot][0] *= 0.8f; post_lcol[slot][1] *= 0.8f; post_lcol[slot][2] *= 0.8f; post_lcol[slot][3] = 1.0f;
-+						post_ldir[slot][0] = dx / dl2; post_ldir[slot][1] = dy / dl2; post_ldir[slot][2] = dz / dl2; post_ldir[slot][3] = 0.84f;
-+						dist2[slot] = 0.0f;
-+					}
-+				}
 +			}
 +		}
 +}
@@ -1314,15 +1314,33 @@
  
  //
  // engine shared convars
-@@ -829,3 +856,6 @@
+@@ -829,3 +856,11 @@
  
  
  #endif // GL_LOCAL_H
 +
 +qboolean GL_PerPixelDlights( void );
 +#define GL_DynLightsOn() ( r_dynamic->value || !GL_PerPixelDlights() )
++// The flashlight is always lit the Half-Life way (into lightmaps and model lighting), also with per-pixel lights on
++qboolean GL_IsFlashlight( const dlight_t *dl );
++qboolean GL_FlashlightOn( void );
++#define GL_DlightOn( dl ) ( GL_DynLightsOn() || GL_IsFlashlight( dl ))
++#define GL_AnyDlightOn() ( GL_DynLightsOn() || GL_FlashlightOn() )
 --- a/ref/gl/gl_opengl.c
 +++ b/ref/gl/gl_opengl.c
+@@ -36,9 +36,9 @@
+ CVAR_DEFINE( r_vbo_detail, "gl_vbo_detail", "0", FCVAR_GLCONFIG, "detail vbo mode (0: disable, 1: multipass, 2: singlepass, broken decal dlights)" );
+ CVAR_DEFINE( r_vbo_dlightmode, "gl_vbo_dlightmode", "1", FCVAR_GLCONFIG, "vbo dlight rendering mode (0-1)" );
+ CVAR_DEFINE( r_vbo_overbrightmode, "gl_vbo_overbrightmode", "0", FCVAR_GLCONFIG, "vbo overbright rendering mode (0-1)" );
+-CVAR_DEFINE_AUTO( r_ripple, "0", FCVAR_GLCONFIG, "enable software-like water texture ripple simulation" );
+-CVAR_DEFINE_AUTO( r_ripple_updatetime, "0.05", FCVAR_GLCONFIG, "how fast ripple simulation is" );
+-CVAR_DEFINE_AUTO( r_ripple_spawntime, "0.1", FCVAR_GLCONFIG, "how fast new ripples spawn" );
++CVAR_DEFINE_AUTO( r_ripple, "0", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "enable software-like water texture ripple simulation" );
++CVAR_DEFINE_AUTO( r_ripple_updatetime, "0.05", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "how fast ripple simulation is" );
++CVAR_DEFINE_AUTO( r_ripple_spawntime, "0.1", FCVAR_GLCONFIG|FCVAR_ARCHIVE, "how fast new ripples spawn" );
+ CVAR_DEFINE_AUTO( r_large_lightmaps, "0", FCVAR_GLCONFIG|FCVAR_LATCH, "enable larger lightmap atlas textures (might break custom renderer mods)" );
+ CVAR_DEFINE_AUTO( r_scene_scale, "1.0", FCVAR_GLCONFIG, "render the 3D scene at this fraction of the window resolution (0.1 to 8.0), HUD is unaffected" );
+ 
 @@ -1252,6 +1252,7 @@
  	gEngfuncs.Cvar_RegisterVariable( &r_vbo_detail );
  	gEngfuncs.Cvar_RegisterVariable( &r_large_lightmaps );
@@ -1333,25 +1351,35 @@
  	gEngfuncs.Cvar_RegisterVariable( &gl_texture_nearest );
 --- a/ref/gl/gl_rsurf.c
 +++ b/ref/gl/gl_rsurf.c
-@@ -1202,7 +1202,7 @@
+@@ -599,6 +599,9 @@
+ 			continue;	// not lit by this light
+ 
+ 		dlight_t *dl = &gp_dlights[lnum];
++
++		if( !GL_DlightOn( dl ))
++			continue;
+ 
+ 		// transform light origin to local bmodel space
+ 		if( !tr.modelviewIdentity )
+@@ -1202,7 +1205,7 @@
  	}
  
  	// render dynamic lightmaps
 -	if( r_dynamic->value )
-+	if( GL_DynLightsOn() )
++	if( GL_AnyDlightOn() )
  	{
  		LM_InitBlock();
  
-@@ -1455,7 +1455,7 @@
+@@ -1455,7 +1458,7 @@
  
  static qboolean R_CheckLightMap( msurface_t *fa )
  {
 -	if( unlikely( !r_dynamic->value ))
-+	if( unlikely( !GL_DynLightsOn() ))
++	if( unlikely( !GL_AnyDlightOn() ))
  		return false;
  
  	if( fa->dlightframe == tr.framecount )
-@@ -3758,7 +3758,10 @@
+@@ -3758,7 +3761,10 @@
  		R_DrawTriangleOutlines();
  
  		if( skychain )
@@ -2410,6 +2438,63 @@
  		return;
  
  	for( int i = 0; i < MAX_LOCALLIGHTS; i++ )
+@@ -1285,6 +1285,29 @@
+ 			}
+ 		}
+ 	}
++}
++
++// R_EntityDynamicLight skips every dlight when r_dynamic is 0; let it through for a model the flashlight is on
++static void R_StudioFlashlitLight( cl_entity_t *ent, alight_t *plight )
++{
++	const float saved = r_dynamic->value;
++
++	if( ent && !saved )
++	{
++		for( int i = 0; i < MAX_DLIGHTS; i++ )
++		{
++			const dlight_t *dl = &gp_dlights[i];
++
++			if( dl->die >= g_studio.time && GL_IsFlashlight( dl ) && VectorDistance( ent->origin, dl->origin ) < dl->radius )
++			{
++				r_dynamic->value = 1.0f;
++				break;
++			}
++		}
++	}
++
++	R_EntityDynamicLight( ent, plight, FBitSet( RI.rvp.flags, RF_DRAW_WORLD ), g_studio.time, g_studio.lightspot, g_studio.lightvec );
++	r_dynamic->value = saved;
+ }
+ 
+ /*
+@@ -3077,7 +3100,7 @@
+ 			RI.currententity->curstate.body = 1; // force helmet
+ 
+ 		lighting.plightvec = dir;
+-		R_EntityDynamicLight( RI.currententity, &lighting, FBitSet( RI.rvp.flags, RF_DRAW_WORLD ), g_studio.time, g_studio.lightspot, g_studio.lightvec );
++		R_StudioFlashlitLight( RI.currententity, &lighting );
+ 
+ 		R_StudioEntityLight( &lighting );
+ 
+@@ -3194,7 +3217,7 @@
+ 	if( flags & STUDIO_RENDER )
+ 	{
+ 		lighting.plightvec = dir;
+-		R_EntityDynamicLight( RI.currententity, &lighting, FBitSet( RI.rvp.flags, RF_DRAW_WORLD ), g_studio.time, g_studio.lightspot, g_studio.lightvec );
++		R_StudioFlashlitLight( RI.currententity, &lighting );
+ 
+ 		R_StudioEntityLight( &lighting );
+ 
+@@ -3529,7 +3552,7 @@
+ 
+ static void pfnStudioDynamicLight( cl_entity_t *ent, alight_t *plight )
+ {
+-	R_EntityDynamicLight( ent, plight, FBitSet( RI.rvp.flags, RF_DRAW_WORLD ), g_studio.time, g_studio.lightspot, g_studio.lightvec );
++	R_StudioFlashlitLight( ent, plight );
+ }
+ 
+ qboolean R_StudioFillAPI( engine_studio_api_t *api, r_studio_interface_t *pDefaultDraw )
 --- a/ref/gl/gl_warp.c
 +++ b/ref/gl/gl_warp.c
 @@ -318,6 +318,9 @@

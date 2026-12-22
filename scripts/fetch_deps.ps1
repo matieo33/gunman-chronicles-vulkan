@@ -35,4 +35,20 @@ if (-not (Test-Path "$SdlDir\include\SDL.h")) {
 }
 Write-Host "SDL2 at $SdlDir"
 
+if (-not (Test-Path "$FfmpegDir\include\libavformat\avformat.h")) {
+  $name = "$FfmpegName.zip"
+  $tmp = Join-Path $BuildDir "download"
+  if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
+  New-Item -ItemType Directory -Force $tmp | Out-Null
+  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+  Invoke-WebRequest "https://github.com/BtbN/FFmpeg-Builds/releases/download/$FfmpegRelease/$name" -OutFile "$tmp\$name" -UseBasicParsing
+  $hash = (Get-FileHash "$tmp\$name" -Algorithm SHA256).Hash
+  if ($hash -ne $FfmpegSha256) { throw "FFmpeg checksum mismatch: expected $FfmpegSha256, got $hash" }
+  Expand-Archive "$tmp\$name" "$tmp\ffmpeg"
+  New-Item -ItemType Directory -Force (Split-Path $FfmpegDir) | Out-Null
+  Move-Item "$tmp\ffmpeg\$FfmpegName" $FfmpegDir
+  Remove-Item $tmp -Recurse -Force
+}
+Write-Host "FFmpeg at $FfmpegDir"
+
 Invoke-Checked "Applying patches" { python -I "$PSScriptRoot\patches.py" apply $EngineDir }

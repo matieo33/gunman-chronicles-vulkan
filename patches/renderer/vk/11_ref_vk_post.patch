@@ -1,0 +1,2068 @@
+--- a/ref/vk/vk_cvar.c
++++ b/ref/vk/vk_cvar.c
+@@ -1,3 +1,6 @@
++#include "vk_fog.h"
++#include "vk_ripple.h"
++#include "vk_post.h"
+ #include "vk_cvar.h"
+ #include "vk_common.h"
+ #include "vk_core.h"
+@@ -20,6 +23,9 @@
+ {
+ #define gEngfuncs gEngine // ...
+ 	RETRIEVE_ENGINE_SHARED_CVAR_LIST()
++	R_VkPostRegisterCvars();
++	R_VkRippleRegisterCvars();
++	R_VkFogRegisterCvars();
+ 
+ 	r_dlight_virtual_radius = gEngine.Cvar_Get( "r_dlight_virtual_radius", "3", FCVAR_GLCONFIG, "increase dlight radius virtually by this amount" );
+ 	r_lighting_modulate = gEngine.Cvar_Get( "r_lighting_modulate", "0.6", FCVAR_ARCHIVE, "lightstyles modulate scale" );
+@@ -40,7 +46,11 @@
+ 	rt_capable = gEngine.Cvar_Get( "rt_capable", vk_core.rtx ? "1" : "0", FCVAR_READ_ONLY, "" );
+ 
+ 	if (vk_core.rtx) {
+-		rt_enable = gEngine.Cvar_Get( "rt_enable", "1", FCVAR_GLCONFIG, "Enable or disable Ray Tracing mode" );
++		// off by default: the classic renderer is the game's intended look. Menu: Video > Ray tracing.
++		rt_enable = gEngine.Cvar_Get( "vk_raytracing", "0", FCVAR_GLCONFIG, "Enable or disable Ray Tracing mode" );
++		rt_brightness = gEngine.Cvar_Get( "rt_brightness", "4", FCVAR_GLCONFIG, "Exposure of the ray traced picture" );
++		rt_fill = gEngine.Cvar_Get( "rt_fill", "0.02", FCVAR_GLCONFIG, "Ambient light added to the ray traced picture, so unlit rooms are not black" );
++		rt_lamps = gEngine.Cvar_Get( "rt_lamps", "1", FCVAR_GLCONFIG, "Light emitted by lamp textures, applies on map load" );
+ 		rt_bounces = gEngine.Cvar_Get( "rt_bounces", "3", FCVAR_GLCONFIG, "Path tracing ray bounces" );
+ 		rt_only_diffuse_gi = gEngine.Cvar_Get("rt_only_diffuse_gi", "", FCVAR_GLCONFIG, "Make global illumination only diffuse");
+ 		rt_separated_reflection = gEngine.Cvar_Get("rt_separated_reflection", "", FCVAR_GLCONFIG, "Add separated high quality reflection pass");
+@@ -48,6 +58,6 @@
+ 		rt_disable_gi = gEngine.Cvar_Get("rt_disable_gi", "", FCVAR_GLCONFIG, "Disable global illumination calculation");
+ 		rt_spatial_reconstruction = gEngine.Cvar_Get("rt_spatial_reconstruction", "", FCVAR_GLCONFIG, "Apply spatial reconstruction to specular");
+ 	} else {
+-		rt_enable = gEngine.Cvar_Get( "rt_enable", "0", FCVAR_READ_ONLY, "DISABLED: Ray tracing is not supported by your hardware/drivers" );
++		rt_enable = gEngine.Cvar_Get( "vk_raytracing", "0", FCVAR_READ_ONLY, "DISABLED: Ray tracing is not supported by your hardware/drivers" );
+ 	}
+ }
+--- a/ref/vk/vk_lightmap.c
++++ b/ref/vk/vk_lightmap.c
+@@ -1,3 +1,5 @@
++#include "vk_framectl.h" // vk_frame
++#include "vk_post.h"
+ #include "vk_lightmap.h"
+ #include "vk_common.h"
+ #include "r_textures.h"
+@@ -397,9 +399,12 @@
+ 
+ static void LM_UploadSurfaceRegions( const model_t *model, int atlas_count, qboolean all_surfaces, qboolean dynamic )
+ {
+-	for( int i = 0; i < model->nummodelsurfaces; ++i )
+-	{
+-		msurface_t *const surf = model->surfaces + model->firstmodelsurface + i;
++	// a full rebuild (gamma, brightness) covers the brush entities' surfaces too, they share the world's array
++	const int first = all_surfaces ? 0 : model->firstmodelsurface;
++	const int count = all_surfaces ? model->numsurfaces : model->nummodelsurfaces;
++	for( int i = 0; i < count; ++i )
++	{
++		msurface_t *const surf = model->surfaces + first + i;
+ 		const qboolean dlighted = dynamic && surf->dlightframe == g_dlight_frame;
+ 		if( FBitSet( surf->flags, SURF_DRAWTILED ) || !surf->samples )
+ 			continue;
+@@ -511,7 +516,7 @@
+ 	{
+ 		const dlight_t *l = &globals.dlights[i];
+ 
+-		if( l->die < gp_cl->time || !l->radius )
++		if( l->die < gp_cl->time || !l->radius || !VK_DlightOn( l ))
+ 			continue;
+ 
+ 		R_MarkLights( l, 1 << i, model->nodes, model, framecount );
+@@ -533,7 +538,7 @@
+ 	{
+ 		dlight_t *l = &globals.dlights[i];
+ 
+-		if( l->die < gp_cl->time || !l->radius )
++		if( l->die < gp_cl->time || !l->radius || !VK_DlightOn( l ))
+ 			continue;
+ 
+ 		vec3_t oldorigin = Vec3( l->origin );
+@@ -582,7 +587,7 @@
+ 	const qboolean have_active_dlights = LM_HasActiveDlights();
+ 	const qboolean update_all_surfaces = g_force_full_rebuild;
+ 	g_dlight_frame++;
+-	if( r_dynamic->value && have_active_dlights )
++	if( VK_AnyDlightOn() && have_active_dlights )
+ 		R_PushDlights( world, g_dlight_frame );
+ 
+ 	g_force_full_rebuild = false;
+@@ -592,7 +597,7 @@
+ 
+ void VK_UpdateBrushLightmap( const model_t *model, const matrix4x4 *transform )
+ {
+-	if( CVAR_TO_BOOL( rt_enable ) || model == WORLDMODEL || !model->lightdata )
++	if( vk_frame.rtx_enabled || model == WORLDMODEL || !model->lightdata )
+ 		return;
+ 
+ 	const int atlas_count = gl_lms.current_lightmap_texture;
+@@ -600,7 +605,7 @@
+ 		return;
+ 
+ 	const qboolean have_active_dlights = LM_HasActiveDlights();
+-	if( r_dynamic->value && have_active_dlights )
++	if( VK_AnyDlightOn() && have_active_dlights )
+ 		R_PushDlightsForBmodel( model, g_dlight_frame, *transform );
+ 
+ 	g_lightmap_object_matrix = transform;
+--- a/ref/vk/vk_sprite.c
++++ b/ref/vk/vk_sprite.c
+@@ -1,3 +1,4 @@
++#include "vk_post.h"
+ #include "vk_sprite.h"
+ #include "r_textures.h"
+ #include "camera.h"
+@@ -671,6 +672,10 @@
+ 		GL_Cull( GL_NONE );
+ 	*/
+ 
++	// make smoke sprites denser so things behind them are properly hidden
++	if( R_VkPostSmoke() > 1.0f && ( e->curstate.rendermode == kRenderTransAlpha || e->curstate.rendermode == kRenderTransTexture ) && Q_stristr( model->name, "smoke" ))
++		blend = Q_min( 1.0f, blend * R_VkPostSmoke( ));
++
+ 	if( oldframe == frame )
+ 	{
+ 		// draw the single non-lerped frame
+--- a/ref/vk/vulkan/VPipeline.c
++++ b/ref/vk/vulkan/VPipeline.c
+@@ -159,7 +159,7 @@
+ 		.pColorBlendState = &color_blend,
+ 		.pDepthStencilState = &depth,
+ 		.layout = ci->layout,
+-		.renderPass = vk_frame.render_pass.raster,
++		.renderPass = ci->render_pass ? ci->render_pass : vk_frame.render_pass.raster,
+ 		.pDynamicState = &dynamic_state_create_info,
+ 		.subpass = 0,
+ 	};
+--- a/ref/vk/vulkan/VPipeline.h
++++ b/ref/vk/vulkan/VPipeline.h
+@@ -36,6 +36,8 @@
+   VkBlendOp                alphaBlendOp;
+ 
+   VkCullModeFlags cullMode;
++
++	VkRenderPass render_pass; // optional, default: the window raster pass
+ } vk_pipeline_graphics_create_info_t;
+ 
+ VkPipeline VK_PipelineGraphicsCreate(const vk_pipeline_graphics_create_info_t *ci);
+--- /dev/null
++++ b/ref/vk/shaders/post.vert
+@@ -0,0 +1,10 @@
++#version 450
++
++// one triangle covering the target; uv has y pointing up like the OpenGL post shaders expect
++layout(location=0) out vec2 uv;
++
++void main() {
++	const vec2 p = vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2);
++	gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
++	uv = vec2(p.x, 1.0 - p.y);
++}
+--- /dev/null
++++ b/ref/vk/shaders/post_aoblur.frag
+@@ -0,0 +1,20 @@
++#version 450
++// Generated from post_fs_aoblur in ref/gl/gl_fbo.c; keep the two in step.
++#extension GL_GOOGLE_include_directive : require
++#include "post_common.glsl"
++layout(set=0, binding=1) uniform sampler2D tex;
++layout(set=0, binding=2) uniform sampler2D depthtex;
++#define dir pc.dir
++#define zp ubo.zp_texel.xy
++
++float lin(float d){ float z = d * 2.0 - 1.0; return 2.0 * zp.x * zp.y / (zp.y + zp.x - z * (zp.y - zp.x)); }
++void main(){
++  float dc = T(depthtex, uv).r; float Lc = lin(dc);
++  float sum = 0.0, wsum = 0.0;
++  for (int i = -3; i <= 3; i++) {
++    vec2 o = uv + dir * float(i);
++    float Ld = lin(T(depthtex, o).r);
++    float w = max(0.0, 1.0 - abs(Ld - Lc) / (Lc * 0.04 + 2.0)) * (1.0 - abs(float(i)) * 0.12);
++    sum += T(tex, o).r * w; wsum += w; }
++  float a = sum / max(wsum, 0.0001);
++  outColor = vec4(a, a, a, 1.0); }
+--- /dev/null
++++ b/ref/vk/shaders/post_blur.frag
+@@ -0,0 +1,11 @@
++#version 450
++// Generated from post_fs_blur in ref/gl/gl_fbo.c; keep the two in step.
++#extension GL_GOOGLE_include_directive : require
++#include "post_common.glsl"
++layout(set=0, binding=1) uniform sampler2D tex;
++#define dir pc.dir
++
++void main(){ vec3 c = T(tex, uv).rgb * 0.227027;
++  c += (T(tex, uv + dir * 1.3846).rgb + T(tex, uv - dir * 1.3846).rgb) * 0.3162162;
++  c += (T(tex, uv + dir * 3.2308).rgb + T(tex, uv - dir * 3.2308).rgb) * 0.0702703;
++  outColor = vec4(c, 1.0); }
+--- /dev/null
++++ b/ref/vk/shaders/post_bright.frag
+@@ -0,0 +1,9 @@
++#version 450
++// Generated from post_fs_bright in ref/gl/gl_fbo.c; keep the two in step.
++#extension GL_GOOGLE_include_directive : require
++#include "post_common.glsl"
++layout(set=0, binding=1) uniform sampler2D tex;
++#define thresh ubo.bright.x
++
++void main(){ vec3 c = T(tex, uv).rgb; float l = max(c.r, max(c.g, c.b));
++  float k = clamp((l - thresh) / (1.0 - thresh + 0.001), 0.0, 1.0); outColor = vec4(c * k, 1.0); }
+--- /dev/null
++++ b/ref/vk/shaders/post_common.glsl
+@@ -0,0 +1,28 @@
++// Shared by the post shaders. The bodies are the OpenGL ones, which assume texture coordinates with y pointing up:
++// uv is produced that way by post.vert, and T() and FRAGCOORD convert for Vulkan.
++layout(set=0, binding=0, std140) uniform PostUBO {
++	vec4 zp_texel;
++	vec4 tanfov_dtexel;
++	vec4 bright; // threshold, bloom, exposure, contrast
++	vec4 grade;  // saturation, vignette, sharpen, aoamt
++	vec4 misc;   // fxaa, nlights, dlspec, bump
++	vec4 misc2;  // dazzle, edir.xy, ssao radius
++	vec4 sunv, suncol, upv, mr, mu, mf;
++	vec4 w0;     // skyk, shafts, sunglow, sunshadow
++	vec4 w1;     // bounce, ssr, skypunch, volumetric
++	vec4 w2;     // motion blur, depth of field, focus
++	vec4 lpos[8];
++	vec4 lcol[8];
++	vec4 ldir[8];
++} ubo;
++
++layout(push_constant) uniform PC {
++	vec2 dir;
++	float height; // of the target being drawn
++} pc;
++
++layout(location=0) in vec2 uv;
++layout(location=0) out vec4 outColor;
++
++#define T(s, p) textureLod((s), vec2((p).x, 1.0 - (p).y), 0.0)
++#define FRAGCOORD vec2(gl_FragCoord.x, pc.height - gl_FragCoord.y)
+--- /dev/null
++++ b/ref/vk/shaders/post_comp.frag
+@@ -0,0 +1,100 @@
++#version 450
++// Generated from post_fs_comp in ref/gl/gl_fbo.c; keep the two in step.
++#extension GL_GOOGLE_include_directive : require
++#include "post_common.glsl"
++layout(set=0, binding=1) uniform sampler2D scene;
++layout(set=0, binding=2) uniform sampler2D bloomtex;
++layout(set=0, binding=3) uniform sampler2D aotex;
++layout(set=0, binding=4) uniform sampler2D depthtex;
++#define zp ubo.zp_texel.xy
++#define texel ubo.zp_texel.zw
++#define tanfov ubo.tanfov_dtexel.xy
++#define bloom ubo.bright.y
++#define exposure ubo.bright.z
++#define contrast ubo.bright.w
++#define saturation ubo.grade.x
++#define vignette ubo.grade.y
++#define sharpen ubo.grade.z
++#define aoamt ubo.grade.w
++#define fxaa ubo.misc.x
++#define nlights ubo.misc.y
++#define dlspec ubo.misc.z
++#define bump ubo.misc.w
++#define dazzle ubo.misc2.x
++#define edir ubo.misc2.yz
++#define lpos ubo.lpos
++#define lcol ubo.lcol
++#define ldir ubo.ldir
++
++float lin(float d){ float z = d * 2.0 - 1.0; return 2.0 * zp.x * zp.y / (zp.y + zp.x - z * (zp.y - zp.x)); }
++vec3 posAt(vec2 p){ float L = lin(T(depthtex, p).r); return vec3((p * 2.0 - 1.0) * tanfov * L, L); }
++vec3 dynlights(vec2 p, vec3 base, vec2 g){
++  float d0 = T(depthtex, p).r; if (d0 < 0.3 || d0 > 0.99999) return vec3(0.0);
++  vec3 P = posAt(p);
++  vec3 a1 = posAt(p + vec2(texel.x, 0.0)), a0 = posAt(p - vec2(texel.x, 0.0)), b1 = posAt(p + vec2(0.0, texel.y)), b0 = posAt(p - vec2(0.0, texel.y));
++  vec3 dx = abs(a1.z - P.z) < abs(P.z - a0.z) ? a1 - P : P - a0; vec3 dy = abs(b1.z - P.z) < abs(P.z - b0.z) ? b1 - P : P - b0;
++  vec3 N = normalize(cross(dx, dy)); if (dot(N, P) > 0.0) N = -N;
++  N = normalize(N - (normalize(dx) * g.x + normalize(dy) * g.y) * bump * 3.0);
++  vec3 V = normalize(-P); vec3 acc = vec3(0.0);
++  for (int i = 0; i < 8; i++) {
++    if (float(i) >= nlights) break;
++    vec3 dv = lpos[i].xyz - P; float dist = length(dv); float R = lpos[i].w;
++    if (dist >= R || dist < 0.001) continue;
++    vec3 Ld = dv / dist; float att = 1.0 - dist / R; att *= att;
++    if (lcol[i].w > 0.5) att *= 0.5 * smoothstep(ldir[i].w, ldir[i].w + 0.08, dot(-Ld, ldir[i].xyz)) * smoothstep(0.0, 24.0, dist);
++    float diff = clamp(dot(N, Ld) * 0.8 + 0.2, 0.0, 1.0);
++    float vis = 1.0; float eyed = length(lpos[i].xyz); float sh = smoothstep(40.0, 240.0, eyed);
++    for (int s = 1; s <= 8; s++) {
++      vec3 Q = P + dv * (float(s) / 9.0); if (Q.z < 1.0) break;
++      vec2 q = (Q.xy / Q.z) / tanfov * 0.5 + 0.5;
++      if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) break;
++      float dq = T(depthtex, q).r; if (dq < 0.3 || dq > 0.99999) continue;
++      float Lq = lin(dq);
++      if (Lq < Q.z - 3.0 && Q.z - Lq < dist * 0.5 + 12.0) { vis = 1.0 - 0.6 * sh; break; }
++    }
++    float spec = pow(max(dot(N, normalize(Ld + V)), 0.0), 24.0) * dlspec;
++    acc += lcol[i].rgb * att * vis * (diff * (vec3(0.3) + base * 1.4) + spec);
++  }
++  return acc / (1.0 + acc * 0.8); }
++float V(vec2 p){ float d = T(depthtex, p).r; if (d < 0.3) return -50.0 - 500.0 * (0.3 - d); if (d > 0.99999) return 100000.0;
++  float z = d * 2.0 - 1.0; return 2.0 * zp.x * zp.y / (zp.y + zp.x - z * (zp.y - zp.x)); }
++float edge(vec2 p){ float c = V(p); float m = 0.0;
++  m = max(m, abs(V(p + vec2(texel.x, 0.0)) - c) - (0.02 * abs(c) + 1.0)); m = max(m, abs(V(p - vec2(texel.x, 0.0)) - c) - (0.02 * abs(c) + 1.0));
++  m = max(m, abs(V(p + vec2(0.0, texel.y)) - c) - (0.02 * abs(c) + 1.0)); m = max(m, abs(V(p - vec2(0.0, texel.y)) - c) - (0.02 * abs(c) + 1.0));
++  return m > 0.0 ? 1.0 : 0.0; }
++vec3 fx(vec2 p){
++  vec3 luma = vec3(0.299, 0.587, 0.114);
++  vec3 nw = T(scene, p + vec2(-1.0, -1.0) * texel).rgb, ne = T(scene, p + vec2(1.0, -1.0) * texel).rgb;
++  vec3 sw = T(scene, p + vec2(-1.0, 1.0) * texel).rgb, se = T(scene, p + vec2(1.0, 1.0) * texel).rgb;
++  vec3 m = T(scene, p).rgb;
++  float lnw = dot(nw, luma), lne = dot(ne, luma), lsw = dot(sw, luma), lse = dot(se, luma), lm = dot(m, luma);
++  float lmin = min(lm, min(min(lnw, lne), min(lsw, lse))), lmax = max(lm, max(max(lnw, lne), max(lsw, lse)));
++  vec2 dir = vec2(-((lnw + lne) - (lsw + lse)), ((lnw + lsw) - (lne + lse)));
++  float red = max((lnw + lne + lsw + lse) * 0.03125, 1.0 / 128.0);
++  float rcp = 1.0 / (min(abs(dir.x), abs(dir.y)) + red);
++  dir = min(vec2(4.0), max(vec2(-4.0), dir * rcp)) * texel;
++  vec3 a = 0.5 * (T(scene, p + dir * (1.0 / 3.0 - 0.5)).rgb + T(scene, p + dir * (2.0 / 3.0 - 0.5)).rgb);
++  vec3 b = a * 0.5 + 0.25 * (T(scene, p + dir * -0.5).rgb + T(scene, p + dir * 0.5).rgb);
++  float lb = dot(b, luma);
++  return (lb < lmin || lb > lmax) ? a : b; }
++void main(){
++  vec3 c = (fxaa > 0.5 && edge(uv) > 0.5) ? fx(uv) : T(scene, uv).rgb;
++  if (sharpen > 0.0) {
++    vec3 n = T(scene, uv + vec2(texel.x, 0.0)).rgb + T(scene, uv - vec2(texel.x, 0.0)).rgb
++           + T(scene, uv + vec2(0.0, texel.y)).rgb + T(scene, uv - vec2(0.0, texel.y)).rgb;
++    c += (c - n * 0.25) * sharpen; }
++  c *= mix(1.0, T(aotex, uv).r, aoamt);
++  vec2 g = vec2(0.0); float dm = T(depthtex, uv).r;
++  if (bump > 0.0 && dm > 0.3 && dm < 0.99999 && edge(uv) < 0.5) {
++    vec3 lw = vec3(0.299, 0.587, 0.114); vec2 o = texel * 1.5;
++    g = vec2(dot(T(scene, uv + vec2(o.x, 0.0)).rgb - T(scene, uv - vec2(o.x, 0.0)).rgb, lw), dot(T(scene, uv + vec2(0.0, o.y)).rgb - T(scene, uv - vec2(0.0, o.y)).rgb, lw));
++    g = clamp(g, -0.25, 0.25);
++    c *= 1.0 + clamp(dot(g, edir) * bump * 1.4, -0.3, 0.3); }
++  if (nlights > 0.5) c += dynlights(uv, c, g);
++  c += T(bloomtex, uv).rgb * bloom;
++  c *= exposure;
++  c = mix(c, vec3(dot(c, vec3(0.333)) + 0.15), clamp(dazzle * 0.3, 0.0, 0.4));
++  c = (c - 0.5) * contrast + 0.5;
++  float gs = dot(c, vec3(0.299, 0.587, 0.114)); c = mix(vec3(gs), c, saturation);
++  vec2 d = uv - 0.5; c *= 1.0 - dot(d, d) * vignette * 1.6;
++  outColor = vec4(clamp(c, 0.0, 1.0), 1.0); }
+--- /dev/null
++++ b/ref/vk/shaders/post_copy.frag
+@@ -0,0 +1,9 @@
++#version 450
++// stands in for the linear framebuffer blits of the OpenGL version
++#extension GL_GOOGLE_include_directive : require
++#include "post_common.glsl"
++layout(set=0, binding=1) uniform sampler2D tex;
++
++void main() {
++	outColor = vec4(T(tex, uv).rgb, 1.0);
++}
+--- /dev/null
++++ b/ref/vk/shaders/post_ssao.frag
+@@ -0,0 +1,41 @@
++#version 450
++// Generated from post_fs_ssao in ref/gl/gl_fbo.c; keep the two in step.
++#extension GL_GOOGLE_include_directive : require
++#include "post_common.glsl"
++layout(set=0, binding=1) uniform sampler2D depthtex;
++#define tanfov ubo.tanfov_dtexel.xy
++#define zp ubo.zp_texel.xy
++#define radius ubo.misc2.w
++#define dtexel ubo.tanfov_dtexel.zw
++
++float lin(float d){ float z = d * 2.0 - 1.0; return 2.0 * zp.x * zp.y / (zp.y + zp.x - z * (zp.y - zp.x)); }
++float depthAt(vec2 p){ float d = T(depthtex, p).r; if (d < 0.3 || d > 0.99999) return 100000.0; return lin(d); }
++vec3 posAt(vec2 p, float L){ vec2 n = p * 2.0 - 1.0; return vec3(n * tanfov * L, L); }
++void main(){
++  float d0 = T(depthtex, uv).r;
++  if (d0 < 0.3 || d0 > 0.99999) { outColor = vec4(1.0); return; }
++  float L = lin(d0); vec3 P = posAt(uv, L);
++  float lx1 = depthAt(uv + vec2(dtexel.x, 0.0)), lx0 = depthAt(uv - vec2(dtexel.x, 0.0));
++  float ly1 = depthAt(uv + vec2(0.0, dtexel.y)), ly0 = depthAt(uv - vec2(0.0, dtexel.y));
++  vec3 dx = abs(lx1 - L) < abs(L - lx0) ? posAt(uv + vec2(dtexel.x, 0.0), lx1) - P : P - posAt(uv - vec2(dtexel.x, 0.0), lx0);
++  vec3 dy = abs(ly1 - L) < abs(L - ly0) ? posAt(uv + vec2(0.0, dtexel.y), ly1) - P : P - posAt(uv - vec2(0.0, dtexel.y), ly0);
++  vec3 N = normalize(cross(dx, dy)); if (dot(N, P) > 0.0) N = -N;
++  float noise = fract(52.9829189 * fract(dot(FRAGCOORD, vec2(0.06711056, 0.00583715))));
++  float occ = 0.0;
++  for (int i = 0; i < 12; i++) {
++    float fi = float(i);
++    float zc = 1.0 - 2.0 * (fi + 0.5) / 12.0; float rr = sqrt(max(0.0, 1.0 - zc * zc));
++    float phi = fi * 2.39996 + noise * 6.2831;
++    vec3 v = vec3(rr * cos(phi), rr * sin(phi), zc);
++    if (dot(v, N) < 0.0) v = -v;
++    float s = (fi + 1.0) / 12.0; s = 0.15 + 0.85 * s * s;
++    vec3 S = P + v * radius * s;
++    if (S.z < 1.0) continue;
++    vec2 suv = (S.xy / S.z) / tanfov * 0.5 + 0.5;
++    float Ls = depthAt(suv);
++    float bias = 1.0 + 0.004 * L;
++    float range = smoothstep(0.0, 1.0, radius / max(abs(L - Ls), 0.001));
++    occ += (Ls < S.z - bias ? 1.0 : 0.0) * range;
++  }
++  float ao = clamp(1.0 - occ / 12.0 * 1.3, 0.0, 1.0);
++  outColor = vec4(ao, ao, ao, 1.0); }
+--- /dev/null
++++ b/ref/vk/shaders/post_world.frag
+@@ -0,0 +1,167 @@
++#version 450
++// Generated from post_fs_world in ref/gl/gl_fbo.c; keep the two in step.
++#extension GL_GOOGLE_include_directive : require
++#include "post_common.glsl"
++layout(set=0, binding=1) uniform sampler2D scene;
++layout(set=0, binding=2) uniform sampler2D depthtex;
++layout(set=0, binding=3) uniform sampler2D lowtex;
++#define zp ubo.zp_texel.xy
++#define texel ubo.zp_texel.zw
++#define tanfov ubo.tanfov_dtexel.xy
++#define sunv ubo.sunv.xyz
++#define suncol ubo.suncol.xyz
++#define upv ubo.upv.xyz
++#define mr ubo.mr.xyz
++#define mu ubo.mu.xyz
++#define mf ubo.mf.xyz
++#define skyk ubo.w0.x
++#define shafts ubo.w0.y
++#define sunglow ubo.w0.z
++#define sunshadow ubo.w0.w
++#define bounce ubo.w1.x
++#define ssr ubo.w1.y
++#define skypunch ubo.w1.z
++#define vol ubo.w1.w
++#define mblur ubo.w2.x
++#define dof ubo.w2.y
++#define doffocus ubo.w2.z
++#define nlights ubo.misc.y
++#define lpos ubo.lpos
++#define lcol ubo.lcol
++#define ldir ubo.ldir
++
++const vec3 lum = vec3(0.299, 0.587, 0.114);
++float lin(float d){ float z = d * 2.0 - 1.0; return 2.0 * zp.x * zp.y / (zp.y + zp.x - z * (zp.y - zp.x)); }
++vec3 posAt(vec2 p){ float L = lin(T(depthtex, p).r); return vec3((p * 2.0 - 1.0) * tanfov * L, L); }
++vec2 toUV(vec3 Q){ return (Q.xy / Q.z) / tanfov * 0.5 + 0.5; }
++vec3 normalAt(vec2 p, vec3 P){
++  vec3 a1 = posAt(p + vec2(texel.x, 0.0)), a0 = posAt(p - vec2(texel.x, 0.0)), b1 = posAt(p + vec2(0.0, texel.y)), b0 = posAt(p - vec2(0.0, texel.y));
++  vec3 dx = abs(a1.z - P.z) < abs(P.z - a0.z) ? a1 - P : P - a0; vec3 dy = abs(b1.z - P.z) < abs(P.z - b0.z) ? b1 - P : P - b0;
++  vec3 N = normalize(cross(dx, dy)); if (dot(N, P) > 0.0) N = -N; return N; }
++void main(){
++  vec3 c = T(scene, uv).rgb;
++  float d0 = T(depthtex, uv).r;
++  bool isSky = d0 > 0.99999; bool isVM = d0 < 0.3;
++  vec3 rd = normalize(vec3((uv * 2.0 - 1.0) * tanfov, 1.0));
++  float jit = fract(52.9829189 * fract(dot(FRAGCOORD, vec2(0.06711056, 0.00583715))));
++
++  if (mblur > 0.0 && !isVM) {
++    vec3 pv = vec3(dot(mr, rd), dot(mu, rd), dot(mf, rd));
++    if (pv.z > 0.1) {
++      vec2 v = (uv - (pv.xy / pv.z / tanfov * 0.5 + 0.5)) * mblur;
++      float len = length(v);
++      if (len > 0.0006) {
++        if (len > 0.05) v *= 0.05 / len;
++        vec3 acc = c; float w = 1.0;
++        for (int i = 0; i < 8; i++) {
++          vec2 q = uv + v * ((float(i) + jit) / 8.0 - 0.5);
++          if (T(depthtex, q).r > 0.3) { acc += T(scene, q).rgb; w += 1.0; }
++        }
++        c = acc / w;
++      }
++    }
++  }
++
++  if (isSky) {
++    if (skypunch > 0.0) c = mix(vec3(dot(c, lum)), c, 1.0 + skypunch) * (1.0 + skypunch * 0.15);
++    float s = max(dot(rd, sunv), 0.0);
++    c += suncol * skyk * sunglow * (pow(s, 700.0) * 5.0 + pow(s, 24.0) * 0.3);
++  } else if (!isVM) {
++    vec3 P = posAt(uv);
++    vec3 N = normalAt(uv, P);
++    if (bounce > 0.0) {
++      vec3 lf = T(lowtex, uv).rgb;
++      c += lf * bounce * 0.22 * (1.0 - clamp(dot(c, lum) * 1.6, 0.0, 1.0));
++    }
++    if (sunshadow > 0.0 && skyk > 0.01) {
++      float ndl = dot(N, sunv);
++      if (ndl > 0.05) {
++        float occ = 0.0; float vis = 1.0;
++        for (int s = 1; s <= 12; s++) {
++          vec3 Q = P + sunv * (float(s) * 7.0 + 3.0); if (Q.z < 1.0) break;
++          vec2 q = toUV(Q); if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) break;
++          float dq = T(depthtex, q).r; if (dq < 0.3 || dq > 0.99999) continue;
++          float Lq = lin(dq);
++          if (Lq < Q.z - 2.0 && Q.z - Lq < 60.0) occ += 1.0;
++        }
++        vis = 1.0 - smoothstep(0.0, 5.0, occ);
++        float k = sunshadow * skyk;
++        c *= 1.0 - k * 0.45 * (1.0 - vis) * smoothstep(0.05, 0.4, ndl);
++        c += c * suncol * ndl * vis * 0.15 * k;
++      }
++    }
++    if (ssr > 0.0) {
++      float up = dot(N, upv);
++      float vdn = clamp(dot(-rd, N), 0.0, 1.0);
++      float fres = pow(1.0 - vdn, 3.0);
++      float l0 = dot(c, lum);
++      float var = abs(dot(T(scene, uv + vec2(texel.x * 2.0, 0.0)).rgb - T(scene, uv - vec2(texel.x * 2.0, 0.0)).rgb, lum))
++                + abs(dot(T(scene, uv + vec2(0.0, texel.y * 2.0)).rgb - T(scene, uv - vec2(0.0, texel.y * 2.0)).rgb, lum));
++      float gloss = 1.0 - smoothstep(0.012, 0.05, var);
++      if (up > 0.7 && fres > 0.02 && gloss > 0.05) {
++        vec3 R = reflect(rd, N);
++        vec3 hitc = vec3(0.0); float hitw = 0.0;
++        for (int i = 1; i <= 24; i++) {
++          float t = 6.0 * float(i) + 0.5 * float(i * i);
++          vec3 Q = P + R * t; if (Q.z < 1.0) break;
++          vec2 q = toUV(Q); if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) break;
++          float dq = T(depthtex, q).r; if (dq < 0.3) continue;
++          float Lq = lin(dq);
++          if (Lq < Q.z && Q.z - Lq < 18.0 + 0.08 * t) {
++            vec2 e = min(q, 1.0 - q); float edgef = clamp(min(e.x, e.y) * 8.0, 0.0, 1.0);
++            hitc = T(scene, q).rgb; hitw = edgef * (1.0 - float(i) / 26.0); break; }
++        }
++        float sk = ssr;
++        c = mix(c, hitc, clamp(fres * gloss * sk * hitw * 1.5, 0.0, 0.3));
++      }
++    }
++  }
++
++  if (shafts > 0.0 && sunv.z > 0.05 && skyk > 0.01) {
++    vec2 sunuv = toUV(sunv);
++    vec2 stp = (sunuv - uv) * 0.6 / 28.0;
++    vec2 p = uv + stp * jit; float acc = 0.0, decay = 1.0;
++    for (int i = 0; i < 28; i++) {
++      acc += (T(depthtex, p).r > 0.99999 ? 1.0 : 0.0) * decay; decay *= 0.955; p += stp;
++    }
++    float face = pow(max(dot(rd, sunv), 0.0), 2.0);
++    c += suncol * (acc / 28.0) * shafts * skyk * face * 0.7;
++  }
++
++  if (vol > 0.0 && nlights > 0.5) {
++    float L = isSky ? 700.0 : (isVM ? 120.0 : lin(d0));
++    float tmax = min(L / rd.z, 700.0);
++    vec3 acc = vec3(0.0);
++    for (int s = 0; s < 12; s++) {
++      vec3 X = rd * (tmax * (float(s) + jit) / 12.0);
++      for (int i = 0; i < 8; i++) {
++        if (float(i) >= nlights) break;
++        vec3 dv = X - lpos[i].xyz; float dist = length(dv); float R = lpos[i].w;
++        if (dist < R) {
++          float a = 1.0 - dist / R;
++          if (lcol[i].w > 0.5) {
++            float cs = dot(dv / max(dist, 0.001), ldir[i].xyz);
++            acc += lcol[i].rgb * a * a * smoothstep(ldir[i].w, ldir[i].w + 0.06, cs) * 0.35 * smoothstep(0.0, 40.0, dist);
++          } else acc += lcol[i].rgb * a * a * 0.12;
++        }
++      }
++    }
++    vec3 va = acc * (tmax / 12.0) * vol * 0.0016; c += va / (1.0 + va * 2.0);
++  }
++
++  if (dof > 0.0 && !isVM) {
++    float focus = doffocus > 1.0 ? doffocus : lin(T(depthtex, vec2(0.5)).r);
++    float L = isSky ? 3000.0 : lin(d0);
++    float coc = clamp(abs(L - focus) / (focus + 40.0) * dof, 0.0, 1.0);
++    if (coc > 0.02) {
++      vec3 acc = c; float w = 1.0;
++      for (int i = 0; i < 12; i++) {
++        float a = float(i) * 2.39996 + jit * 6.28; float r = sqrt((float(i) + 0.5) / 12.0) * coc * 9.0;
++        vec2 q = uv + vec2(cos(a), sin(a)) * r * texel;
++        if (T(depthtex, q).r > 0.3) { acc += T(scene, q).rgb; w += 1.0; }
++      }
++      c = mix(c, acc / w, min(1.0, coc * 1.5));
++    }
++  }
++  outColor = vec4(c, 1.0);
++}
+--- /dev/null
++++ b/ref/vk/vk_post.c
+@@ -0,0 +1,804 @@
++// Port of the OpenGL renderer's post-processing and world lighting (ref/gl/gl_fbo.c).
++// Cvar names, defaults, presets, pass order and constants match it; the shaders are generated from its GLSL.
++
++#include "vk_post.h"
++
++#include "vk_common.h"
++#include "vk_cvar.h"
++#include "vk_framectl.h"
++#include "vk_math.h"
++#include "camera.h"
++#include "vulkan/VBuffer.h"
++#include "vulkan/VImage.h"
++#include "vulkan/VSwapchain.h" // SWAPCHAIN_FORMAT
++#include "vulkan/VPipeline.h"
++
++#include "pmove.h" // movevars_t
++#include "cvardef.h"
++#include "r_efx.h" // dlight_t
++
++#include <math.h>
++#include <string.h>
++
++#define POST_LIGHTS 8
++
++typedef struct {
++	float zp_texel[4];
++	float tanfov_dtexel[4];
++	float bright[4], grade[4], misc[4], misc2[4];
++	float sunv[4], suncol[4], upv[4], mr[4], mu[4], mf[4];
++	float w0[4], w1[4], w2[4];
++	float lpos[POST_LIGHTS][4], lcol[POST_LIGHTS][4], ldir[POST_LIGHTS][4];
++} post_ubo_t;
++
++typedef struct {
++	float dir[2];
++	float height;
++} post_push_t;
++
++enum { IMG_SCENE, IMG_DEPTH, IMG_BLOOM0, IMG_BLOOM1, IMG_AO0, IMG_AO1, IMG_WORLD, IMG_COUNT };
++enum { PIPE_COPY, PIPE_BRIGHT, PIPE_BLUR, PIPE_SSAO, PIPE_AOBLUR, PIPE_WORLD, PIPE_COMP, PIPE_COUNT };
++
++// one descriptor set per (pass, inputs); SRC_W variants read the world lighting result instead of the scene
++enum {
++	SET_COPY, SET_BLUR_A, SET_BLUR_B, SET_WORLD, SET_BRIGHT_S, SET_BRIGHT_W, SET_SSAO, SET_AOBLUR_A, SET_AOBLUR_B,
++	SET_COMP_S, SET_COMP_W, SET_COUNT
++};
++
++#define BINDINGS 4
++
++static struct {
++	// cvars, same names and defaults as the OpenGL renderer
++	cvar_t *post, *bloom, *bloom_threshold, *exposure, *contrast, *saturation, *vignette, *ssao, *ssao_radius, *fxaa;
++	cvar_t *dlights_post, *dlights_intensity, *dlights_spec, *bump, *adapt, *adapt_key, *smoke;
++	cvar_t *world, *shafts, *sunglow, *sunshadow, *bounce, *ssr, *skypunch, *volumetric, *motionblur, *dof, *dof_focus, *sharpen;
++	cvar_t *quality, *gfx_version;
++
++	qboolean ready, failed, fresh;
++	uint32_t width, height;
++	VkRenderPass scene_pass, pass;
++	r_vk_image_t img[IMG_COUNT];
++	VkFramebuffer fb[IMG_COUNT], scene_fb;
++	VkSampler linear, nearest;
++	VkDescriptorSetLayout set_layout;
++	VkPipelineLayout layout;
++	VkPipeline pipe[PIPE_COUNT];
++	VkDescriptorPool pool;
++	VkDescriptorSet sets[MAX_CONCURRENT_FRAMES][SET_COUNT];
++	vk_buffer_t ubo[MAX_CONCURRENT_FRAMES], readback[MAX_CONCURRENT_FRAMES];
++	qboolean readback_pending[MAX_CONCURRENT_FRAMES];
++
++	// per frame state
++	qboolean sky_seen, comp_world;
++	float skyk, prev_r[3], prev_u[3], prev_f[3];
++	qboolean prev_valid;
++	double last_time, adapt_last;
++	float adapt_level, adapt_cur, adapt_meas;
++	int adapt_frame;
++} g_post = { .adapt_level = -1.0f, .adapt_meas = -1.0f, .adapt_cur = -1.0f };
++
++static const struct { const char *name; float v[4]; } gfx_presets[] =
++{
++	// name               low   med   high  ultra
++	{ "r_post",           { 0.0f, 1.0f, 1.0f, 1.0f }},
++	{ "r_bloom",          { 0.0f, 0.3f, 0.45f, 0.6f }},
++	{ "r_ssao",           { 0.0f, 0.0f, 0.9f, 1.0f }},
++	{ "r_fxaa",           { 0.0f, 1.0f, 1.0f, 1.0f }},
++	{ "r_sharpen",        { 0.0f, 0.1f, 0.15f, 0.2f }},
++	{ "r_dlights_post",   { 0.0f, 1.0f, 1.0f, 1.0f }},
++	{ "r_dynamic",        { 1.0f, 0.0f, 0.0f, 0.0f }},
++	{ "r_bump",           { 0.0f, 0.3f, 0.5f, 0.7f }},
++	{ "r_adapt",          { 0.0f, 0.6f, 1.0f, 1.0f }},
++	{ "r_world",          { 0.0f, 0.0f, 1.0f, 1.0f }},
++	{ "r_shafts",         { 0.0f, 0.0f, 0.6f, 0.9f }},
++	{ "r_sunglow",        { 0.0f, 0.0f, 1.0f, 1.0f }},
++	{ "r_sunshadow",      { 0.0f, 0.0f, 0.4f, 0.6f }},
++	{ "r_bounce",         { 0.0f, 0.0f, 0.6f, 0.8f }},
++	{ "r_ssr",            { 0.0f, 0.0f, 0.12f, 0.2f }},
++	{ "r_skypunch",       { 0.0f, 0.0f, 0.25f, 0.3f }},
++	{ "r_volumetric",     { 0.0f, 0.0f, 1.0f, 1.3f }},
++	{ "r_motionblur",     { 0.0f, 0.0f, 0.5f, 0.7f }},
++	{ "r_dof",            { 0.0f, 0.0f, 0.0f, 0.0f }},
++	{ "r_smoke",          { 1.0f, 1.7f, 1.7f, 1.7f }},
++};
++
++static void applyGfxPreset( int q )
++{
++	q = q < 0 ? 0 : ( q > 3 ? 3 : q );
++	for( int i = 0; i < (int)( sizeof( gfx_presets ) / sizeof( gfx_presets[0] )); i++ )
++		gEngine.Cvar_SetValue( gfx_presets[i].name, gfx_presets[i].v[q] );
++	gEngine.Cvar_SetValue( "r_quality", q );
++}
++
++static void gfxPreset_f( void )
++{
++	if( gEngine.Cmd_Argc() < 2 )
++	{
++		gEngine.Con_Printf( "usage: gfx_preset <0 low | 1 medium | 2 high | 3 ultra>\n" );
++		return;
++	}
++	applyGfxPreset( Q_atoi( gEngine.Cmd_Argv( 1 )));
++}
++
++void R_VkPostRegisterCvars( void )
++{
++	// FCVAR_ARCHIVE: stored in config.cfg too, so both renderers share the values
++#define CV( field, name, value, desc ) g_post.field = gEngine.Cvar_Get( name, value, FCVAR_GLCONFIG | FCVAR_ARCHIVE, desc )
++	CV( post, "r_post", "1", "enable post-processing of the 3D scene" );
++	CV( bloom, "r_bloom", "0.45", "bloom strength (0 = off)" );
++	CV( bloom_threshold, "r_bloom_threshold", "0.62", "brightness above which things glow" );
++	CV( exposure, "r_exposure", "0.95", "scene brightness multiplier" );
++	CV( contrast, "r_contrast", "1.06", "scene contrast" );
++	CV( saturation, "r_saturation", "1.10", "scene colour saturation" );
++	CV( vignette, "r_vignette", "0.35", "darkened screen corners" );
++	CV( sharpen, "r_sharpen", "0.15", "sharpening amount" );
++	CV( quality, "r_quality", "2", "graphics quality preset: 0 low, 1 medium, 2 high, 3 ultra, 4 custom" );
++	CV( gfx_version, "r_gfx_version", "0", "internal: graphics settings migration" );
++	CV( smoke, "r_smoke", "1.7", "smoke density multiplier" );
++	CV( world, "r_world", "1", "world lighting effects pass" );
++	CV( shafts, "r_shafts", "0.6", "sun light shafts" );
++	CV( sunglow, "r_sunglow", "1.0", "sun disc and glow in the sky" );
++	CV( sunshadow, "r_sunshadow", "0.4", "contact shadows and sun highlights outdoors" );
++	CV( bounce, "r_bounce", "0.6", "soft coloured light bounce" );
++	CV( ssr, "r_ssr", "0.12", "reflections on smooth floors" );
++	CV( skypunch, "r_skypunch", "0.25", "sky contrast and colour boost" );
++	CV( volumetric, "r_volumetric", "1.0", "glowing air around lights" );
++	CV( motionblur, "r_motionblur", "0.5", "camera motion blur while turning" );
++	CV( dof, "r_dof", "0", "depth of field strength" );
++	CV( dof_focus, "r_dof_focus", "0", "depth of field focus distance, 0 = under the crosshair" );
++	CV( bump, "r_bump", "0.5", "relief shading from texture brightness" );
++	CV( adapt, "r_adapt", "1.0", "eye adaptation strength" );
++	CV( adapt_key, "r_adapt_key", "0.13", "scene brightness that looks neutral" );
++	CV( dlights_post, "r_dlights_post", "1", "per-pixel dynamic lights; use with r_dynamic 0" );
++	CV( dlights_intensity, "r_dlights_intensity", "1.1", "brightness of per-pixel dynamic lights" );
++	CV( dlights_spec, "r_dlights_spec", "0.25", "shininess of per-pixel dynamic lights" );
++	CV( ssao, "r_ssao", "0.9", "screen-space ambient occlusion strength" );
++	CV( ssao_radius, "r_ssao_radius", "28", "ambient occlusion radius in world units" );
++	CV( fxaa, "r_fxaa", "1", "FXAA edge smoothing" );
++#undef CV
++
++	gEngine.Cmd_AddCommand( "gfx_preset", gfxPreset_f, "apply a graphics quality preset (0-3)" );
++
++	if( g_post.gfx_version->value < 3.0f )
++	{
++		applyGfxPreset( 2 );
++		gEngine.Cvar_SetValue( "r_gfx_version", 3.0f );
++	}
++}
++
++qboolean R_VkPostPerPixelDlights( void )
++{
++	return g_post.post && g_post.post->value && g_post.dlights_post->value && !g_post.failed && !vk_frame.rtx_enabled;
++}
++
++// the dlight CL_UpdateFlashlight (engine/client/cl_tent.c) puts where the local player is looking
++qboolean R_VkIsFlashlight( const dlight_t *dl )
++{
++	return dl->key == gp_cl->playernum + 1 && dl->radius == 80.0f;
++}
++
++qboolean R_VkFlashlightOn( void )
++{
++	for( int i = 0; globals.dlights && i < MAX_DLIGHTS; i++ )
++	{
++		if( globals.dlights[i].die >= gp_cl->time && R_VkIsFlashlight( &globals.dlights[i] ))
++			return true;
++	}
++	return false;
++}
++
++float R_VkPostSmoke( void )
++{
++	return g_post.smoke ? g_post.smoke->value : 1.0f;
++}
++
++void R_VkPostSkySeen( void )
++{
++	g_post.sky_seen = true;
++}
++
++static VkRenderPass createPostPass( void )
++{
++	const VkAttachmentDescription attachment = {
++		.format = SWAPCHAIN_FORMAT,
++		.samples = VK_SAMPLE_COUNT_1_BIT,
++		.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
++		.storeOp = VK_ATTACHMENT_STORE_OP_STORE,
++		.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
++		.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
++		.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
++		.finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
++	};
++	const VkAttachmentReference ref = { .attachment = 0, .layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
++	const VkSubpassDescription subpass = { .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS, .colorAttachmentCount = 1, .pColorAttachments = &ref };
++	const VkRenderPassCreateInfo rpci = {
++		.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
++		.attachmentCount = 1, .pAttachments = &attachment,
++		.subpassCount = 1, .pSubpasses = &subpass,
++	};
++	VkRenderPass pass;
++	XVK_CHECK(vkCreateRenderPass(vk_core.device, &rpci, NULL, &pass));
++	return pass;
++}
++
++static qboolean createStatic( void )
++{
++	g_post.scene_pass = VK_FrameCtlCreateScenePass();
++	g_post.pass = createPostPass();
++
++	for( int i = 0; i < 2; i++ )
++	{
++		const VkFilter filter = i ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
++		const VkSamplerCreateInfo sci = {
++			.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
++			.magFilter = filter, .minFilter = filter,
++			.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
++			.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
++			.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
++		};
++		XVK_CHECK(vkCreateSampler(vk_core.device, &sci, NULL, i ? &g_post.nearest : &g_post.linear));
++	}
++
++	VkDescriptorSetLayoutBinding bindings[1 + BINDINGS] = {
++		{ .binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT },
++	};
++	for( int i = 1; i <= BINDINGS; i++ )
++		bindings[i] = (VkDescriptorSetLayoutBinding){ .binding = i, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT };
++
++	const VkDescriptorSetLayoutCreateInfo dslci = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1 + BINDINGS, .pBindings = bindings };
++	XVK_CHECK(vkCreateDescriptorSetLayout(vk_core.device, &dslci, NULL, &g_post.set_layout));
++
++	const VkPushConstantRange push = { .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT, .size = sizeof( post_push_t ) };
++	const VkPipelineLayoutCreateInfo plci = {
++		.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
++		.setLayoutCount = 1, .pSetLayouts = &g_post.set_layout,
++		.pushConstantRangeCount = 1, .pPushConstantRanges = &push,
++	};
++	XVK_CHECK(vkCreatePipelineLayout(vk_core.device, &plci, NULL, &g_post.layout));
++
++	static const char *const frag[PIPE_COUNT] = {
++		"post_copy.frag.spv", "post_bright.frag.spv", "post_blur.frag.spv", "post_ssao.frag.spv",
++		"post_aoblur.frag.spv", "post_world.frag.spv", "post_comp.frag.spv",
++	};
++
++	for( int i = 0; i < PIPE_COUNT; i++ )
++	{
++		const vk_shader_stage_t stages[] = {
++			{ .stage = VK_SHADER_STAGE_VERTEX_BIT, .filename = "post.vert.spv" },
++			{ .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .filename = frag[i] },
++		};
++		const vk_pipeline_graphics_create_info_t ci = {
++			.layout = g_post.layout,
++			.stages = stages,
++			.num_stages = 2,
++			.depthCompareOp = VK_COMPARE_OP_ALWAYS,
++			.cullMode = VK_CULL_MODE_NONE,
++			// the composite is drawn inside the window pass, everything else into an offscreen colour target
++			.render_pass = i == PIPE_COMP ? VK_NULL_HANDLE : g_post.pass,
++		};
++		g_post.pipe[i] = VK_PipelineGraphicsCreate( &ci );
++		if( !g_post.pipe[i] )
++		{
++			gEngine.Con_Printf( S_ERROR "r_post: can't create pipeline for %s, post-processing disabled\n", frag[i] );
++			return false;
++		}
++	}
++
++	const VkDescriptorPoolSize sizes[] = {
++		{ VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, MAX_CONCURRENT_FRAMES * SET_COUNT },
++		{ VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, MAX_CONCURRENT_FRAMES * SET_COUNT * BINDINGS },
++	};
++	const VkDescriptorPoolCreateInfo dpci = {
++		.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
++		.maxSets = MAX_CONCURRENT_FRAMES * SET_COUNT,
++		.poolSizeCount = 2, .pPoolSizes = sizes,
++	};
++	XVK_CHECK(vkCreateDescriptorPool(vk_core.device, &dpci, NULL, &g_post.pool));
++
++	for( int f = 0; f < MAX_CONCURRENT_FRAMES; f++ )
++	{
++		VkDescriptorSetLayout layouts[SET_COUNT];
++		for( int i = 0; i < SET_COUNT; i++ ) layouts[i] = g_post.set_layout;
++		const VkDescriptorSetAllocateInfo dsai = {
++			.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
++			.descriptorPool = g_post.pool, .descriptorSetCount = SET_COUNT, .pSetLayouts = layouts,
++		};
++		XVK_CHECK(vkAllocateDescriptorSets(vk_core.device, &dsai, g_post.sets[f]));
++
++		if( !VK_BufferCreate( "post ubo", &g_post.ubo[f], sizeof( post_ubo_t ), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
++				VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT ))
++			return false;
++	}
++
++	g_post.ready = true;
++	return true;
++}
++
++static void destroyTargets( void )
++{
++	if( !g_post.width )
++		return;
++
++	if( g_post.scene_fb ) vkDestroyFramebuffer(vk_core.device, g_post.scene_fb, NULL);
++	g_post.scene_fb = VK_NULL_HANDLE;
++
++	for( int i = 0; i < IMG_COUNT; i++ )
++	{
++		if( g_post.fb[i] ) vkDestroyFramebuffer(vk_core.device, g_post.fb[i], NULL);
++		g_post.fb[i] = VK_NULL_HANDLE;
++		R_VkImageDestroy( &g_post.img[i] );
++	}
++
++	for( int f = 0; f < MAX_CONCURRENT_FRAMES; f++ )
++	{
++		VK_BufferDestroy( &g_post.readback[f] );
++		g_post.readback_pending[f] = false;
++	}
++
++	g_post.width = g_post.height = 0;
++}
++
++static uint32_t targetWidth( int img ) { return img == IMG_BLOOM0 || img == IMG_BLOOM1 ? Q_max( 1, g_post.width / 4 ) : g_post.width; }
++static uint32_t targetHeight( int img ) { return img == IMG_BLOOM0 || img == IMG_BLOOM1 ? Q_max( 1, g_post.height / 4 ) : g_post.height; }
++
++static qboolean createTargets( uint32_t width, uint32_t height )
++{
++	static const char *const names[IMG_COUNT] = { "post scene", "post depth", "post bloom0", "post bloom1", "post ao0", "post ao1", "post world" };
++
++	XVK_CHECK(vkDeviceWaitIdle(vk_core.device));
++	destroyTargets();
++	g_post.width = width;
++	g_post.height = height;
++
++	for( int i = 0; i < IMG_COUNT; i++ )
++	{
++		const r_vk_image_create_t ic = {
++			.debug_name = names[i],
++			.width = targetWidth( i ), .height = targetHeight( i ), .depth = 1,
++			.mips = 1, .layers = 1,
++			.format = i == IMG_DEPTH ? VK_FrameCtlDepthFormat() : SWAPCHAIN_FORMAT,
++			.tiling = VK_IMAGE_TILING_OPTIMAL,
++			.usage = VK_IMAGE_USAGE_SAMPLED_BIT | ( i == IMG_DEPTH ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT :
++				VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT ),
++			.memory_props = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
++		};
++		g_post.img[i] = R_VkImageCreate( &ic );
++
++		if( i == IMG_DEPTH )
++			continue;
++
++		const VkFramebufferCreateInfo fci = {
++			.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
++			.renderPass = g_post.pass,
++			.attachmentCount = 1, .pAttachments = &g_post.img[i].view,
++			.width = targetWidth( i ), .height = targetHeight( i ), .layers = 1,
++		};
++		XVK_CHECK(vkCreateFramebuffer(vk_core.device, &fci, NULL, &g_post.fb[i]));
++	}
++
++	const VkImageView scene_views[] = { g_post.img[IMG_SCENE].view, g_post.img[IMG_DEPTH].view };
++	const VkFramebufferCreateInfo fci = {
++		.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
++		.renderPass = g_post.scene_pass,
++		.attachmentCount = 2, .pAttachments = scene_views,
++		.width = width, .height = height, .layers = 1,
++	};
++	XVK_CHECK(vkCreateFramebuffer(vk_core.device, &fci, NULL, &g_post.scene_fb));
++
++	// inputs of every set, in shader binding order; unused bindings get the depth image
++	static const int inputs[SET_COUNT][BINDINGS] = {
++		[SET_COPY] = { IMG_SCENE, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH },
++		[SET_BLUR_A] = { IMG_BLOOM0, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH },
++		[SET_BLUR_B] = { IMG_BLOOM1, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH },
++		[SET_WORLD] = { IMG_SCENE, IMG_DEPTH, IMG_BLOOM0, IMG_DEPTH },
++		[SET_BRIGHT_S] = { IMG_SCENE, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH },
++		[SET_BRIGHT_W] = { IMG_WORLD, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH },
++		[SET_SSAO] = { IMG_DEPTH, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH },
++		[SET_AOBLUR_A] = { IMG_AO0, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH },
++		[SET_AOBLUR_B] = { IMG_AO1, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH },
++		[SET_COMP_S] = { IMG_SCENE, IMG_BLOOM0, IMG_AO0, IMG_DEPTH },
++		[SET_COMP_W] = { IMG_WORLD, IMG_BLOOM0, IMG_AO0, IMG_DEPTH },
++	};
++
++	for( int f = 0; f < MAX_CONCURRENT_FRAMES; f++ )
++	{
++		for( int s = 0; s < SET_COUNT; s++ )
++		{
++			const VkDescriptorBufferInfo buffer = { .buffer = g_post.ubo[f].buffer, .range = sizeof( post_ubo_t ) };
++			VkDescriptorImageInfo images[BINDINGS];
++			VkWriteDescriptorSet writes[1 + BINDINGS] = {
++				{ .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g_post.sets[f][s], .dstBinding = 0,
++					.descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .pBufferInfo = &buffer },
++			};
++
++			for( int b = 0; b < BINDINGS; b++ )
++			{
++				const int img = inputs[s][b];
++				images[b] = (VkDescriptorImageInfo){
++					.sampler = img == IMG_DEPTH ? g_post.nearest : g_post.linear,
++					.imageView = g_post.img[img].view,
++					.imageLayout = img == IMG_DEPTH ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
++				};
++				writes[1 + b] = (VkWriteDescriptorSet){ .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g_post.sets[f][s],
++					.dstBinding = 1 + b, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = images + b };
++			}
++
++			vkUpdateDescriptorSets(vk_core.device, 1 + BINDINGS, writes, 0, NULL);
++		}
++
++		if( !VK_BufferCreate( "post readback", &g_post.readback[f], targetWidth( IMG_BLOOM1 ) * targetHeight( IMG_BLOOM1 ) * 4,
++				VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT ))
++			return false;
++	}
++
++	g_post.fresh = true;
++	return true;
++}
++
++void R_VkPostShutdown( void )
++{
++	destroyTargets();
++
++	for( int f = 0; f < MAX_CONCURRENT_FRAMES; f++ )
++		if( g_post.ubo[f].buffer ) VK_BufferDestroy( &g_post.ubo[f] );
++	for( int i = 0; i < PIPE_COUNT; i++ )
++		if( g_post.pipe[i] ) vkDestroyPipeline(vk_core.device, g_post.pipe[i], NULL);
++	if( g_post.pool ) vkDestroyDescriptorPool(vk_core.device, g_post.pool, NULL);
++	if( g_post.layout ) vkDestroyPipelineLayout(vk_core.device, g_post.layout, NULL);
++	if( g_post.set_layout ) vkDestroyDescriptorSetLayout(vk_core.device, g_post.set_layout, NULL);
++	if( g_post.linear ) vkDestroySampler(vk_core.device, g_post.linear, NULL);
++	if( g_post.nearest ) vkDestroySampler(vk_core.device, g_post.nearest, NULL);
++	if( g_post.pass ) vkDestroyRenderPass(vk_core.device, g_post.pass, NULL);
++	if( g_post.scene_pass ) vkDestroyRenderPass(vk_core.device, g_post.scene_pass, NULL);
++
++	g_post.ready = false;
++	g_post.pool = VK_NULL_HANDLE;
++}
++
++static void fullBarrier( VkCommandBuffer cmdbuf )
++{
++	const VkMemoryBarrier barrier = {
++		.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
++		.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
++		.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
++	};
++	vkCmdPipelineBarrier(cmdbuf, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &barrier, 0, NULL, 0, NULL);
++}
++
++static void setViewport( VkCommandBuffer cmdbuf, uint32_t width, uint32_t height )
++{
++	const VkViewport viewport = { 0.f, 0.f, (float)width, (float)height, 0.f, 1.f };
++	const VkRect2D scissor = {{ 0, 0 }, { width, height }};
++	vkCmdSetViewport(cmdbuf, 0, 1, &viewport);
++	vkCmdSetScissor(cmdbuf, 0, 1, &scissor);
++}
++
++static void draw( VkCommandBuffer cmdbuf, int frame, int pipe, int set, uint32_t height, float dx, float dy )
++{
++	const post_push_t push = { .dir = { dx, dy }, .height = (float)height };
++	vkCmdBindPipeline(cmdbuf, VK_PIPELINE_BIND_POINT_GRAPHICS, g_post.pipe[pipe]);
++	vkCmdBindDescriptorSets(cmdbuf, VK_PIPELINE_BIND_POINT_GRAPHICS, g_post.layout, 0, 1, &g_post.sets[frame][set], 0, NULL);
++	vkCmdPushConstants(cmdbuf, g_post.layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof( push ), &push);
++	vkCmdDraw(cmdbuf, 3, 1, 0, 0);
++}
++
++static void runPass( VkCommandBuffer cmdbuf, int frame, int pipe, int set, int target, float dx, float dy )
++{
++	const VkRenderPassBeginInfo rpbi = {
++		.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
++		.renderPass = g_post.pass,
++		.framebuffer = g_post.fb[target],
++		.renderArea.extent = { targetWidth( target ), targetHeight( target ) },
++	};
++
++	fullBarrier( cmdbuf );
++	vkCmdBeginRenderPass(cmdbuf, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
++	setViewport( cmdbuf, targetWidth( target ), targetHeight( target ));
++	draw( cmdbuf, frame, pipe, set, targetHeight( target ), dx, dy );
++	vkCmdEndRenderPass(cmdbuf);
++}
++
++qboolean R_VkPostBeginScene( VkCommandBuffer cmdbuf, uint32_t width, uint32_t height )
++{
++	if( !g_post.post || !g_post.post->value || g_post.failed )
++		return false;
++
++	if(( !g_post.ready && !createStatic( )) || (( width != g_post.width || height != g_post.height ) && !createTargets( width, height )))
++	{
++		g_post.failed = true;
++		return false;
++	}
++
++	fullBarrier( cmdbuf );
++
++	if( g_post.fresh )
++	{
++		// targets skipped by a disabled effect are still bound as inputs: give them a defined layout
++		VkImageMemoryBarrier barriers[IMG_COUNT];
++		int n = 0;
++		for( int i = 0; i < IMG_COUNT; i++ )
++		{
++			if( i == IMG_DEPTH || i == IMG_SCENE ) continue;
++			barriers[n++] = (VkImageMemoryBarrier){
++				.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
++				.dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
++				.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
++				.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
++				.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
++				.image = g_post.img[i].image,
++				.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 },
++			};
++		}
++		vkCmdPipelineBarrier(cmdbuf, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, NULL, 0, NULL, n, barriers);
++		g_post.fresh = false;
++	}
++
++	const VkClearValue clear[] = {
++		{ .color = {.float32 = {0.f, 0.f, 0.f, 1.f}}},
++		{ .depthStencil = {1.f, 0}},
++	};
++	const VkRenderPassBeginInfo rpbi = {
++		.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
++		.renderPass = g_post.scene_pass,
++		.framebuffer = g_post.scene_fb,
++		.renderArea.extent = { width, height },
++		.clearValueCount = 2, .pClearValues = clear,
++	};
++	vkCmdBeginRenderPass(cmdbuf, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
++	setViewport( cmdbuf, width, height );
++	return true;
++}
++
++// closest active dynamic lights in the shader's view space (x right, y up, z forward)
++static int gatherLights( post_ubo_t *ubo )
++{
++	float dist2[POST_LIGHTS];
++	int num = 0;
++
++	if( !g_post.dlights_post->value || !globals.dlights )
++		return 0;
++
++	for( int k = 0; k < MAX_DLIGHTS; k++ )
++	{
++		const dlight_t *dl = &globals.dlights[k];
++		vec3_t v;
++
++		if( dl->die < gp_cl->time || dl->radius <= 1.0f || dl->dark || R_VkIsFlashlight( dl ))
++			continue;
++
++		Matrix4x4_VectorTransform( g_camera.viewMatrix, dl->origin, v );
++		const float d2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
++
++		int slot = num;
++		if( num == POST_LIGHTS )
++		{
++			int farthest = 0;
++			for( int j = 1; j < POST_LIGHTS; j++ ) if( dist2[j] > dist2[farthest] ) farthest = j;
++			if( d2 >= dist2[farthest] ) continue;
++			slot = farthest;
++		}
++		else num++;
++
++		const float fade = g_post.dlights_intensity->value * ( 1.0f / 255.0f );
++		Vector4Set( ubo->lpos[slot], v[0], v[1], -v[2], dl->radius );
++		Vector4Set( ubo->lcol[slot], dl->color.r * fade, dl->color.g * fade, dl->color.b * fade, 0.0f );
++		Vector4Set( ubo->ldir[slot], 0.0f, 0.0f, 1.0f, 0.0f );
++		dist2[slot] = d2;
++
++	}
++
++	return num;
++}
++
++// average brightness of the quarter size copy read back from an earlier frame
++static void readMeasurement( int frame )
++{
++	if( !g_post.readback_pending[frame] )
++		return;
++	g_post.readback_pending[frame] = false;
++
++	const byte *buf = g_post.readback[frame].mapped;
++	const int width = targetWidth( IMG_BLOOM1 ), height = targetHeight( IMG_BLOOM1 );
++	float sum = 0.0f;
++	int n = 0;
++
++	for( int y = 2; y < height; y += 6 )
++	{
++		for( int x = 2; x < width; x += 6 )
++		{
++			const byte *px = buf + ( y * width + x ) * 4; // BGRA
++			const float l = ( px[2] * 0.299f + px[1] * 0.587f + px[0] * 0.114f ) / 255.0f;
++			sum += logf( Q_min( l, 0.45f ) + 0.02f );
++			n++;
++		}
++	}
++
++	if( n )
++		g_post.adapt_cur = expf( sum / n ) - 0.02f;
++}
++
++static void updateAdapt( float *expo, float *dazzle )
++{
++	const double now = gp_host->realtime;
++	const float dt = bound( 0.0f, (float)( now - g_post.adapt_last ), 0.1f );
++	const float key = Q_max( 0.02f, g_post.adapt_key->value );
++
++	g_post.adapt_last = now;
++	*expo = 1.0f;
++	*dazzle = 0.0f;
++
++	if( g_post.adapt->value <= 0.0f )
++	{
++		g_post.adapt_level = -1.0f;
++		return;
++	}
++
++	// nothing read back yet: starting from "black" would leave the eye dazzled for seconds
++	if( g_post.adapt_cur < 0.0f )
++		return;
++	if( g_post.adapt_meas < 0.0f ) g_post.adapt_meas = g_post.adapt_cur;
++	g_post.adapt_meas += ( g_post.adapt_cur - g_post.adapt_meas ) * ( 1.0f - expf( -dt * 1.2f ));
++	const float cur = Q_max( g_post.adapt_meas, 0.01f );
++
++	if( g_post.adapt_level < 0.0f )
++		g_post.adapt_level = cur;
++
++	// eyes adjust to light quickly and to darkness slowly
++	const float rate = cur > g_post.adapt_level ? 0.9f : 0.35f;
++	g_post.adapt_level += ( cur - g_post.adapt_level ) * ( 1.0f - expf( -dt * rate ));
++
++	const float e = bound( 0.9f, powf( key / g_post.adapt_level, 0.4f ), 1.4f );
++	*expo = 1.0f + ( e - 1.0f ) * g_post.adapt->value * 0.85f;
++
++	// stepping from dark into light: blown-out look until the eyes catch up
++	*dazzle = bound( 0.0f, cur / g_post.adapt_level - 1.0f, 2.0f ) * g_post.adapt->value * 0.85f;
++	*expo *= 1.0f + 0.6f * Q_min( *dazzle, 1.5f );
++}
++
++void R_VkPostProcess( VkCommandBuffer cmdbuf, int frame )
++{
++	const uint32_t width = g_post.width, height = g_post.height;
++	const float zfar = Q_max( 256.0f, globals.movevars ? globals.movevars->zmax * 1.73f : 0.0f );
++	const float tanx = tanf( g_camera.fov_x * M_PI_F / 360.0f ), tany = tanf( g_camera.fov_y * M_PI_F / 360.0f );
++	const qboolean world = g_post.world->value != 0.0f;
++	const qboolean bloom = g_post.bloom->value > 0.0f;
++	const qboolean ao = g_post.ssao->value > 0.0f;
++	const double now = gp_host->realtime;
++	const float wdt = bound( 0.0f, (float)( now - g_post.last_time ), 0.25f );
++	post_ubo_t ubo;
++
++	vkCmdEndRenderPass(cmdbuf); // scene
++	g_post.last_time = now;
++	g_post.comp_world = world;
++	memset( &ubo, 0, sizeof( ubo ));
++
++	const int num_lights = gatherLights( &ubo );
++
++	// sun direction in view space, sky visibility (smoothed), previous camera orientation
++	{
++		vec3_t sv = { 0, 0, 0 }, toSun, sc = { 0, 0, 0 };
++
++		g_post.skyk += (( g_post.sky_seen ? 1.0f : 0.0f ) - g_post.skyk ) * ( 1.0f - expf( -wdt * 3.0f ));
++		g_post.sky_seen = false;
++
++		if( globals.movevars )
++		{
++			VectorCopy( globals.movevars->skyvec, sv );
++			VectorCopy( globals.movevars->skycolor, sc );
++		}
++
++		if( VectorLength( sv ) < 0.01f ) VectorSet( toSun, 0.35f, 0.25f, 0.9f );
++		else VectorNegate( sv, toSun );
++		VectorNormalize( toSun );
++		if( toSun[2] < 0.0f ) VectorNegate( toSun, toSun );
++
++		const float mx = Q_max( sc[0], Q_max( sc[1], sc[2] ));
++		if( mx < 1.0f ) VectorSet( sc, 1.0f, 0.92f, 0.75f );
++		else VectorScale( sc, 1.0f / mx, sc );
++
++		Vector4Set( ubo.sunv, DotProduct( toSun, g_camera.vright ), DotProduct( toSun, g_camera.vup ), DotProduct( toSun, g_camera.vforward ), 0 );
++		Vector4Set( ubo.suncol, sc[0], sc[1], sc[2], 0 );
++		Vector4Set( ubo.upv, g_camera.vright[2], g_camera.vup[2], g_camera.vforward[2], 0 );
++
++		// direction the relief shading is lit from
++		ubo.misc2[1] = -0.6f; ubo.misc2[2] = 0.8f;
++		if( g_post.skyk > 0.3f && ( ubo.sunv[0] != 0.0f || ubo.sunv[1] != 0.0f ))
++		{
++			const float l = sqrtf( ubo.sunv[0] * ubo.sunv[0] + ubo.sunv[1] * ubo.sunv[1] );
++			ubo.misc2[1] = ubo.sunv[0] / l; ubo.misc2[2] = ubo.sunv[1] / l;
++		}
++
++		if( !g_post.prev_valid ) { VectorCopy( g_camera.vright, g_post.prev_r ); VectorCopy( g_camera.vup, g_post.prev_u ); VectorCopy( g_camera.vforward, g_post.prev_f ); }
++		Vector4Set( ubo.mr, DotProduct( g_camera.vright, g_post.prev_r ), DotProduct( g_camera.vup, g_post.prev_r ), DotProduct( g_camera.vforward, g_post.prev_r ), 0 );
++		Vector4Set( ubo.mu, DotProduct( g_camera.vright, g_post.prev_u ), DotProduct( g_camera.vup, g_post.prev_u ), DotProduct( g_camera.vforward, g_post.prev_u ), 0 );
++		Vector4Set( ubo.mf, DotProduct( g_camera.vright, g_post.prev_f ), DotProduct( g_camera.vup, g_post.prev_f ), DotProduct( g_camera.vforward, g_post.prev_f ), 0 );
++		ubo.w2[0] = ( wdt > 0.0005f && !gp_cl->paused && g_post.prev_valid ) ? g_post.motionblur->value * bound( 0.0f, 1.0f / ( 75.0f * wdt ), 2.5f ) : 0.0f;
++
++		VectorCopy( g_camera.vright, g_post.prev_r ); VectorCopy( g_camera.vup, g_post.prev_u ); VectorCopy( g_camera.vforward, g_post.prev_f );
++		g_post.prev_valid = true;
++	}
++
++	float adapt_expo, adapt_dazzle;
++	readMeasurement( frame );
++	updateAdapt( &adapt_expo, &adapt_dazzle );
++	const float dazzle = Q_min( adapt_dazzle, 1.5f );
++
++	Vector4Set( ubo.zp_texel, 4.0f, zfar, 1.0f / width, 1.0f / height );
++	Vector4Set( ubo.tanfov_dtexel, tanx, tany, 1.0f / width, 1.0f / height );
++	Vector4Set( ubo.bright, bound( 0.0f, g_post.bloom_threshold->value, 0.98f ), bloom ? g_post.bloom->value * ( 1.0f + 1.8f * dazzle ) : 0.0f,
++		g_post.exposure->value * adapt_expo, g_post.contrast->value );
++	Vector4Set( ubo.grade, g_post.saturation->value, g_post.vignette->value, g_post.sharpen->value, ao ? bound( 0.0f, g_post.ssao->value, 1.0f ) : 0.0f );
++	Vector4Set( ubo.misc, g_post.fxaa->value ? 1.0f : 0.0f, (float)num_lights, g_post.dlights_spec->value, g_post.bump->value );
++	ubo.misc2[0] = dazzle;
++	ubo.misc2[3] = Q_max( 1.0f, g_post.ssao_radius->value );
++	Vector4Set( ubo.w0, g_post.skyk, g_post.shafts->value, g_post.sunglow->value, g_post.sunshadow->value );
++	Vector4Set( ubo.w1, g_post.bounce->value, g_post.ssr->value, g_post.skypunch->value, g_post.volumetric->value );
++	ubo.w2[1] = g_post.dof->value;
++	ubo.w2[2] = g_post.dof_focus->value;
++	memcpy( g_post.ubo[frame].mapped, &ubo, sizeof( ubo ));
++
++	const float bw = (float)targetWidth( IMG_BLOOM0 ), bh = (float)targetHeight( IMG_BLOOM0 );
++
++	if( world )
++	{
++		// low-frequency colour of the scene (quarter size, blurred) for the bounce light
++		runPass( cmdbuf, frame, PIPE_COPY, SET_COPY, IMG_BLOOM0, 0, 0 );
++		for( int i = 0; i < 2; i++ )
++		{
++			runPass( cmdbuf, frame, PIPE_BLUR, SET_BLUR_A, IMG_BLOOM1, 2.0f / bw, 0 );
++			runPass( cmdbuf, frame, PIPE_BLUR, SET_BLUR_B, IMG_BLOOM0, 0, 2.0f / bh );
++		}
++		runPass( cmdbuf, frame, PIPE_WORLD, SET_WORLD, IMG_WORLD, 0, 0 );
++	}
++
++	if( bloom )
++	{
++		runPass( cmdbuf, frame, PIPE_BRIGHT, world ? SET_BRIGHT_W : SET_BRIGHT_S, IMG_BLOOM0, 0, 0 );
++		for( int i = 0; i < 2; i++ )
++		{
++			runPass( cmdbuf, frame, PIPE_BLUR, SET_BLUR_A, IMG_BLOOM1, 1.0f / bw, 0 );
++			runPass( cmdbuf, frame, PIPE_BLUR, SET_BLUR_B, IMG_BLOOM0, 0, 1.0f / bh );
++		}
++	}
++
++	if( ao )
++	{
++		runPass( cmdbuf, frame, PIPE_SSAO, SET_SSAO, IMG_AO0, 0, 0 );
++		for( int i = 0; i < 2; i++ )
++		{
++			runPass( cmdbuf, frame, PIPE_AOBLUR, SET_AOBLUR_A, IMG_AO1, 1.0f / width, 0 );
++			runPass( cmdbuf, frame, PIPE_AOBLUR, SET_AOBLUR_B, IMG_AO0, 0, 1.0f / height );
++		}
++	}
++
++	// every eighth frame: shrink the scene and copy it to the CPU for eye adaptation
++	if( g_post.adapt->value > 0.0f && !( g_post.adapt_frame++ & 7 ))
++	{
++		runPass( cmdbuf, frame, PIPE_COPY, SET_COPY, IMG_BLOOM1, 0, 0 );
++		fullBarrier( cmdbuf );
++
++		VkImageMemoryBarrier to_copy = {
++			.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
++			.srcAccessMask = 0, .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT, // writes are made available by the barrier above
++			.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, .newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
++			.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
++			.image = g_post.img[IMG_BLOOM1].image,
++			.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 },
++		};
++		vkCmdPipelineBarrier(cmdbuf, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &to_copy);
++
++		const VkBufferImageCopy region = {
++			.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
++			.imageExtent = { targetWidth( IMG_BLOOM1 ), targetHeight( IMG_BLOOM1 ), 1 },
++		};
++		vkCmdCopyImageToBuffer(cmdbuf, g_post.img[IMG_BLOOM1].image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, g_post.readback[frame].buffer, 1, &region);
++		g_post.readback_pending[frame] = true;
++	}
++
++	fullBarrier( cmdbuf );
++}
++
++void R_VkPostComposite( VkCommandBuffer cmdbuf, int frame )
++{
++	draw( cmdbuf, frame, PIPE_COMP, g_post.comp_world ? SET_COMP_W : SET_COMP_S, g_post.height, 0, 0 );
++}
+--- /dev/null
++++ b/ref/vk/vk_post.h
+@@ -0,0 +1,29 @@
++#pragma once
++#include "vk_core.h"
++#include "xash3d_types.h"
++
++// Port of the OpenGL renderer's post-processing and world lighting (ref/gl/gl_fbo.c). Traditional (non ray traced) path only.
++
++void R_VkPostRegisterCvars( void );
++void R_VkPostShutdown( void );
++
++// Starts the offscreen scene pass the 3D draw commands go into. False: post-processing is off, draw to the window as before.
++qboolean R_VkPostBeginScene( VkCommandBuffer cmdbuf, uint32_t width, uint32_t height );
++// Ends the scene pass and runs the effect passes
++void R_VkPostProcess( VkCommandBuffer cmdbuf, int frame );
++// Draws the finished image; call inside the window render pass, before the 2D overlay
++void R_VkPostComposite( VkCommandBuffer cmdbuf, int frame );
++
++void R_VkPostSkySeen( void );
++qboolean R_VkPostPerPixelDlights( void );
++float R_VkPostSmoke( void );
++
++// true when the engine's vanilla dynamic lights should still be drawn into lightmaps and models
++#define VK_DynLightsOn() ( r_dynamic->value || !R_VkPostPerPixelDlights() )
++
++// The flashlight is always lit the Half-Life way (into lightmaps and model lighting), also with per-pixel lights on
++struct dlight_s;
++qboolean R_VkIsFlashlight( const struct dlight_s *dl );
++qboolean R_VkFlashlightOn( void );
++#define VK_DlightOn( dl ) ( VK_DynLightsOn() || R_VkIsFlashlight( dl ))
++#define VK_AnyDlightOn() ( VK_DynLightsOn() || R_VkFlashlightOn() )
+--- a/ref/vk/vk_core.h
++++ b/ref/vk/vk_core.h
+@@ -241,6 +241,7 @@
+ 	X(vkCmdBlitImage) \
+ 	X(vkCmdClearColorImage) \
+ 	X(vkCmdCopyImage) \
++	X(vkCmdCopyImageToBuffer) \
+ 	X(vkGetImageSubresourceLayout) \
+ 	X(vkCmdSetCheckpointNV) \
+ 	X(vkGetQueueCheckpointDataNV) \
+--- a/ref/vk/vk_brush.c
++++ b/ref/vk/vk_brush.c
+@@ -1,3 +1,4 @@
++#include "vk_ripple.h"
+ #include "vk_brush.h"
+ 
+ #include "vk_core.h"
+@@ -226,6 +227,10 @@
+ 
+ static void brushComputeWaterPolys( compute_water_polys_t args ) {
+ 	const float time = gp_cl->time;
++
++	// same as the OpenGL renderer: ripple texture without the sine warp of texture coordinates
++	qboolean ripples = false;
++	const int tex_id = R_VkRippleTexture( args.warp->texinfo->texture, &ripples );
+ 	const qboolean reverse = false;//!tesselationHasSameOrientation( args.warp, args.debug );
+ 
+ #define MAX_WATER_VERTICES 16
+@@ -293,10 +298,10 @@
+ 			const float os = v[3];
+ 			const float ot = v[4];
+ 
+-			float s = os + r_turbsin[(int)((ot * 0.125f + gp_cl->time) * TURBSCALE) & 255];
++			float s = ripples ? os : os + r_turbsin[(int)((ot * 0.125f + gp_cl->time) * TURBSCALE) & 255];
+ 			s *= ( 1.0f / SUBDIVIDE_SIZE );
+ 
+-			float t = ot + r_turbsin[(int)((os * 0.125f + gp_cl->time) * TURBSCALE) & 255];
++			float t = ripples ? ot : ot + r_turbsin[(int)((os * 0.125f + gp_cl->time) * TURBSCALE) & 255];
+ 			t *= ( 1.0f / SUBDIVIDE_SIZE );
+ 
+ 			poly_vertices[i].pos[0] = v[0];
+@@ -388,8 +393,7 @@
+ 	// FIXME VK GL_SetupFogColorForSurfaces();
+ 
+ 	// Render
+-	const int tex_id = args.warp->texinfo->texture->gl_texturenum;
+-	const r_vk_material_t material = R_VkMaterialGetForTexture(tex_id);
++	const r_vk_material_t material = R_VkMaterialGetForTexture(args.warp->texinfo->texture->gl_texturenum);
+ 	*args.dst_geometry = (vk_render_geometry_t){
+ 		.material = material,
+ 
+@@ -403,7 +407,7 @@
+ 		.emissive = {0,0,0},
+ 	};
+ 
+-	RT_GetEmissiveForTexture(args.dst_geometry->emissive, tex_id);
++	RT_GetEmissiveForTexture(args.dst_geometry->emissive, args.warp->texinfo->texture->gl_texturenum);
+ 	*args.out_vertex_count = vertices;
+ 	*args.out_index_count = indices;
+ 
+@@ -609,7 +613,8 @@
+ 		// an opposite winding order.
+ 		// SURF_UNDERWATER seems to be the right flag: it does seem to signal that the surface is
+ 		// lookint "out" from the water, directed towards "air".
+-		if (surf->flags & SURF_UNDERWATER)
++		// Without ray tracing there is no such problem, and the back surface is what you see from under water
++		if ((surf->flags & SURF_UNDERWATER) && vk_core.rtx)
+ 			return BrushSurface_Hidden;
+ 		//}
+ 
+--- a/ref/vk/vk_textures.h
++++ b/ref/vk/vk_textures.h
+@@ -14,6 +14,12 @@
+ 	int width, height, depth;
+ 	uint32_t flags;
+ 	int total_size;
++
++	// RGBA copy of the pixels, kept for water textures (ripples)
++	uint32_t *source;
++
++	// fog colour and density stored in the palette of water textures
++	byte fog_params[4];
+ 
+ 	struct {
+ 		r_vk_image_t image;
+--- a/ref/vk/vulkan/VImage.c
++++ b/ref/vk/vulkan/VImage.c
+@@ -329,7 +329,7 @@
+ 
+ 	// 1.b Invoke the barriers
+ 	vkCmdPipelineBarrier(combuf->cmdbuf,
+-		VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
++		VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, // an image uploaded again may still be read by the previous frame
+ 		VK_PIPELINE_STAGE_TRANSFER_BIT, // TODO VK_PIPELINE_STAGE_2_COPY_BIT
+ 		0, 0, NULL, 0, NULL,
+ 		barriers_count, g_image_upload.barriers.items
+--- /dev/null
++++ b/ref/vk/vk_ripple.c
+@@ -0,0 +1,211 @@
++// Port of the software water ripples from the OpenGL renderer (ref/gl/gl_warp.c).
++// https://web.archive.org/web/20160418004149/http://freespace.virgin.net/hugo.elias/graphics/x_water.htm
++
++#include "vk_ripple.h"
++
++#include "vk_common.h"
++#include "vk_cvar.h"
++#include "vk_textures.h"
++
++#include "com_model.h"
++#include "cvardef.h"
++
++#include <stdlib.h> // rand
++#include <string.h>
++
++#define RIPPLES_CACHEWIDTH_BITS 7
++#define RIPPLES_CACHEWIDTH ( 1 << RIPPLES_CACHEWIDTH_BITS )
++#define RIPPLES_CACHEWIDTH_MASK (( RIPPLES_CACHEWIDTH ) - 1 )
++#define RIPPLES_TEXSIZE ( RIPPLES_CACHEWIDTH * RIPPLES_CACHEWIDTH )
++#define RIPPLES_TEXSIZE_MASK ( RIPPLES_TEXSIZE - 1 )
++
++static struct
++{
++	cvar_t *enable, *updatetime, *spawntime;
++
++	double time;
++	double oldtime;
++
++	short *curbuf, *oldbuf;
++	short buf[2][RIPPLES_TEXSIZE];
++	qboolean update;
++	uint16_t serial; // counts simulation steps, so each texture is rebuilt once per step
++
++	uint32_t texture[RIPPLES_TEXSIZE];
++} g_ripple;
++
++void R_VkRippleRegisterCvars( void )
++{
++	g_ripple.enable = gEngine.Cvar_Get( "r_ripple", "0", FCVAR_GLCONFIG | FCVAR_ARCHIVE, "enable software-like water texture ripple simulation" );
++	g_ripple.updatetime = gEngine.Cvar_Get( "r_ripple_updatetime", "0.05", FCVAR_GLCONFIG | FCVAR_ARCHIVE, "how fast ripple simulation is" );
++	g_ripple.spawntime = gEngine.Cvar_Get( "r_ripple_spawntime", "0.1", FCVAR_GLCONFIG | FCVAR_ARCHIVE, "how fast new ripples spawn" );
++}
++
++void R_VkRippleReset( void )
++{
++	g_ripple.curbuf = g_ripple.buf[0];
++	g_ripple.oldbuf = g_ripple.buf[1];
++	g_ripple.time = g_ripple.oldtime = gp_cl->time - 0.1;
++	memset( g_ripple.buf, 0, sizeof( g_ripple.buf ));
++}
++
++static void swapBufs( void )
++{
++	short *tempbufp = g_ripple.curbuf;
++	g_ripple.curbuf = g_ripple.oldbuf;
++	g_ripple.oldbuf = tempbufp;
++}
++
++static void spawnNewRipple( int x, int y, short val )
++{
++#define PIXEL( x, y ) ((( x ) & RIPPLES_CACHEWIDTH_MASK ) + ((( y ) & RIPPLES_CACHEWIDTH_MASK) << 7 ))
++	g_ripple.oldbuf[PIXEL( x, y )] += val;
++
++	val >>= 2;
++	g_ripple.oldbuf[PIXEL( x + 1, y )] += val;
++	g_ripple.oldbuf[PIXEL( x - 1, y )] += val;
++	g_ripple.oldbuf[PIXEL( x, y + 1 )] += val;
++	g_ripple.oldbuf[PIXEL( x, y - 1 )] += val;
++#undef PIXEL
++}
++
++static void runRipplesAnimation( const short *oldbuf, short *pbuf )
++{
++	size_t i = 0;
++	const int w = RIPPLES_CACHEWIDTH;
++	const int m = RIPPLES_TEXSIZE_MASK;
++
++	for( i = w; i < m + w; i++, pbuf++ )
++	{
++		*pbuf = (
++			( (int)oldbuf[( i - ( w * 2 )) & m]
++			+ (int)oldbuf[( i - ( w + 1 )) & m]
++			+ (int)oldbuf[( i - ( w - 1 )) & m]
++			+ (int)oldbuf[( i ) & m]) >> 1 ) - (int)*pbuf;
++
++		*pbuf -= ( *pbuf >> 6 );
++	}
++}
++
++void R_VkRippleAnimate( void )
++{
++	const double frametime = gp_cl->time - g_ripple.time;
++
++	if( !g_ripple.curbuf || frametime < 0.0 )
++		R_VkRippleReset();
++
++	g_ripple.update = g_ripple.enable->value && gp_cl->time - g_ripple.time >= g_ripple.updatetime->value;
++
++	if( !g_ripple.update )
++		return;
++
++	g_ripple.time = gp_cl->time;
++	g_ripple.serial++;
++
++	swapBufs();
++
++	if( g_ripple.time - g_ripple.oldtime > g_ripple.spawntime->value )
++	{
++		g_ripple.oldtime = g_ripple.time;
++
++		const int x = rand() & 0x7fff;
++		const int y = rand() & 0x7fff;
++		const int val = rand() & 0x3ff;
++
++		spawnNewRipple( x, y, val );
++	}
++
++	runRipplesAnimation( g_ripple.oldbuf, g_ripple.curbuf );
++}
++
++static void getRippleTextureSize( const vk_texture_t *image, int *width, int *height )
++{
++	// try to preserve aspect ratio
++	if( image->width > image->height )
++	{
++		*width = RIPPLES_CACHEWIDTH;
++		*height = (float)image->height / image->width * RIPPLES_CACHEWIDTH;
++	}
++	else if( image->width < image->height )
++	{
++		*width = (float)image->width / image->height * RIPPLES_CACHEWIDTH;
++		*height = RIPPLES_CACHEWIDTH;
++	}
++	else
++	{
++		*width = *height = RIPPLES_CACHEWIDTH;
++	}
++}
++
++int R_VkRippleTexture( texture_t *image, qboolean *rippled )
++{
++	*rippled = false;
++
++	if( !g_ripple.enable->value || !g_ripple.curbuf )
++		return image->gl_texturenum;
++
++	// only water textures keep their pixels
++	const vk_texture_t *const tex = R_TextureGetByIndex( image->gl_texturenum );
++	if( !tex || !tex->source )
++		return image->gl_texturenum;
++
++	int width, height;
++	getRippleTextureSize( tex, &width, &height );
++
++	char name[MAX_STRING];
++	Q_snprintf( name, sizeof( name ), "*rippletex_%s", image->name );
++
++	rgbdata_t pic = { 0 };
++	pic.width = width;
++	pic.height = height;
++	pic.depth = 1;
++	pic.flags = IMAGE_HAS_COLOR;
++	pic.buffer = (byte *)g_ripple.texture;
++	pic.type = PF_RGBA_32;
++	pic.size = width * height * 4;
++	pic.numMips = 1;
++
++	const qboolean create = !image->fb_texturenum;
++
++	// rebuild once per simulation step
++	if( !create && (uint16_t)image->dt_texturenum == g_ripple.serial )
++	{
++		*rippled = true;
++		return image->fb_texturenum;
++	}
++
++	const int size = g_ripple.enable->value == 1.0f ? 64 : RIPPLES_CACHEWIDTH;
++	const uint32_t *pixels = tex->source;
++
++	for( int y = 0; y < height; y++ )
++	{
++		const int ry = (float)y / height * size;
++
++		for( int x = 0; x < width; x++ )
++		{
++			const int rx = (float)x / width * size;
++			const int val = g_ripple.curbuf[ry * RIPPLES_CACHEWIDTH + rx] / 16;
++
++			// transform it to texture space and get nice tiling effect
++			const int rpy = ( y - val ) % height;
++			const int rpx = ( x + val ) % width;
++
++			int py = (float)rpy / height * tex->height;
++			int px = (float)rpx / width * tex->width;
++
++			if( py < 0 ) py = tex->height + py;
++			if( px < 0 ) px = tex->width + px;
++
++			g_ripple.texture[y * width + x] = pixels[py * tex->width + px];
++		}
++	}
++
++	const int texnum = R_TextureUploadFromBuffer( name, &pic, TF_NOMIPMAP | TF_ALLOW_NEAREST, !create );
++	if( !texnum )
++		return image->gl_texturenum;
++
++	image->fb_texturenum = texnum;
++	image->dt_texturenum = g_ripple.serial;
++	*rippled = true;
++	return texnum;
++}
+--- /dev/null
++++ b/ref/vk/vk_ripple.h
+@@ -0,0 +1,13 @@
++#pragma once
++#include "xash3d_types.h"
++
++// Port of the software water ripples from the OpenGL renderer (ref/gl/gl_warp.c), cvar r_ripple
++
++struct texture_s;
++
++void R_VkRippleRegisterCvars( void );
++void R_VkRippleReset( void );
++void R_VkRippleAnimate( void );
++
++// Returns the texture to draw water with, and in *rippled whether it is the ripple texture (the sine warp is then skipped)
++int R_VkRippleTexture( struct texture_s *image, qboolean *rippled );
+--- a/ref/vk/vk_textures.c
++++ b/ref/vk/vk_textures.c
+@@ -584,6 +584,10 @@
+ };
+ 
+ static qboolean uploadTexture(int index, vk_texture_t *tex, const rgbdata_t *pic, colorspace_hint_e colorspace_hint) {
++	memcpy( tex->fog_params, pic->fogParams, sizeof( tex->fog_params ));
++
++	// false when the pixels of an existing image are replaced (animated textures such as water ripples)
++	qboolean new_image = true;
+ 	tex->total_size = 0;
+ 
+ 	if (pic->type == PF_KTX2_RAW) {
+@@ -630,7 +634,8 @@
+ 					| (colorspace_hint == kColorspaceGamma ? kVkImageFlagCreateUnormView : 0),
+ 			};
+ 
+-			if (needToCreateImage(index, tex, &create))
++			new_image = needToCreateImage(index, tex, &create);
++			if (new_image)
+ 				tex->vk.image = R_VkImageCreate(&create);
+ 		}
+ 
+@@ -671,10 +676,13 @@
+ 		}
+ 	}
+ 
+-	setDescriptorSet(index, tex, colorspace_hint);
+-
+-	g_vktextures.stats.size_total += tex->total_size;
+-	g_vktextures.stats.count++;
++	// The descriptor already points at a reused image, and frames still on the GPU are using it: don't rewrite it
++	if (new_image) {
++		setDescriptorSet(index, tex, colorspace_hint);
++
++		g_vktextures.stats.size_total += tex->total_size;
++		g_vktextures.stats.count++;
++	}
+ 	return true;
+ }
+ 
+@@ -759,6 +767,8 @@
+ 	ASSERT( index < MAX_TEXTURES );
+ 	// TODO make an array of unorm descriptors
+ 	const vk_texture_t *const tex = R_TextureGetByIndex(index);
++	if( tex->vk.descriptor_unorm == VK_NULL_HANDLE ) // say which one before stopping
++		ERR( "Texture %u \"%s\" drawn but never uploaded", index, TEX_NAME( tex ));
+ 	ASSERT(tex->vk.descriptor_unorm != VK_NULL_HANDLE);
+ 	return tex->vk.descriptor_unorm;
+ }
+--- /dev/null
++++ b/ref/vk/vk_fog.c
+@@ -0,0 +1,174 @@
++// Port of the underwater fog from the OpenGL renderer (ref/gl/gl_rmain.c).
++// The colour and density come from the palette of the water texture the view is inside.
++
++#include "vk_fog.h"
++
++#include "vk_common.h"
++#include "vk_cvar.h"
++#include "vk_textures.h"
++
++#include "com_model.h"
++#include "cl_entity.h"
++#include "cvardef.h"
++#include "ref_api.h"
++#include "ref_params.h" // ref_viewpass_t
++
++#include <math.h>
++
++static struct
++{
++	cvar_t *enable, *detailtextures;
++	qboolean enabled;
++	float color[3], density;
++	int cached_contents, cached_waterlevel;
++} g_fog = { .cached_contents = CONTENTS_EMPTY };
++
++void R_VkFogRegisterCvars( void )
++{
++	g_fog.enable = gEngine.Cvar_Get( "gl_fog", "1", FCVAR_GLCONFIG | FCVAR_ARCHIVE, "allow for rendering fog" );
++	// OpenGL's per-pass fog colour depends on it, even though no detail textures are loaded here
++	g_fog.detailtextures = gEngine.Cvar_Get( "r_detailtextures", "1", FCVAR_ARCHIVE, "enable detail textures support" );
++}
++
++static qboolean isLiquid( int contents )
++{
++	return contents == CONTENTS_WATER || contents == CONTENTS_SLIME || contents == CONTENTS_LAVA;
++}
++
++static const vk_texture_t *findWaterTexture( const mnode_t *node, const mnode_t *ignore, qboolean down )
++{
++	const vk_texture_t *tex = NULL;
++
++	// ignore solid nodes
++	if( node->contents == CONTENTS_SOLID )
++		return NULL;
++
++	if( node->contents < 0 )
++	{
++		// ignore non-liquid leaves
++		if( !isLiquid( node->contents ))
++			return NULL;
++
++		// find texture
++		const mleaf_t *pleaf = (const mleaf_t *)node;
++		msurface_t **mark = pleaf->firstmarksurface;
++
++		for( int i = 0; i < pleaf->nummarksurfaces; i++, mark++ )
++		{
++			if( (*mark)->flags & SURF_DRAWTURB && (*mark)->texinfo && (*mark)->texinfo->texture )
++				return R_TextureGetByIndex( (*mark)->texinfo->texture->gl_texturenum );
++		}
++
++		// texture not found
++		return NULL;
++	}
++
++	// this is a regular node, traverse children
++	const mnode_t *child = node_child( node, 0, WORLDMODEL );
++
++	if( child && ( child != ignore ))
++	{
++		tex = findWaterTexture( child, node, true );
++		if( tex ) return tex;
++	}
++
++	child = node_child( node, 1, WORLDMODEL );
++
++	if( child && ( child != ignore ))
++	{
++		tex = findWaterTexture( child, node, true );
++		if( tex ) return tex;
++	}
++
++	// for down recursion, return immediately
++	if( down ) return NULL;
++
++	// texture not found, step up if any
++	if( node->parent )
++		return findWaterTexture( node->parent, node, false );
++
++	// top-level node, bail out
++	return NULL;
++}
++
++void R_VkFogUpdate( const ref_viewpass_t *rvp )
++{
++	g_fog.enabled = false;
++
++	const int waterlevel = ENGINE_GET_PARM( PARM_WATER_LEVEL );
++	const mleaf_t *viewleaf = NULL;
++
++	if( WORLDMODEL && FBitSet( rvp->flags, RF_DRAW_WORLD ))
++		viewleaf = gEngine.Mod_PointInLeaf( rvp->vieworigin, WORLDMODEL->nodes, WORLDMODEL );
++
++	if( FBitSet( rvp->flags, RF_ONLY_CLIENTDRAW ) || waterlevel < 3 || !viewleaf )
++	{
++		if( g_fog.cached_waterlevel == 3 )
++		{
++			// in some cases waterlevel jumps from 3 to 1. Catch it
++			g_fog.cached_waterlevel = waterlevel;
++			g_fog.cached_contents = CONTENTS_EMPTY;
++		}
++		return;
++	}
++
++	const cl_entity_t *ent = gEngine.CL_GetWaterEntity( rvp->vieworigin );
++	const int cnt = ( ent && ent->model && ent->model->type == mod_brush && ent->curstate.skin < 0 ) ? ent->curstate.skin : viewleaf->contents;
++
++	g_fog.cached_waterlevel = waterlevel;
++
++	if( !isLiquid( g_fog.cached_contents ) && isLiquid( cnt ))
++	{
++		const vk_texture_t *tex = NULL;
++
++		if( ent && ent->model && ent->model->type == mod_brush )
++		{
++			const msurface_t *surf = &ent->model->surfaces[ent->model->firstmodelsurface];
++			for( int i = 0; i < ent->model->nummodelsurfaces; i++, surf++ )
++			{
++				if( surf->flags & SURF_DRAWTURB && surf->texinfo && surf->texinfo->texture )
++				{
++					tex = R_TextureGetByIndex( surf->texinfo->texture->gl_texturenum );
++					g_fog.cached_contents = ent->curstate.skin;
++					break;
++				}
++			}
++		}
++		else
++		{
++			tex = findWaterTexture( viewleaf->parent, NULL, false );
++			if( tex ) g_fog.cached_contents = viewleaf->contents;
++		}
++
++		if( !tex ) return; // no valid fogs
++
++		g_fog.color[0] = tex->fog_params[0] / 255.0f;
++		g_fog.color[1] = tex->fog_params[1] / 255.0f;
++		g_fog.color[2] = tex->fog_params[2] / 255.0f;
++		g_fog.density = tex->fog_params[3] * 0.000025f;
++	}
++
++	g_fog.enabled = true;
++}
++
++qboolean R_VkFogGet( qboolean lit_surface, float out_color_density[4] )
++{
++	Vector4Set( out_color_density, 0.0f, 0.0f, 0.0f, 0.0f );
++
++	if( !g_fog.enabled || !g_fog.enable->value || g_fog.density <= 0.0f )
++		return false;
++
++	if( lit_surface )
++	{
++		const float passes = g_fog.detailtextures->value ? 3.0f : 2.0f;
++		for( int i = 0; i < 3; i++ )
++			out_color_density[i] = powf( g_fog.color[i] / ( passes - 1.0f ), 1.0f / passes );
++	}
++	else
++	{
++		VectorCopy( g_fog.color, out_color_density );
++	}
++
++	out_color_density[3] = g_fog.density;
++	return true;
++}
+--- /dev/null
++++ b/ref/vk/vk_fog.h
+@@ -0,0 +1,13 @@
++#pragma once
++#include "xash3d_types.h"
++
++// Port of the underwater fog from the OpenGL renderer (R_CheckFog in ref/gl/gl_rmain.c)
++
++struct ref_viewpass_s;
++
++void R_VkFogRegisterCvars( void );
++void R_VkFogUpdate( const struct ref_viewpass_s *rvp );
++
++// Colour (rgb) and density (w) for the current view; false when there is no fog.
++// lit_surface: the colour for lightmapped surfaces, which OpenGL fogs once in each of its two passes.
++qboolean R_VkFogGet( qboolean lit_surface, float out_color_density[4] );
+--- a/ref/vk/shaders/sky.frag
++++ b/ref/vk/shaders/sky.frag
+@@ -5,6 +5,8 @@
+ 	mat4 inv_proj;
+ 	mat4 inv_view;
+ 	vec2 resolution;
++	vec4 fog_color;   // rgb, w = density
++	vec4 fog_forward; // xyz = view direction, w = half size of the sky box
+ } ubo;
+ 
+ layout(set = 0, binding = 1) uniform samplerCube skybox;
+@@ -23,8 +25,21 @@
+ 	return normalize(world_far - world_near);
+ }
+ 
++// The cubemap is sampled as sRGB, which ray tracing wants. The raster frame holds gamma values, so go back.
++vec3 linearToSRGB(vec3 c) {
++	return mix(c * 12.92, 1.055 * pow(c, vec3(1. / 2.4)) - 0.055, step(vec3(0.0031308), c));
++}
++
+ void main() {
+ 	const vec2 uv = gl_FragCoord.xy / ubo.resolution;
+ 	const vec3 direction = getDirection(uv);
+ 	out_color = texture(skybox, direction);
++	out_color.rgb = linearToSRGB(out_color.rgb);
++
++	if (ubo.fog_color.w > 0.) {
++		// view depth of the point of the sky box OpenGL would draw here
++		const vec3 a = abs(direction);
++		const float depth = ubo.fog_forward.w / max(a.x, max(a.y, a.z)) * dot(direction, ubo.fog_forward.xyz);
++		out_color.rgb = mix(ubo.fog_color.rgb, out_color.rgb, clamp(exp(-ubo.fog_color.w * depth), 0., 1.));
++	}
+ }
+--- a/ref/vk/shaders/sky.vert
++++ b/ref/vk/shaders/sky.vert
+@@ -5,6 +5,8 @@
+ 	mat4 inv_proj;
+ 	mat4 inv_view;
+ 	vec2 resolution;
++	vec4 fog_color;   // rgb, w = density
++	vec4 fog_forward; // xyz = view direction, w = half size of the sky box
+ } ubo;
+ 
+ layout(location=0) in vec3 a_pos;
+--- a/ref/vk/shaders/denoiser.comp
++++ b/ref/vk/shaders/denoiser.comp
+@@ -622,6 +622,8 @@
+ 	colour += imageLoad(emissive, pix).rgb;
+ 	// Revealage. TODO: which colorspace?
+ 	colour *= legacy_blend.a;
++	colour *= ubo.ubo.brightness;
++	colour += base_color * ubo.ubo.fill_light * legacy_blend.a;
+ 
+ 	colour = LINEARtoSRGB(colour);
+ 
+--- a/ref/vk/shaders/ray_interop.h
++++ b/ref/vk/shaders/ray_interop.h
+@@ -214,6 +214,8 @@
+ 	uint debug_flags;
+ 
+ 	uint renderer_flags;
++	float brightness;
++	float fill_light;
+ };
+ 
+ #undef PAD
+--- a/ref/vk/vk_cvar.h
++++ b/ref/vk/vk_cvar.h
+@@ -26,6 +26,9 @@
+ 	X(rt_capable) \
+ 	X(rt_force_disable) \
+ 	X(rt_enable) \
++	X(rt_brightness) \
++	X(rt_lamps) \
++	X(rt_fill) \
+ 	X(rt_bounces) \
+ 	X(rt_only_diffuse_gi) \
+ 	X(rt_separated_reflection) \
+--- a/ref/vk/vk_rtx.c
++++ b/ref/vk/vk_rtx.c
+@@ -193,6 +193,8 @@
+ 	ret.res[1] = frame_height;
+ 	ret.ray_cone_width = atanf((2.0f*tanf(DEG2RAD(fov_angle_y) * 0.5f)) / (float)frame_height);
+ 	ret.skybox_exposure = R_TexturesGetSkyboxInfo().exposure;
++	ret.brightness = bound( 0.25f, rt_brightness->value, 16.f );
++	ret.fill_light = bound( 0.f, rt_fill->value, 0.25f );
+ 
+ 	parseDebugDisplayValue();
+ 	if (g_rtx.debug.rt_debug_display_only_value) {
