@@ -19,7 +19,7 @@
  	AddButton( L( "LAN game" ), L( "Set up the game on the local area network" ), PC_LAN_GAME, UI_LanGame_Menu, QMF_NOTIFY );
 --- /dev/null
 +++ b/3rdparty/mainui/menus/CoopCampaign.cpp
-@@ -0,0 +1,242 @@
+@@ -0,0 +1,280 @@
 +/*
 +Co-op campaign: host a new one or continue the last, with its options, or join someone's by address.
 +The options are kept in archived ui_coop_* cvars; the server's own coop_* cvars exist only once a game runs.
@@ -49,6 +49,11 @@
 +{ "ui_coop_respawn_limit", "coop_respawn_limit", "0" },
 +{ "ui_coop_drop_weapon", "coop_drop_weapon", "0" },
 +{ "ui_coop_monster_health", "coop_monster_health", "0.5" },
++{ "ui_coop_protect_friends", "coop_protect_friends", "1" },
++{ "ui_coop_start_weapons", "coop_start_weapons", "1" },
++{ "ui_coop_player_admins", "sv_player_admins", "1" },
++{ "ui_coop_flood_protect", "sv_flood_protect", "1" },
++{ "ui_coop_cheats", "coop_cheats", "0" },
 +};
 +
 +static const char *g_ChapterMaps[] = { "city1a", "mayan0a", "mayan4", "rust1", "rust6a", "west1", "west5b", "rebar0a", "rebar3b" };
@@ -72,7 +77,7 @@
 +	CMenuPicButton *continueButton;
 +	CMenuAction hostTitle, joinTitle, hostNote;
 +	CMenuSpinControl chapter, delay, limit, health;
-+	CMenuCheckBox respawn, dropWeapon;
++	CMenuCheckBox respawn, dropWeapon, protectFriends, startWeapons, playerAdmins, floodProtect, cheats;
 +	CMenuField address;
 +	CMenuYesNoMessageBox newDialog;
 +};
@@ -233,22 +238,55 @@
 +	dropWeapon.LinkCvar( "ui_coop_drop_weapon" );
 +	dropWeapon.onChanged = WriteOption;
 +	AddItem( dropWeapon );
-+	y += 56;
++	y += 38;
 +
-+	hostNote.szName = L( "Internet: open UDP port 27015 on the host's router." );
++	protectFriends.szName = L( "Protect friendly NPCs" );
++	protectFriends.SetCoord( x, y );
++	protectFriends.LinkCvar( "ui_coop_protect_friends" );
++	protectFriends.onChanged = WriteOption;
++	AddItem( protectFriends );
++
++	startWeapons.szName = L( "New players get weapons" );
++	startWeapons.SetCoord( x2, y );
++	startWeapons.LinkCvar( "ui_coop_start_weapons" );
++	startWeapons.onChanged = WriteOption;
++	AddItem( startWeapons );
++	y += 38;
++
++	playerAdmins.szName = L( "Allow player admins" );
++	playerAdmins.SetCoord( x, y );
++	playerAdmins.LinkCvar( "ui_coop_player_admins" );
++	playerAdmins.onChanged = WriteOption;
++	AddItem( playerAdmins );
++
++	floodProtect.szName = L( "Flood protection" );
++	floodProtect.SetCoord( x2, y );
++	floodProtect.LinkCvar( "ui_coop_flood_protect" );
++	floodProtect.onChanged = WriteOption;
++	AddItem( floodProtect );
++	y += 38;
++
++	cheats.szName = L( "Everyone may cheat" );
++	cheats.SetCoord( x, y );
++	cheats.LinkCvar( "ui_coop_cheats" );
++	cheats.onChanged = WriteOption;
++	AddItem( cheats );
++	y += 40;
++
++	hostNote.szName = L( "Internet: open UDP port 27015. In the game: \"admin help\"" );
 +	hostNote.SetRect( x, y, 640, 30 );
 +	hostNote.iFlags |= QMF_INACTIVE;
 +	hostNote.colorBase = uiColorHelp;
 +	hostNote.SetCharSize( QM_SMALLFONT );
 +	AddItem( hostNote );
-+	y += 50;
++	y += 34;
 +
 +	joinTitle.szName = L( "Join" );
 +	joinTitle.SetRect( x, y, 560, 32 );
 +	joinTitle.iFlags |= QMF_INACTIVE;
 +	joinTitle.SetCharSize( QM_BIGFONT );
 +	AddItem( joinTitle );
-+	y += 74;
++	y += 84;
 +
 +	address.szName = L( "Address of the host" );
 +	address.iMaxLength = 63;

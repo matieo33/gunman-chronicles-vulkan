@@ -16,6 +16,7 @@ add_library(gunman_client SHARED
   hl/hl_objects.cpp
   hl/hl_weapons.cpp
   zoom.cpp
+  admin_key.cpp
   ammo.cpp
   ammo_secondary.cpp
   ammohistory.cpp

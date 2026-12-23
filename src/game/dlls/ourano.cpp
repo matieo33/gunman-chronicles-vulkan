@@ -28,6 +28,7 @@
 #include "squadmonster.h"
 #include "soundent.h"
 #include "decals.h"
+#include "gamerules.h"
 
 //=========================================================
 // monster-specific schedule types
@@ -429,6 +430,9 @@ BOOL COurano::CheckMeleeAttack2( float flDot, float flDist )
 //=========================================================
 int COurano::TakeDamage( entvars_t *pevInflictor, entvars_t *pevAttacker, float flDamage, int bitsDamageType )
 {
+	if ( CoopIsProtected( this, pevAttacker ) )
+		return 0;
+
 	m_iLastHurtRelationship = IRelationship( (CBaseEntity *)GET_PRIVATE( ENT( pevAttacker ) ) );
 
 	CallForHelp( "monster_ourano", 512, m_hEnemy, m_vecEnemyLKP );

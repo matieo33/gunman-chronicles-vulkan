@@ -265,4 +265,11 @@ void DLLEXPORT HUD_Frame( double time )
 		gEngfuncs.pfnClientCmd( szCommand );
 		bDone = true;
 	}
+	const char *pszId = gEngfuncs.pfnGetCvarString( "coop_id" );
+	if ( pszId[0] && strspn( pszId, "0123456789abcdef" ) == strlen( pszId ) && strlen( pszId ) < 32 && strcmp( pszId, gEngfuncs.pfnGetCvarString( "_coop_id" ) ) )
+	{
+		char szCommand[64];
+		sprintf( szCommand, "_coop_id %s\n", pszId );
+		gEngfuncs.pfnClientCmd( szCommand );
+	}
 }

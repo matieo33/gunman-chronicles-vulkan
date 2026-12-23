@@ -26,6 +26,7 @@
 #include "func_break.h"
 #include "decals.h"
 #include "explode.h"
+#include "gamerules.h"
 
 extern DLL_GLOBAL Vector		g_vecAttackDir;
 
@@ -564,6 +565,9 @@ int CBreakable :: TakeDamage( entvars_t* pevInflictor, entvars_t* pevAttacker, f
 	pev->health -= flDamage;
 	if (pev->health <= 0)
 	{
+		// whose explosion this is, see UTIL_ResponsiblePlayer
+		CBaseEntity *pPlayer = UTIL_ResponsiblePlayer( pevAttacker );
+		pev->dmg_inflictor = pPlayer ? pPlayer->edict() : NULL;
 		Killed( pevAttacker, GIB_NORMAL );
 		Die();
 		return 0;

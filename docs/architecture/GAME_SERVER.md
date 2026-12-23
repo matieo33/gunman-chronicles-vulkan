@@ -1,6 +1,6 @@
 # Game server (`gunman.dll`)
 
-Source: `src/game/dlls`, 126 files listed in `src/game/dlls/CMakeLists.txt`. The structure is the Half-Life SDK's.
+Source: `src/game/dlls`, 127 files listed in `src/game/dlls/CMakeLists.txt`. The structure is the Half-Life SDK's.
 
 | Area | Files |
 |---|---|
@@ -21,18 +21,7 @@ Main menu, **Multiplayer > Co-op campaign**: host a new campaign from a chapter,
 `maxplayers 4`, `coop 1`, `map city1a` to host, `coop_continue` to go on from the checkpoint, `connect <address>` to join. All players need the
 same build; the game warns everyone when somebody's differs (`cmake/build_id.cmake`, a hash of the game sources and engine patches).
 
-`play_server.bat [map]` in the run folder starts a **dedicated server**; `play_server.bat continue` goes on from its checkpoint. It reads
-`rewolf\coop.cfg`, which `stage.ps1` writes once and never overwrites, and logs to `logs\server.log`. The options work on any co-op server, also
-from the console while playing:
-
-| Variable | Default | Effect |
-|---|---|---|
-| `coop_respawn` | 1 | 0: the dead watch a teammate and return in the next level |
-| `coop_respawn_delay` | 0 | Seconds before a dead player can respawn |
-| `coop_respawn_limit` | 0 | Respawns per player and level; 0 is no limit |
-| `coop_drop_weapon` | 0 | 1: a player who dies loses a weapon, see below |
-| `coop_monster_health` | 0.5 | How much more damage monsters withstand for every player after the first; 0.5 is half as much again |
-| `coop_unlag` | 1 | Shots hit monsters where the shooter saw them (`coop_lagcomp.cpp`); 0 turns that off |
+Dedicated server, all settings, admin commands and security: [running a co-op server](../development/SERVER_ADMINISTRATION.md).
 
 - `CCoopRules` (`coop_gamerules.cpp`) extends the **single-player** rules. `IsMultiplayer()` stays false in co-op, because the weapons use it to
   choose deathmatch balance. Code that needs to know about several players asks `IsCoOp()`.
@@ -42,6 +31,14 @@ from the console while playing:
 - Loadouts: every client connects to the next map afresh. `CoopSaveLoadouts`, called by `trigger_changelevel`, keeps each
   player's weapons, customization, ammo, health and armor in DLL memory, and `CCoopRules::PlayerSpawn` gives them back. They are kept **by player
   slot**: a level change reconnects every client and gives them a new user id. A new weapon setting must be added to `ExchangeSettings`.
+- Weapons of a new player: `GiveStartWeapons`. The kinds a living teammate carries, else the table by map prefix. A new weapon, or a map that gives
+  one out earlier, must be entered there.
+- Friendly characters: `CoopIsProtected`, asked in every `TakeDamage` of a friendly class. `UTIL_ResponsiblePlayer` finds the player behind an
+  explosion or a broken barrel. A new friendly class needs the same line.
+- Permissions: `server_admin.cpp`. Whatever changes the game for a player on request asks `PlayerPermission` or `PlayerMayCheat`, never `sv_cheats`
+  alone. The engine reads the physics info keys `perm` and `cheat`, which only the DLL can set. A new command goes into the table at the end of the
+  file; the help comes from it.
+- Everything in a `ClientCommand` comes from the client: check ranges and ownership (`MayCustomize`), and limit what goes into a fixed buffer.
 - After a death, players respawn with what they carried when they died, and full health. After a mission failure everyone goes back to
   the last checkpoint.
 - When nobody is alive and nobody may respawn, that happens after 5 seconds too.
@@ -56,8 +53,8 @@ from the console while playing:
 - Someone who spawns inside a level exit has to step out before it works (`CoopSpawnedInExit`). Without that the team goes back and forth.
 - Checkpoint: `save/campaign.coop`, written after a level change and by `trigger_autosave`. A new campaign writes its first one then and keeps
   the old file as `previous.coop` (`coop_continue previous`).
-- Rejoining: a client is recognised by `coop_id`, a random number in its `config.cfg`, together with its name. It gets back its gear, its used
-  respawns, and stays dead if it was (`g_Absent`). This is not a protection: whoever knows the number can pose as that player.
+- Rejoining: a client is recognised by `_coop_id`, a random number (`coop_id` in its `config.cfg`), together with its name. It gets back its gear, its used
+  respawns, and stays dead if it was (`g_Absent`). The engine does not show the number to other players. It gives gear, never rights.
 - Cameras, `player_giveitems`, `player_weaponstrip`, `player_togglehud` and `trigger_gunmanteleport` act on the whole team. As in single player
   only the camera started last counts; earlier ones may go on thinking.
 - The tank has one driver. It is carried over with the level and stands there empty, next to the team.

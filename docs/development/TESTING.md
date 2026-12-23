@@ -27,6 +27,7 @@ There are **no automated gameplay or rendering tests**. A passing run does not m
 | `src/game/cl_dll` | `test.ps1`; HUD, resolution change, weapon switching |
 | `src/game/pm_shared` or a weapon file | Both rows above: this code is in both DLLs |
 | Co-op rules, level changes, `patches/engine/17` | Two clients on one PC: join, die, respawn, change level, `coop_continue`; then single-player save and load |
+| Permissions, `server_admin.cpp`, `patches/engine/22` | Dedicated server and two clients: a plain player tries `give`, `god`, `impulse 101`, `ent_create`, `admin give`; grant, reconnect, change level, revoke; then `god` in single player |
 | Headers in `src/game/{engine,common,pm_shared}` | The ABI check must pass; rebuild both DLLs |
 | `ref/gl` | `test.ps1`; one indoor and one outdoor map; also with `r_post 0` |
 | `ref/vk` | `test.ps1`; one indoor and one outdoor map in raster mode; also `-vkvalidate` |

@@ -26,6 +26,7 @@
 #include	"schedule.h"
 #include	"defaultai.h"
 #include	"scripted.h"
+#include	"gamerules.h"
 #include	"weapons.h"
 #include	"soundent.h"
 
@@ -649,6 +650,9 @@ void CFriendlyGunman :: KeyValue( KeyValueData *pkvd )
 
 int CFriendlyGunman :: TakeDamage( entvars_t* pevInflictor, entvars_t* pevAttacker, float flDamage, int bitsDamageType)
 {
+	if ( CoopIsProtected( this, pevAttacker ) )
+		return 0;
+
 	// make sure friends talk about it if player hurts talkmonsters...
 	int ret = CTalkMonster::TakeDamage(pevInflictor, pevAttacker, flDamage, bitsDamageType);
 	if ( !IsAlive() || pev->deadflag == DEAD_DYING )

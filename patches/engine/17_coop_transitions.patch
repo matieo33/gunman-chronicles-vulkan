@@ -1,16 +1,56 @@
 --- a/engine/server/sv_main.c
 +++ b/engine/server/sv_main.c
-@@ -488,6 +488,9 @@
+@@ -129,6 +129,7 @@
+ 
+ // enttools
+ CVAR_DEFINE_AUTO( sv_enttools_enable, "0", FCVAR_ARCHIVE|FCVAR_PROTECTED, "enable powerful and dangerous entity tools" );
++CVAR_DEFINE_AUTO( sv_flood_protect, "1", FCVAR_SERVER, "limit commands and packets per second of every client" );
+ CVAR_DEFINE_AUTO( sv_enttools_maxfire, "5", FCVAR_ARCHIVE|FCVAR_PROTECTED, "limit ent_fire actions count to prevent flooding" );
+ 
+ CVAR_DEFINE( public_server, "public", "0", 0, "change server type from private to public" );
+@@ -381,8 +382,10 @@
+ 	sv_client_t	*cl;
+ 	int		i;
+ 	size_t		curSize;
+-
+-	while( NET_GetPacket( NS_SERVER, &net_from, net_message_buffer, &curSize ))
++	int		packets = 0;
++
++	// the limit keeps a flood from holding up the game, the rest waits in the socket
++	while( packets++ < 4096 && NET_GetPacket( NS_SERVER, &net_from, net_message_buffer, &curSize ))
+ 	{
+ 		MSG_Init( &net_message, "ClientPacket", net_message_buffer, curSize );
+ 
+@@ -403,6 +406,10 @@
+ 
+ 			if( !NET_CompareBaseAdr( net_from, cl->netchan.remote_address ))
+ 				continue;
++
++			// far more than any frame rate needs. Clients behind one address share it
++			if( sv_flood_protect.value && !NET_IsLocalAddress( net_from ) && !SV_TakeToken( &cl->flood_packets, 1500.0f, 3000.0f ))
++				break;
+ 
+ 			if( !Netchan_Process( &cl->netchan, &net_message ))
+ 			{
+@@ -488,6 +495,11 @@
  if necessary
  ==================
  */
 +void SV_CoopCheckWaiting( void ); // sv_save.c
++qboolean SV_CoopHoldsEmpty( void );
++qboolean SV_IsCoopGame( void );
 +void SV_InitCoopCommands( void );
 +
  static void SV_CheckTimeouts( void )
  {
  	int i, numclients = 0;
-@@ -539,6 +542,8 @@
+@@ -534,11 +546,13 @@
+ 		}
+ 	}
+ 
+-	if( svs.maxclients > 1 && sv.paused && !numclients )
++	if( svs.maxclients > 1 && sv.paused && !numclients && !SV_CoopHoldsEmpty( ))
+ 	{
  		// nobody left, unpause the server
  		SV_TogglePause( "Pause released since no players are left." );
  	}
@@ -19,7 +59,16 @@
  }
  
  /*
-@@ -866,6 +871,7 @@
+@@ -571,7 +585,7 @@
+ static qboolean SV_IsSimulating( void )
+ {
+ 	if( Host_IsDedicated( ))
+-		return true; // always active for dedicated servers
++		return !( sv.paused && SV_IsCoopGame( )); // always active for dedicated servers, but co-op waits for its players
+ 
+ 	if( sv.background && SV_Active() && CL_Active())
+ 	{
+@@ -866,6 +880,7 @@
  	string	versionString;
  
  	SV_InitHostCommands();
@@ -27,6 +76,31 @@
  
  	Cvar_Getf( "protocol", FCVAR_READ_ONLY, "displays server protocol version", "%i", PROTOCOL_VERSION );
  	Cvar_Get( "suitvolume", "0.25", FCVAR_ARCHIVE, "HEV suit volume" );
+@@ -984,6 +999,7 @@
+ 	Cvar_RegisterVariable( &sv_voice_singleplayer );
+ 	Cvar_RegisterVariable( &sv_trace_messages );
+ 	Cvar_RegisterVariable( &sv_enttools_enable );
++	Cvar_RegisterVariable( &sv_flood_protect );
+ 	Cvar_RegisterVariable( &sv_enttools_maxfire );
+ 
+ 	Cvar_RegisterVariable( &sv_speedhack_kick );
+@@ -1006,13 +1022,14 @@
+ 	Cvar_RegisterVariable( &sv_connect_max_per_ip );
+ 
+ 	// when we in developer-mode automatically turn cheats on
+-	if( host_developer.value ) Cvar_SetValue( "sv_cheats", 1.0f );
++	// (not for other players: see SV_CheckAutoCheats)
++	if( host_developer.value && !Host_IsDedicated( )) Cvar_SetValue( "sv_cheats", 1.0f );
+ 
+ 	MSG_Init( &net_message, "NetMessage", net_message_buffer, sizeof( net_message_buffer ));
+ 
+ 	// rcon is accepted even before the first map is loaded, don't leave the salt zeroed until then
+ 	for( int i = 0; i < ARRAYSIZE( svs.challenge_salt ); i++ )
+-		svs.challenge_salt[i] = COM_RandomLong( 0, 0x7FFFFFFE );
++		svs.challenge_salt[i] = COM_SecureRandom();
+ 
+ 	Q_snprintf( versionString, sizeof( versionString ), XASH_ENGINE_NAME ": " XASH_VERSION "-%s(%s-%s),%i,%i",
+ 		g_buildcommit, Q_buildos(), Q_buildarch(), PROTOCOL_VERSION, Q_buildnum() );
 --- a/engine/server/sv_save.c
 +++ b/engine/server/sv_save.c
 @@ -20,6 +20,13 @@
@@ -87,7 +161,7 @@
  	Con_Printf( "Saving game to %s...\n", name );
  
  	int version = SAVEGAME_VERSION;
-@@ -2103,7 +2113,210 @@
+@@ -2103,7 +2113,242 @@
  */
  int SV_LoadGameState( char const *level )
  {
@@ -109,6 +183,7 @@
 +
 +=============================================================================
 +*/
++CVAR_DEFINE_AUTO( coop_empty_pause, "1", 0, "co-op: a dedicated server without players stops the game until somebody joins" );
 +static double	coop_wait_start;		// 0: not waiting
 +
 +/*
@@ -140,6 +215,32 @@
 +	coop_wait_start = host.realtime;
 +}
 +
++qboolean SV_IsCoopGame( void )
++{
++	return sv.state == ss_active && svs.maxclients > 1 && svgame.globals->coop != 0.0f;
++}
++
++/*
++=============
++SV_CoopHoldsEmpty
++
++a dedicated co-op server without players stands still
++=============
++*/
++qboolean SV_CoopHoldsEmpty( void )
++{
++	if( !Host_IsDedicated( ) || !coop_empty_pause.value || !SV_IsCoopGame( ))
++		return false;
++
++	for( int i = 0; i < svs.maxclients; i++ )
++	{
++		if( svs.clients[i].state >= cs_connected )
++			return false;
++	}
++
++	return true;
++}
++
 +/*
 +=============
 +SV_CoopCheckWaiting
@@ -148,6 +249,14 @@
 +void SV_CoopCheckWaiting( void )
 +{
 +	int	numplaying = 0, numloading = 0;
++
++	if( SV_CoopHoldsEmpty( ) && !sv.paused )
++	{
++		// nobody would see the scripts and hear the dialogue that start with the map
++		sv.paused = true;
++		coop_wait_start = host.realtime;
++		return;
++	}
 +
 +	if( coop_wait_start == 0.0 )
 +		return;
@@ -174,10 +283,6 @@
 +	coop_wait_start = 0.0;
 +}
 +
-+static qboolean SV_IsCoopGame( void )
-+{
-+	return sv.state == ss_active && svs.maxclients > 1 && svgame.globals->coop != 0.0f;
-+}
 +
 +/*
 +=============
@@ -293,13 +398,14 @@
 +
 +void SV_InitCoopCommands( void )
 +{
++	Cvar_RegisterVariable( &coop_empty_pause );
 +	Cmd_AddRestrictedCommand( "coop_changelevel", SV_CoopChangeLevel_f, "co-op: smooth level change (used by the game)" );
 +	Cmd_AddRestrictedCommand( "coop_save", SV_CoopSave_f, "co-op: write the checkpoint (used by the game)" );
 +	Cmd_AddRestrictedCommand( "coop_continue", SV_CoopLoad_f, "continue the co-op campaign from the last checkpoint" );
  }
  
  /*
-@@ -2182,6 +2395,7 @@
+@@ -2182,6 +2427,7 @@
  		if( !LoadGameState( level, true ))
  			SV_SpawnEntities( level );
  		LoadAdjacentEnts( oldlevel, startspot );
@@ -307,7 +413,7 @@
  
  		if( sv_newunit.value )
  			ClearSaveDir();
-@@ -2315,7 +2529,7 @@
+@@ -2315,7 +2561,7 @@
  #endif // XASH_DEDICATED
  
  	SaveBuildComment( comment, sizeof( comment ));

@@ -16,6 +16,9 @@
 #include "eiface.h"
 #include "util.h"
 #include "game.h"
+#include "cbase.h"
+#include "player.h"
+#include "server_admin.h"
 
 
 cvar_t	displaysoundlist = {"displaysoundlist","0"};
@@ -35,6 +38,12 @@ cvar_t	coop_respawn_limit	= {"coop_respawn_limit","0", FCVAR_SERVER };	// per pl
 cvar_t	coop_drop_weapon	= {"coop_drop_weapon","0", FCVAR_SERVER };	// 1: lose a weapon on death
 cvar_t	coop_monster_health	= {"coop_monster_health","0.5", FCVAR_SERVER };	// how much more monsters withstand for every player after the first
 cvar_t	coop_unlag			= {"coop_unlag","1", FCVAR_SERVER };		// 1: shots hit monsters where the shooter saw them
+cvar_t	coop_start_weapons	= {"coop_start_weapons","1", FCVAR_SERVER };	// 1: new players get what the team has, see GiveStartWeapons. 0: nothing
+cvar_t	coop_banned_weapons	= {"coop_banned_weapons","", FCVAR_SERVER };	// class names, with spaces between them
+cvar_t	coop_protect_friends = {"coop_protect_friends","1", FCVAR_SERVER };	// 1: players cannot hurt friendly characters
+// see server_admin.cpp
+cvar_t	coop_cheats			= {"coop_cheats","0", FCVAR_SERVER };		// 1: everyone may cheat
+cvar_t	sv_player_admins	= {"sv_player_admins","1", FCVAR_SERVER };	// 0: only the host and the server console are admins
 
 // multiplayer server rules
 cvar_t	teamplay	= {"mp_teamplay","0" };
@@ -422,6 +431,12 @@ void GameDLLInit( void )
 	CVAR_REGISTER (&coop_drop_weapon);
 	CVAR_REGISTER (&coop_unlag);
 	CVAR_REGISTER (&coop_monster_health);
+	CVAR_REGISTER (&coop_start_weapons);
+	CVAR_REGISTER (&coop_banned_weapons);
+	CVAR_REGISTER (&coop_protect_friends);
+	CVAR_REGISTER (&coop_cheats);
+	CVAR_REGISTER (&sv_player_admins);
+	AdminInit();
 
 	CVAR_REGISTER (&teamplay);
 	CVAR_REGISTER (&fraglimit);

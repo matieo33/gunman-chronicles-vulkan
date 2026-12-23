@@ -1,0 +1,30 @@
+--- a/engine/client/sound.h
++++ b/engine/client/sound.h
+@@ -129,6 +129,17 @@
+ void SND_MoveMouth16( mouth_t *mouth, int pos, const wavdata_t *sc, int count, qboolean use_loop );
+ void SND_MoveMouthRaw( mouth_t *mouth, const portable_samplepair_t *buf, int count );
+ 
++// channel_t::engine_reserved
++#define CHAN_SUBTITLE	0	// id of the subtitle that belongs to the channel, 0 if none
++#define CHAN_PLAYED		1	// output samples played since the start of the sound
++
++double S_ChannelLength( const channel_t *ch );
++double S_ChannelPlayed( const channel_t *ch );
++qboolean S_SeekChannel( channel_t *ch, double seconds );
++void Sub_OnChannel( channel_t *ch, const char *name );
++void Sub_OnChannelEnd( const channel_t *ch, qboolean finished );
++void Sub_Clear( void );
++
+ static inline void SND_InitMouth( int entnum, int entchannel )
+ {
+ 	if(( entchannel == CHAN_VOICE || entchannel == CHAN_STREAM ) && entnum > 0 )
+--- a/engine/common/protocol.h
++++ b/engine/common/protocol.h
+@@ -138,6 +138,7 @@
+ #define SND_SEQUENCE		(1<<2)	// get sentence from a script
+ #define SND_PITCH			(1<<3)	// a byte
+ #define SND_SENTENCE		(1<<4)	// set if sound num is actually a sentence num
++#define SND_RESTORE_ELAPSED	255	// svc_restoresound: in place of the word index, the position is in seconds since the start
+ #define SND_STOP			(1<<5)	// stop the sound
+ #define SND_CHANGE_VOL		(1<<6)	// change sound vol
+ #define SND_CHANGE_PITCH		(1<<7)	// change sound pitch

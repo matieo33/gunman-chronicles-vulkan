@@ -1,6 +1,22 @@
 --- a/engine/client/client.h
 +++ b/engine/client/client.h
-@@ -1173,6 +1173,7 @@
+@@ -1061,6 +1061,7 @@
+ void CL_MoveSpectatorCamera( void );
+ void CL_SetLastUpdate( void );
+ void CL_RedoPrediction( void );
++void CL_RideMover( void );
+ void CL_PushPMStates( void );
+ void CL_PopPMStates( void );
+ void CL_SetUpPlayerPrediction( int dopred, int bIncludeLocalClient );
+@@ -1084,6 +1085,7 @@
+ qboolean CL_GetEntitySpatialization( struct channel_s *ch );
+ qboolean CL_GetMovieSpatialization( struct rawchan_s *ch );
+ void CL_ComputePlayerOrigin( cl_entity_t *clent );
++int CL_InterpolateModel( cl_entity_t *e );
+ void CL_ProcessPacket( frame_t *frame );
+ void CL_MoveThirdpersonCamera( void );
+ void CL_EmitEntities( void );
+@@ -1173,6 +1175,7 @@
  void Con_DrawConsole( void );
  void Con_DrawVersion( void );
  int Con_UtfProcessChar( int in );

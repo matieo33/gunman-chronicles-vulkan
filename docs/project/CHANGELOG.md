@@ -3,6 +3,23 @@
 Work before 2026-12-21 (Git history starts that day) is summarised at the end. The full
 reasoning for each of those fixes is in `docs/archive/PLAN.md` in Git history (commit `291ed8c`).
 
+## 2026-12-23: co-op, server authority and synchronisation
+
+Guide: [running a co-op server](../development/SERVER_ADMINISTRATION.md).
+
+- Lifts and trains no longer stutter for the players on them.
+- Whoever joins hears the dialogue that is running, from the right second. Subtitles follow the sound instead of a clock of their own.
+- An empty co-op server waits, so the opening is not missed (`coop_empty_pause`).
+- New players get the weapons of the team or of the campaign so far, none at the very start (`coop_start_weapons`, `coop_banned_weapons`).
+- Permission levels and admin commands with `admin help`. Players without rights can no longer cheat; `-dev` does not switch `sv_cheats` on in multiplayer.
+- Friendly characters cannot be hurt by players (`coop_protect_friends`).
+- Flood protection, chat limit, logging of refused commands and wrong passwords.
+- Fixed: two players who joined in the same second both hung, because their games drew the same random numbers.
+- Fixed: a buffer overflow in the server by a long unknown command, and a ghost player left by someone who disconnected while joining.
+- The co-op page of the menu has the new settings as checkboxes.
+- The game window can be dragged between monitors with different scaling.
+- Existing saves do not load with the new `gunman.dll`.
+
 ## 2026-12-23: documentation review
 
 - Removed the superseded `docs/archive` and the co-op feasibility study, and cut the texture research down to its results and how to repeat them.

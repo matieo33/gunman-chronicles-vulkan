@@ -36,6 +36,10 @@ file (`dlls/hl.def`). Shared struct layouts are checked by `scripts/check_abi.py
 | `engine/14_unheard_sounds_continue` | `s_mix.c`: a sound out of earshot runs on silently instead of being dropped |
 | `engine/16_accented_letters` | `cl_font.c`: draws Polish and other Latin letters the game font lacks from their base letter and an accent |
 | `engine/17_coop_transitions` | Co-op: level changes that keep the state of the maps (`coop_changelevel`), checkpoints (`coop_save`, `coop_continue`), the pause until everyone has loaded |
+| `engine/19_smooth_movers` | Multiplayer: a player on a lift or train moves with it as it is drawn. Before, the view followed the server's 20 updates a second and the lift the interpolated position |
+| `engine/20_window_monitors` | Per-monitor DPI awareness version 2, so that a window can be dragged between monitors of different scaling |
+| `engine/21_join_dialogue` | Co-op: whoever joins hears the running dialogue from the right second (`SND_RESTORE_ELAPSED`), subtitles follow the sound, `coop_empty_pause` |
+| `engine/22_server_security` | `COM_SecureRandom` for seeds and challenges. The rest of the server protection is in `engine/01`, `03` and `17`, which own those files: `SV_Permission`, `SV_MayCheat`, `SV_IsFlooding`, `SV_CheckAutoCheats` |
 | `ui/10_mainui_renderer_restart` | Video modes offers to restart when the renderer changes (command `vid_restart_renderer` in `engine/03`) |
 | `ui/12_mainui_no_update` | No "Update" button in the Configuration menu |
 | `ui/13_mainui_4k_font` | Font texture page grows to fit large fonts; 4K crashed without it |

@@ -129,9 +129,12 @@ add_library(gunman_server SHARED
   # not in the retail DLL
   coop_gamerules.cpp
   coop_lagcomp.cpp
+  server_admin.cpp
 )
 set_target_properties(gunman_server PROPERTIES OUTPUT_NAME gunman PREFIX "")
 target_compile_definitions(gunman_server PRIVATE VALVE_DLL)
+# rand_s, for the admin keys. A header that is always included reads stdlib.h first, so not in the file itself
+set_source_files_properties(server_admin.cpp PROPERTIES COMPILE_DEFINITIONS _CRT_RAND_S)
 target_link_libraries(gunman_server PRIVATE gunman_common)
 # hl.def exports GiveFnptrsToDll. Its LIBRARY line says "hl", hence the harmless linker warning LNK4070.
 target_link_options(gunman_server PRIVATE "/DEF:${CMAKE_CURRENT_SOURCE_DIR}/hl.def")

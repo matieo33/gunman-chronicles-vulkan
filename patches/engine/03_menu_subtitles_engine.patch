@@ -697,16 +697,7 @@
  	return true;
 --- a/engine/client/sound/s_main.c
 +++ b/engine/client/sound/s_main.c
-@@ -19,6 +19,8 @@
- #include "con_nprint.h"
- #include "pm_local.h"
- #include "platform/platform.h"
-+extern void Sub_OnSound( const char *name, const vec3_t origin, float dist_mult, qboolean local, float dur );
-+extern void Sub_Clear( void );
- 
- // structure used for fading in and out client sound volume.
- struct
-@@ -49,6 +51,8 @@
+@@ -49,6 +49,8 @@
  CVAR_DEFINE( s_musicfadetime, "MP3FadeTime", "2.0", FCVAR_ARCHIVE|FCVAR_FILTERABLE, "background music fade out time in seconds for \"cd fadeout\" command" );
  static CVAR_DEFINE( s_mixahead, "_snd_mixahead", "0.12", FCVAR_FILTERABLE, "how much sound to mix ahead of time" );
  static CVAR_DEFINE_AUTO( s_show, "0", FCVAR_ARCHIVE|FCVAR_FILTERABLE, "show playing sounds" );
@@ -715,12 +706,22 @@
  CVAR_DEFINE_AUTO( s_lerping, "0", FCVAR_ARCHIVE|FCVAR_FILTERABLE, "apply interpolation to sound output" );
  static CVAR_DEFINE( s_ambient_level, "ambient_level", "0.3", FCVAR_ARCHIVE|FCVAR_FILTERABLE, "volume of environment noises (water and wind)" );
  static CVAR_DEFINE( s_ambient_fade, "ambient_fade", "1000", FCVAR_ARCHIVE|FCVAR_FILTERABLE, "rate of volume fading when client is moving" );
-@@ -629,10 +633,43 @@
+@@ -190,6 +192,10 @@
+ {
+ 	S_NotifyChannelUpdate( ch - snd.channels, NULL, -1 );
+ 
++	Sub_OnChannelEnd( ch, FBitSet( ch->flags, ch->words ? FL_CHAN_SENTENCE_FINISHED : FL_CHAN_FINISHED ) != 0 );
++	ch->engine_reserved[CHAN_SUBTITLE] = 0;
++	ch->engine_reserved[CHAN_PLAYED] = 0;
++
+ 	// free the currently loaded word's audio cache before nuking the channel
+ 	if( ch->words )
+ 		VOX_FreeWord( ch );
+@@ -629,10 +635,42 @@
  	channel_t	*target_chan;
  	int	vol;
  	qboolean	bIgnore = false;
 +	char	subname[96];
-+	float	subdur = 0.0f;
  
  	if( !snd.initialized ) return;
 +
@@ -759,7 +760,7 @@
  
  	vol = bound( 0, fvol * 255, 255 );
  	if( pitch <= 1 ) pitch = PITCH_NORM; // Invasion issues
-@@ -687,6 +724,7 @@
+@@ -687,6 +725,7 @@
  	target_chan->sfx = sfx;
  
  	pSource = NULL;
@@ -767,18 +768,90 @@
  
  	if( S_TestSoundChar( sfx->name, '!' ))
  	{
-@@ -732,6 +770,10 @@
+@@ -724,13 +763,16 @@
+ 		if( !sfx->cache || !FBitSet( sfx->cache->flags, SOUND_LOOPED ))
+ 		{
+ 			// if this is a streaming sound, play the whole thing.
+-			if( chan != CHAN_STREAM )
++			// speech goes on unheard: the player may come closer before it ends
++			if( chan != CHAN_STREAM && !target_chan->words && ( chan != CHAN_VOICE || S_ChannelLength( target_chan ) < 3.0 ))
+ 			{
+ 				S_FreeChannel( target_chan );
+ 				return; // not audible at all
+ 			}
  		}
  	}
- 
-+	if( subname[0] != '!' && pSource->rate > 0 )
-+		subdur = (float)pSource->samples / (float)pSource->rate;
-+	Sub_OnSound( subname, target_chan->origin, target_chan->dist_mult, FBitSet( target_chan->flags, FL_CHAN_LOCAL_SOUND ), subdur );
 +
++	Sub_OnChannel( target_chan, subname );
+ 
  	S_NotifyChannelUpdate( target_chan - snd.channels, target_chan, handle );
  
- 	// Init client entity mouth movement vars
-@@ -893,7 +935,7 @@
+@@ -752,10 +794,31 @@
+ 	channel_t	*target_chan;
+ 	qboolean	bIgnore = false;
+ 	int	vol;
++	double	elapsed = -1.0;
++	char	subname[MAX_QPATH];
+ 
+ 	if( !snd.initialized ) return;
+ 	sfx = S_GetSfxByHandle( handle );
+ 	if( !sfx ) return;
++
++	if( wordIndex == SND_RESTORE_ELAPSED )
++	{
++		// a line that began before we joined
++		elapsed = bound( 0.0, sample, 3600.0 );
++		sample = end = 0.0;
++		wordIndex = 0;
++
++		// it may have started while we were connecting
++		for( int i = 0; i < snd.total_channels; i++ )
++		{
++			const channel_t *ch = &snd.channels[i];
++
++			if( ch->sfx && ch->entnum == ent && ch->entchannel == chan && ( ch->words ? !Q_strcmp( ch->name, sfx->name ) : ch->sfx == sfx ))
++				return;
++		}
++	}
++
++	Q_strncpy( subname, sfx->name, sizeof( subname ));
+ 
+ 	vol = bound( 0, fvol * 255, 255 );
+ 	if( pitch <= 1 ) pitch = PITCH_NORM; // Invasion issues
+@@ -860,11 +923,27 @@
+ 	// so we should keep all sounds an actual and waiting for player spawn.
+ 
+ 	// apply the sample offests
+-	if( sample >= 0.0 && sample < INT_MAX )
+-		target_chan->sample = sample;
+-
+-	if( end >= 0.0 && end < INT_MAX )
+-		target_chan->forced_end = end;
++	if( elapsed >= 0.0 )
++	{
++		if( !S_SeekChannel( target_chan, elapsed ))
++		{
++			S_FreeChannel( target_chan );
++			return; // it is over by now
++		}
++	}
++	else
++	{
++		if( sample >= 0.0 && sample < INT_MAX )
++			target_chan->sample = sample;
++
++		if( end >= 0.0 && end < INT_MAX )
++			target_chan->forced_end = end;
++
++		target_chan->engine_reserved[CHAN_PLAYED] = S_ChannelPlayed( target_chan ) * snd.format.speed;
++	}
++
++	if( target_chan->words || !FBitSet( pSource->flags, SOUND_LOOPED ))
++		Sub_OnChannel( target_chan, subname );
+ 
+ 	S_NotifyChannelUpdate( target_chan - snd.channels, target_chan, handle );
+ 
+@@ -893,7 +972,7 @@
  	sfx_t	*sfx = NULL;
  	int	vol;
  
@@ -787,20 +860,17 @@
  	sfx = S_GetSfxByHandle( handle );
  	if( !sfx ) return;
  
-@@ -944,6 +986,12 @@
- 	}
- 
- 	pitch *= (sys_timescale.value + 1) / 2;
+@@ -959,6 +1038,9 @@
+ 	ch->dist_mult = (attn / SND_CLIP_DISTANCE);
+ 	ch->entchannel = CHAN_STATIC;
+ 	ch->basePitch = pitch;
 +
 +	if( ch->name[0] == '!' || !FBitSet( pSource->flags, SOUND_LOOPED ))
-+	{
-+		float subdur = ( ch->name[0] != '!' && pSource->rate > 0 ) ? (float)pSource->samples / (float)pSource->rate : 0.0f;
-+		Sub_OnSound( ch->name[0] == '!' ? ch->name : sfx->name, ch->origin, attn / SND_CLIP_DISTANCE, FBitSet( flags, SND_LOCALSOUND ), subdur );
-+	}
++		Sub_OnChannel( ch, ch->name[0] == '!' ? ch->name : sfx->name );
  
- 	// never update positions if source entity is 0
- 	if( ent == 0 ) SetBits( ch->flags, FL_CHAN_STATIC_SOUND );
-@@ -1101,7 +1149,7 @@
+ 	S_NotifyChannelUpdate( ch - snd.channels, ch, handle );
+ 	SND_Spatialize( ch );
+@@ -1101,7 +1183,7 @@
  */
  static void S_UpdateAmbientSounds( void )
  {
@@ -809,7 +879,7 @@
  		return;
  
  	// calc ambient sound levels
-@@ -1476,6 +1524,7 @@
+@@ -1476,6 +1558,7 @@
  */
  void S_StopAllSounds( qboolean ambient )
  {
@@ -817,7 +887,7 @@
  	if( !snd.initialized ) return;
  	snd.total_channels = MAX_DYNAMIC_CHANNELS;	// no statics
  
-@@ -1990,6 +2039,8 @@
+@@ -1990,6 +2073,8 @@
  	Cvar_RegisterVariable( &s_musicfadetime );
  	Cvar_RegisterVariable( &s_mixahead );
  	Cvar_RegisterVariable( &s_show );
@@ -867,6 +937,147 @@
  void VOX_LoadSound( channel_t *ch, const char *pszin )
  {
  	char buffer[512] = { 0 }, szpath[32] = { 0 };
+@@ -456,6 +471,8 @@
+ 		VOX_FreeWord( ch );
+ 		Mem_Free2( &ch->words );
+ 	}
++
++	ch->engine_reserved[CHAN_PLAYED] = 0;
+ 
+ 	psz = VOX_LookupString( pszin );
+ 
+@@ -720,3 +737,131 @@
+ }
+ 
+ #endif /* XASH_ENGINE_TESTS */
++
++/*
++=============================================================================
++
++	POSITION IN SECONDS
++
++=============================================================================
++*/
++// source samples per second of playback
++static double S_WordRate( const channel_t *ch, const wavdata_t *data, const voxword_t *word )
++{
++	double pitch = ch->basePitch * 0.01;
++	int compress = 0;
++
++	if( word )
++	{
++		if( word->pitch != PITCH_NORM )
++			pitch += ( word->pitch - PITCH_NORM ) * 0.01;
++		compress = Q_min( word->timecompress, 99 );
++	}
++
++	return Q_max( pitch, 0.01 ) * Q_max( data->rate, 1 ) / ( 1.0 - compress * 0.01 );
++}
++
++static double VOX_WordLength( const channel_t *ch, int index )
++{
++	const voxword_t *word = &ch->words[index];
++	const wavdata_t *data = S_LoadSound( word->sfx );
++	int end = word->end > word->start ? word->end : 100;
++
++	if( !data || word->timecompress >= 100 )
++		return 0.0;
++
++	return ( end - word->start ) * 0.01 * data->samples / S_WordRate( ch, data, word );
++}
++
++/*
++============
++S_ChannelLength
++
++length of the whole sound or sentence
++============
++*/
++double S_ChannelLength( const channel_t *ch )
++{
++	double length = 0.0;
++
++	if( !ch->words )
++		return ch->sfx && ch->sfx->cache ? ch->sfx->cache->samples / S_WordRate( ch, ch->sfx->cache, NULL ) : 0.0;
++
++	for( int i = 0; i < CVOXWORDMAX && ch->words[i].sfx; i++ )
++		length += VOX_WordLength( ch, i );
++
++	return length;
++}
++
++/*
++============
++S_ChannelPlayed
++
++how far the channel is, worked out from its position in the data
++============
++*/
++double S_ChannelPlayed( const channel_t *ch )
++{
++	double played = 0.0;
++
++	if( !ch->sfx || !ch->sfx->cache )
++		return 0.0;
++
++	if( !ch->words )
++		return ch->sample / S_WordRate( ch, ch->sfx->cache, NULL );
++
++	for( int i = 0; i < ch->word_index && i < CVOXWORDMAX && ch->words[i].sfx; i++ )
++		played += VOX_WordLength( ch, i );
++
++	return played + ch->sample / S_WordRate( ch, ch->sfx->cache, &ch->words[ch->word_index] );
++}
++
++/*
++============
++S_SeekChannel
++
++go to a position of a sound that was just started. False if it is shorter than that, or if it loops
++============
++*/
++qboolean S_SeekChannel( channel_t *ch, double seconds )
++{
++	const double target = seconds;
++
++	if( !ch->sfx || !ch->sfx->cache )
++		return false;
++
++	if( !ch->words )
++	{
++		if( FBitSet( ch->sfx->cache->flags, SOUND_LOOPED ))
++			return false;
++
++		ch->sample = seconds * S_WordRate( ch, ch->sfx->cache, NULL );
++		if( ch->sample >= ch->sfx->cache->samples )
++			return false;
++	}
++	else while( 1 )
++	{
++		if( FBitSet( ch->flags, FL_CHAN_SENTENCE_FINISHED ) || !ch->sfx || !ch->sfx->cache )
++			return false;
++
++		const double rate = S_WordRate( ch, ch->sfx->cache, &ch->words[ch->word_index] );
++		const double left = ( ch->forced_end - ch->sample ) / rate;
++
++		if( seconds < left )
++		{
++			ch->sample += seconds * rate;
++			break;
++		}
++
++		seconds -= Q_max( left, 0.0 );
++		VOX_FreeWord( ch );
++		ch->word_index++;
++		VOX_LoadWord( ch );
++
++		if( !FBitSet( ch->flags, FL_CHAN_SENTENCE_FINISHED ))
++			ch->sfx = ch->words[ch->word_index].sfx;
++	}
++
++	ch->engine_reserved[CHAN_PLAYED] = target * snd.format.speed;
++	return true;
++}
 --- /dev/null
 +++ b/engine/client/stb_truetype_sub.h
 @@ -0,0 +1,5086 @@
@@ -5958,7 +6169,7 @@
 +*/
 --- /dev/null
 +++ b/engine/client/subtitles.c
-@@ -0,0 +1,729 @@
+@@ -0,0 +1,830 @@
 +/*
 +subtitles.c - Half-Life 2 style closed captions for spoken lines
 +
@@ -5971,6 +6182,7 @@
 +
 +#include "common.h"
 +#include "client.h"
++#include "sound.h"
 +
 +#define SUB_MAX_LINES    4096
 +#define SUB_MAX_ACTIVE   24
@@ -5996,7 +6208,9 @@
 +	char   speaker[32];
 +	byte   rgb[3];
 +	char   text[320];
-+	double start, end;
++	double start, end;	// seconds of the sound; with id 0, times of Sub_Now
++	uintptr_t id;		// channel_t::engine_reserved[CHAN_SUBTITLE], 0: runs on the clock
++	int    chan;		// index in snd.channels
 +} subactive_t;
 +
 +static subline_t    *sub_lines;
@@ -6232,18 +6446,58 @@
 +	return clock;
 +}
 +
++/*
++ * Where the caption is on its own time line: the position of the sound that it belongs to. So it waits, skips and
++ * stops together with the sound. False if the sound is gone.
++ */
++static qboolean Sub_Position( const subactive_t *a, double *pos )
++{
++	const channel_t *ch;
++
++	if( !a->id )
++	{
++		*pos = Sub_Now();
++		return a->end > *pos;
++	}
++
++	ch = &snd.channels[a->chan];
++	if( !snd.initialized || !ch->sfx || ch->engine_reserved[CHAN_SUBTITLE] != a->id )
++		return false;
++
++	*pos = (double)ch->engine_reserved[CHAN_PLAYED] / snd.format.speed;
++	return a->end > *pos;
++}
++
++// 1 in hearing range, falling to 0 at its border
++static float Sub_Audible( const subactive_t *a )
++{
++	const channel_t *ch;
++
++	if( !a->id ) return 1.0f;
++	ch = &snd.channels[a->chan];
++
++	if( FBitSet( ch->flags, FL_CHAN_LOCAL_SOUND ) || ch->dist_mult <= 0.0f || sub_distance.value <= 0.0f || ch->entnum == cl.playernum + 1 )
++		return 1.0f;
++
++	return bound( 0.0f, ( sub_distance.value - VectorDistance( ch->origin, refState.vieworg ) * ch->dist_mult ) / 0.06f, 1.0f );
++}
++
 +static subactive_t *Sub_Alloc( void )
 +{
-+	int i, oldest = 0;
-+	double now = Sub_Now();
++	int i, best = 0;
++	double pos, left, bestleft = 1e9;
 +
 +	for( i = 0; i < SUB_MAX_ACTIVE; i++ )
 +	{
-+		if( sub_active[i].end <= now ) return &sub_active[i];
-+		if( sub_active[i].start < sub_active[oldest].start ) oldest = i;
++		if( !Sub_Position( &sub_active[i], &pos )) return &sub_active[i];
++		left = sub_active[i].end - pos;
++		if( left < bestleft ) { bestleft = left; best = i; }
 +	}
-+	return &sub_active[oldest];
++	return &sub_active[best];
 +}
++
++static uintptr_t sub_push_id;	// the channel that Sub_PushOne works for
++static int       sub_push_chan;
 +
 +static void Sub_PushOne( const char *speaker, const byte *rgb, const char *text, int n, double start, double end )
 +{
@@ -6255,13 +6509,15 @@
 +	a->text[Q_min( n, (int)sizeof( a->text ) - 1 )] = 0;
 +	a->start = start;
 +	a->end = end;
++	a->id = sub_push_id;
++	a->chan = sub_push_chan;
 +}
 +
 +static void Sub_Push( const char *speaker, const byte *rgb, const char *text, float dur )
 +{
 +	const char *p = text;
 +	int total = Q_strlen( text );
-+	double t0 = Sub_Now() + 0.05;
++	double t0 = sub_push_id ? 0.0 : Sub_Now() + 0.05;
 +
 +	if( total <= 0 ) return;
 +	if( dur < 0.8f ) dur = 0.8f;
@@ -6324,8 +6580,15 @@
 +	}
 +}
 +
-+void Sub_OnSound( const char *name, const vec3_t origin, float dist_mult, qboolean local, float dur )
++/*
++Sub_OnChannel: a sound starts, or goes on from its current position. Whether the player hears it is decided while
++it plays, not here.
++*/
++void Sub_OnChannel( channel_t *ch, const char *name )
 +{
++	static uintptr_t lastid;
++	const qboolean local = FBitSet( ch->flags, FL_CHAN_LOCAL_SOUND ) != 0;
++	float dur = 0.0f, length;
 +	static const byte white[3] = { 235, 240, 255 };
 +	char key[96], text[512], dir[32], words[512];
 +	const subline_t *line = NULL;
@@ -6338,13 +6601,6 @@
 +	if( !sub_loaded ) Sub_Load();
 +	if( sub_debug.value == 1.0f ) Con_Printf( "Sub: sound \"%s\"%s\n", name, local ? " (local)" : "" );
 +	if( !sub_numlines && !sub_numspeakers ) return;
-+
-+	// skip things the player can't hear
-+	if( !local && dist_mult > 0.0f && sub_distance.value > 0.0f )
-+	{
-+		float d = VectorDistance( origin, refState.vieworg );
-+		if( d * dist_mult > sub_distance.value ) return;
-+	}
 +
 +	if( name[0] == '!' )
 +	{
@@ -6396,12 +6652,56 @@
 +	if( sp && !speaker[0] ) speaker = sp->name;
 +	if( !msg || !msg[0] ) return;
 +
++	// the real length, if it can be told, is better than any estimate
++	length = S_ChannelLength( ch );
++	if( length > 0.1f ) dur = length;
++	if( sub_debug.value == 1.0f ) Con_Printf( "Sub: caption \"%s\" from %.2f of %.2f s\n", name, S_ChannelPlayed( ch ), length );
++
 +	// same line again within a second (e.g. several listeners/channels)
 +	for( i = 0; i < SUB_MAX_ACTIVE; i++ )
-+		if( sub_active[i].end > Sub_Now() && Sub_Now() - sub_active[i].start < 1.0 && !Q_strncmp( sub_active[i].text, msg, 40 ))
-+			return;
++	{
++		double pos, mine = (double)ch->engine_reserved[CHAN_PLAYED] / snd.format.speed;
 +
++		if( sub_active[i].id && Sub_Position( &sub_active[i], &pos ) && fabs( pos - mine ) < 1.0 && Sub_Audible( &sub_active[i] ) > 0.0f &&
++			!Q_strncmp( sub_active[i].text, msg, 40 ))
++			return;
++	}
++
++	if( !++lastid ) lastid = 1;
++	ch->engine_reserved[CHAN_SUBTITLE] = sub_push_id = lastid;
++	sub_push_chan = ch - snd.channels;
 +	Sub_Push( sp ? sp->name : speaker, sp ? sp->rgb : white, msg, dur );
++	sub_push_id = 0;
++}
++
++/*
++Sub_OnChannelEnd: the last words stay readable for a moment if the line was finished. If it was cut off, its
++captions go with it.
++*/
++void Sub_OnChannelEnd( const channel_t *ch, qboolean finished )
++{
++	const uintptr_t id = ch->engine_reserved[CHAN_SUBTITLE];
++	int i;
++
++	if( !id ) return;
++
++	for( i = 0; i < SUB_MAX_ACTIVE; i++ )
++	{
++		subactive_t *a = &sub_active[i];
++		double pos;
++
++		if( a->id != id ) continue;
++
++		if( finished && Sub_Position( a, &pos ) && a->start <= pos && Sub_Audible( a ) > 0.0f )
++		{
++			const double now = Sub_Now();
++
++			a->start = now - ( pos - a->start );
++			a->end = now + Q_max( 0.7, 1.2 - ( pos - a->start ));
++			a->id = 0;
++		}
++		else memset( a, 0, sizeof( *a ));
++	}
 +}
 +
 +static int Sub_StrW( const cl_font_t *f, const char *s, int n )
@@ -6520,6 +6820,8 @@
 +{
 +	const double now = Sub_Now();
 +	int i, vis[SUB_MAX_ACTIVE], nvis = 0, nrows = 0;
++	double age[SUB_MAX_ACTIVE];
++	float fades[SUB_MAX_ACTIVE];
 +	subrow_t rows[24];
 +	float dt = (float)( now - sub_last_time );
 +	float want = bound( 0.6f, sub_scale.value, 4.0f ) * ( (float)refState.height / 1080.0f );
@@ -6545,11 +6847,21 @@
 +
 +	// collect visible captions, oldest first, newest 3 kept
 +	for( i = 0; i < SUB_MAX_ACTIVE; i++ )
-+		if( sub_active[i].start <= now && sub_active[i].end > now ) vis[nvis++] = i;
++	{
++		const subactive_t *a = &sub_active[i];
++		double pos;
++		float audible;
++
++		if( !Sub_Position( a, &pos ) || a->start > pos ) continue;
++		if(( audible = Sub_Audible( a )) <= 0.0f ) continue;
++		age[i] = pos - a->start;
++		fades[i] = bound( 0.0f, Q_min( age[i] / 0.25, ( a->end - pos ) / 0.35 ), 1.0f ) * audible;
++		vis[nvis++] = i;
++	}
 +	for( i = 1; i < nvis; i++ )
 +	{
 +		int v = vis[i], j = i - 1;
-+		while( j >= 0 && sub_active[vis[j]].start > sub_active[v].start ) { vis[j + 1] = vis[j]; j--; }
++		while( j >= 0 && age[vis[j]] < age[v] ) { vis[j + 1] = vis[j]; j--; }
 +		vis[j + 1] = v;
 +	}
 +	if( nvis > 3 ) { memmove( vis, vis + nvis - 3, 3 * sizeof( int )); nvis = 3; }
@@ -6561,7 +6873,7 @@
 +	for( i = 0; i < nvis; i++ )
 +	{
 +		const subactive_t *a = &sub_active[vis[i]];
-+		float fade = bound( 0.0f, Q_min(( now - a->start ) / 0.25, ( a->end - now ) / 0.35 ), 1.0f );
++		float fade = fades[vis[i]];
 +		const char *p = a->text;
 +		char head[44];
 +		int namew, first = 1;

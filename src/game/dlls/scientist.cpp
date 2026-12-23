@@ -33,6 +33,7 @@
 #include	"scripted.h"
 #include	"animation.h"
 #include	"soundent.h"
+#include	"gamerules.h"
 
 
 extern int g_iGibHumanSpr;
@@ -1409,6 +1410,9 @@ int CScientist :: IgnoreConditions ( void )
 
 int CScientist :: TakeDamage( entvars_t *pevInflictor, entvars_t *pevAttacker, float flDamage, int bitsDamageType)
 {
+	if ( CoopIsProtected( this, pevAttacker ) )
+		return 0;
+
 	PainSound();
 
 	return CTalkMonster::TakeDamage(pevInflictor, pevAttacker, flDamage, bitsDamageType | DMG_BULLET);	// sic: every hit counts as a bullet

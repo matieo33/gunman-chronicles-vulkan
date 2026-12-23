@@ -35,6 +35,8 @@
   that adds 200 ms delay, jitter and packet loss. Deathmatch was only run with scripted clients.
 - The co-op campaign played by people. Every level change of the route was made with two scripted players, but they did not fight or solve
   anything on the way, so a script that stalls with several players could still be there. `trigger_gunmanteleport` was not tried.
+- Co-op, 2026-12-23: dragging the window between two monitors by hand (only moved by a script); lifts that turn; dialogue during a level change; the
+  protection of friendly characters against grenades, the tank and barrels (only shots at a gunman were tried); admin rights over a real network.
 - How hard `coop_monster_health` 0.5 is in play; only the arithmetic was checked.
 - Linux. Other GPUs.
 

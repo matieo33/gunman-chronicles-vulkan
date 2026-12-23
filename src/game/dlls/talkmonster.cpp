@@ -18,6 +18,7 @@
 #include	"monsters.h"
 #include	"schedule.h"
 #include	"talkmonster.h"
+#include	"gamerules.h"
 #include	"defaultai.h"
 #include	"scripted.h"
 #include	"soundent.h"
@@ -1202,6 +1203,9 @@ void CTalkMonster :: SetAnswerQuestion( CTalkMonster *pSpeaker )
 
 int CTalkMonster :: TakeDamage( entvars_t* pevInflictor, entvars_t* pevAttacker, float flDamage, int bitsDamageType)
 {
+	if ( CoopIsProtected( this, pevAttacker ) )
+		return 0;
+
 	if ( IsAlive() )
 	{
 		// if player damaged this entity, have other friends talk about it

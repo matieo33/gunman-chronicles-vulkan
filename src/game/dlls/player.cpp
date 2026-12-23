@@ -33,6 +33,7 @@
 #include "../engine/shake.h"
 #include "decals.h"
 #include "gamerules.h"
+#include "server_admin.h"
 
 // #define DUCKFIX
 
@@ -199,6 +200,7 @@ int gmsgTankBody = 0;
 int gmsgTurretPos = 0;
 int gmsgZoom = 0;
 int gmsgDmlCross = 0;
+int gmsgAdminAuth = 0;
 int gmsgSliderX = 0;
 int gmsgTempX = 0;
 int gmsgTank = 0;
@@ -249,6 +251,7 @@ void LinkUserMessages( void )
 	gmsgTurretPos = REG_USER_MSG("TurretPos", 2);
 	gmsgZoom = REG_USER_MSG("Zoom", 2);
 	gmsgDmlCross = REG_USER_MSG("DmlCross", 2);
+	gmsgAdminAuth = REG_USER_MSG("AdminAuth", -1);
 }
 
 LINK_ENTITY_TO_CLASS( player, CBasePlayer );
@@ -3480,6 +3483,27 @@ void CBasePlayer::SelectLastItem(void)
 	m_pActiveItem->UpdateItemInfo( );
 }
 
+// The menu offers only settings of customization items that the player has, but a client can send anything.
+static BOOL MayCustomize( CBasePlayer *pPlayer, char cOption, int iValue )
+{
+	ItemInfo info;
+	for ( int i = 0; pPlayer->m_pActiveItem && i < MAX_ITEM_TYPES; i++ )
+	{
+		for ( CBasePlayerItem *pItem = pPlayer->m_rgpPlayerItems[i]; pItem; pItem = pItem->m_pNext )
+		{
+			memset( &info, 0, sizeof( info ) );
+			if ( !pItem->GetItemInfo( &info ) || !info.iIsCustomization || !info.pszCustomizes || !info.pszName
+				|| stricmp( info.pszCustomizes, STRING( pPlayer->m_pActiveItem->pev->classname ) ) )
+				continue;
+			// "cust_2MinigunCooled" is option 2. No settings: it is switched on and off
+			if ( !strncmp( info.pszName, "cust_", 5 ) && info.pszName[5] == cOption
+				&& ( info.iCustomSettings == 0 || ( iValue >= 1 && iValue <= info.iCustomSettings ) ) )
+				return TRUE;
+		}
+	}
+	return FALSE;
+}
+
 //==============================================
 // CustomizeActiveItem - "cust_<option><value>"
 //==============================================
@@ -3489,6 +3513,12 @@ void CBasePlayer::CustomizeActiveItem( char *pszCommand )
 	pszOption++;
 	char cOption = *pszOption++;
 	int iValue = atoi( pszOption );
+
+	if ( gpGlobals->maxClients > 1 && !MayCustomize( this, cOption, iValue ) )
+	{
+		ALERT( at_aiconsole, "Customization %c %d of %s refused\n", cOption, iValue, STRING( pev->netname ) );
+		return;
+	}
 
 	if ( cOption > '0' && cOption <= '10' )
 	{
@@ -3733,7 +3763,6 @@ void CBasePlayer :: ForceClientDllUpdate( void )
 ImpulseCommands
 ============
 */
-extern float g_flWeaponCheat;
 
 void CBasePlayer::ImpulseCommands( )
 {
@@ -3747,6 +3776,9 @@ void CBasePlayer::ImpulseCommands( )
 	{
 	case 99:
 		{
+		// registers a message or forgets it, for everyone
+		if ( gpGlobals->maxClients > 1 )
+			break;
 
 		int iOn;
 
@@ -3802,6 +3834,11 @@ void CBasePlayer::ImpulseCommands( )
 
 		break;
 	case    204:  //  Demo recording, update client dll specific data again.
+		// sends everything again: not as often as the client likes
+		if ( gpGlobals->maxClients > 1 && gpGlobals->time < m_flNextDecalTime )
+			break;
+		if ( gpGlobals->maxClients > 1 )
+			m_flNextDecalTime = gpGlobals->time + 5;
 		ForceClientDllUpdate(); 
 		break;
 	default:
@@ -3818,7 +3855,7 @@ void CBasePlayer::ImpulseCommands( )
 void CBasePlayer::CheatImpulseCommands( int iImpulse )
 {
 #if !defined( HLDEMO_BUILD )
-	if ( g_flWeaponCheat == 0 )
+	if ( !PlayerMayCheat( this ) )
 	{
 		return;
 	}
@@ -4368,6 +4405,7 @@ void CBasePlayer :: UpdateClientData( void )
 			MESSAGE_END();
 
 			g_pGameRules->InitHUD( this );
+			AdminClientReady( this );
 			m_fGameHUDInitialized = TRUE;
 			if ( g_pGameRules->IsMultiplayer() )
 			{

@@ -1,0 +1,184 @@
+--- a/engine/client/cl_frame.c
++++ b/engine/client/cl_frame.c
+@@ -435,7 +435,7 @@
+ non-players interpolation
+ ==================
+ */
+-static int CL_InterpolateModel( cl_entity_t *e )
++int CL_InterpolateModel( cl_entity_t *e )
+ {
+ 	position_history_t  *ph0 = NULL, *ph1 = NULL;
+ 	vec3_t		origin, angles, delta;
+@@ -464,8 +464,7 @@
+ 	if( e->model->type == mod_brush && !cl_bmodelinterp.value )
+ 		return 1;
+ 
+-	if( cl.local.moving && cl.local.onground == e->index )
+-		return 1;
++	// no exception for the mover that carries the local player: CL_RideMover takes the player along with it
+ 
+ 	double t = cl.time - cl_interp.value;
+ 	CL_FindInterpolationUpdates( e, t, &ph0, &ph1 );
+@@ -1317,6 +1316,9 @@
+ 	// set client ideal pitch when mlook is disabled
+ 	CL_SetIdealPitch ();
+ 
++	// bring the local player and the mover under their feet to the same moment
++	CL_RideMover ();
++
+ 	ref.dllFuncs.R_ClearScene ();
+ 
+ 	// link all the visible clients first
+--- a/engine/client/dll_int/cl_pmove.c
++++ b/engine/client/dll_int/cl_pmove.c
+@@ -77,6 +77,111 @@
+ void CL_SetLastUpdate( void )
+ {
+ 	cls.lastupdate_sequence = cls.netchan.incoming_sequence;
++}
++
++#define RIDE_BLEND_TIME	0.2	// seconds to get on or off a moving mover without a jump of the view
++
++static struct
++{
++	qboolean	valid;		// there is a new predicted origin to work on
++	int	ground;		// brush entity under the player, 0 if none
++	vec3_t	base;		// predicted origin of the player
++	vec3_t	origin;		// where the mover was in the snapshot that the prediction started from
++	vec3_t	angles;
++	double	movetime;		// last time the mover was seen moving
++
++	int	oldground;
++	vec3_t	offset;		// currently applied to the player
++	vec3_t	blend;		// offset at the last change of ground
++	double	blendtime;
++} cl_ride;
++
++/*
++===============
++CL_SetRide
++
++remember what the player stands on, at the time of the prediction
++===============
++*/
++static void CL_SetRide( int ground )
++{
++	cl_entity_t *ent = ground > 0 ? CL_GetEntityByIndex( ground ) : NULL;
++
++	VectorCopy( cl.simorg, cl_ride.base );
++	cl_ride.valid = true;
++	cl_ride.ground = 0;
++
++	if( ent && ent->model && ent->model->type == mod_brush )
++	{
++		cl_ride.ground = ground;
++		VectorCopy( ent->curstate.origin, cl_ride.origin );
++		VectorCopy( ent->curstate.angles, cl_ride.angles );
++	}
++}
++
++/*
++===============
++CL_RideMover
++
++Movers are drawn cl_interp seconds in the past, but the local player comes from the newest snapshot.
++On a lift the two would drift apart and jump with each snapshot, so move the player by the distance
++between the mover as drawn and the mover as predicted on. Only the view and the player model use this:
++the prediction itself never reads cl.simorg back.
++===============
++*/
++void CL_RideMover( void )
++{
++	vec3_t target = { 0.0f, 0.0f, 0.0f };
++
++	if( !cl_ride.valid )
++		return;
++	cl_ride.valid = false;
++
++	if( cl.maxclients <= 1 || cls.demoplayback == DEMO_QUAKE1 )
++		return;
++
++	if( cl_ride.ground )
++	{
++		cl_entity_t *ent = CL_GetEntityByIndex( cl_ride.ground );
++
++		if( ent && ent->model && CL_InterpolateModel( ent ))
++		{
++			if( VectorCompare( ent->angles, cl_ride.angles ))
++			{
++				VectorSubtract( ent->origin, cl_ride.origin, target );
++			}
++			else
++			{
++				matrix3x4 from, to;
++				vec3_t local, world;
++
++				Matrix3x4_CreateFromEntity( from, cl_ride.angles, cl_ride.origin, 1.0f );
++				Matrix3x4_CreateFromEntity( to, ent->angles, ent->origin, 1.0f );
++				Matrix3x4_VectorITransform( from, cl_ride.base, local );
++				Matrix3x4_VectorTransform( to, local, world );
++				VectorSubtract( world, cl_ride.base, target );
++			}
++
++			// a mover that was teleported, or a train that starts over
++			if( VectorLength( target ) > 256.0f )
++				VectorClear( target );
++		}
++	}
++
++	if( cl_ride.ground != cl_ride.oldground )
++	{
++		cl_ride.oldground = cl_ride.ground;
++		VectorSubtract( cl_ride.offset, target, cl_ride.blend );
++		cl_ride.blendtime = cl.time;
++	}
++
++	double left = 1.0 - ( cl.time - cl_ride.blendtime ) / RIDE_BLEND_TIME;
++
++	if( left > 0.0 && left <= 1.0 )
++		VectorMA( target, left, cl_ride.blend, target );
++
++	VectorCopy( target, cl_ride.offset );
++	VectorAdd( cl_ride.base, target, cl.simorg );
+ }
+ 
+ /*
+@@ -1080,6 +1185,7 @@
+ 			cl.local.viewmodel = to->client.viewmodel;
+ 		cl.local.repredicting = false;
+ 		cl.local.moving = false;
++		CL_SetRide( cl.local.onground );
+ 		return;
+ 	}
+ 
+@@ -1121,11 +1227,17 @@
+ 		{
+ 			vec3_t delta;
+ 
+-			delta[0] = ent->curstate.origin[0] - ent->prevstate.origin[0];
+-			delta[1] = ent->curstate.origin[1] - ent->prevstate.origin[1];
+-			delta[2] = 0.0f;
+-
+-			if( VectorLength( delta ) > 0.0f )
++			// lifts count too. The prediction does not know about the push of a mover, so each snapshot looks
++			// like an error of the prediction: do not smooth it, not even for the last push before a stop
++			VectorSubtract( ent->curstate.origin, ent->prevstate.origin, delta );
++
++			if( cl_ride.movetime > cl.time )
++				cl_ride.movetime = 0.0; // a new map
++
++			if( VectorLength( delta ) > 0.0f || !VectorCompare( ent->curstate.angles, ent->prevstate.angles ))
++				cl_ride.movetime = cl.time;
++
++			if( cl_ride.movetime > 0.0 && cl.time - cl_ride.movetime < 0.25 )
+ 			{
+ 				cls.correction_time = 0;
+ 				cl.local.moving = true;
+@@ -1170,4 +1282,6 @@
+ 
+ 	VectorCopy( cl.simorg, cl.local.lastorigin );
+ 	cl.local.repredicting = false;
+-}
++
++	CL_SetRide( cl.local.onground );
++}

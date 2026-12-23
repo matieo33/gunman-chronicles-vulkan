@@ -69,6 +69,8 @@ int __MsgFunc_Concuss(const char *pszName, int iSize, void *pbuf)
 	return gHUD.MsgFunc_Concuss( pszName, iSize, pbuf );
 }
 
+int __MsgFunc_AdminAuth( const char *pszName, int iSize, void *pbuf );	// admin_key.cpp
+
 int __MsgFunc_GameMode(const char *pszName, int iSize, void *pbuf )
 {
 	return gHUD.MsgFunc_GameMode( pszName, iSize, pbuf );
@@ -221,6 +223,7 @@ void CHud :: Init( void )
 	HOOK_MESSAGE( Logo );
 	HOOK_MESSAGE( ResetHUD );
 	HOOK_MESSAGE( GameMode );
+	HOOK_MESSAGE( AdminAuth );
 	HOOK_MESSAGE( InitHUD );
 	HOOK_MESSAGE( SetFOV );
 	HOOK_MESSAGE( Concuss );
@@ -256,7 +259,8 @@ void CHud :: Init( void )
 	CVAR_CREATE( "zoom_sensitivity_ratio", "1.2", 0 );
 	// for the server, see coop_gamerules.cpp
 	CVAR_CREATE( "gunman_build", GUNMAN_BUILD_ID, FCVAR_USERINFO );
-	CVAR_CREATE( "coop_id", "", FCVAR_ARCHIVE | FCVAR_USERINFO );
+	CVAR_CREATE( "coop_id", "", FCVAR_ARCHIVE );
+	CVAR_CREATE( "_coop_id", "", FCVAR_USERINFO );	// what the server gets. It keeps names with a _ from the other players
 	default_fov = CVAR_CREATE( "default_fov", "90", FCVAR_ARCHIVE );	// menu: Video options
 	m_pCvarStealMouse = CVAR_CREATE( "hud_capturemouse", "1", FCVAR_ARCHIVE );
 

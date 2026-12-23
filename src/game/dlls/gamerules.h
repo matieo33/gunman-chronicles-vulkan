@@ -404,6 +404,9 @@ void CoopItemsChanged( void );
 void CoopCameraStart( CBaseEntity *pCamera );
 void CoopCameraEnd( void );
 float CoopMonsterDamage( CBaseEntity *pMonster, entvars_t *pevAttacker, float flDamage );
+BOOL CoopIsProtected( CBaseEntity *pVictim, entvars_t *pevAttacker );
+BOOL CoopIsWeaponBanned( const char *pszName );
+CBaseEntity *UTIL_ResponsiblePlayer( entvars_t *pevAttacker );
 
 // coop_lagcomp.cpp
 void LagCompReset( void );

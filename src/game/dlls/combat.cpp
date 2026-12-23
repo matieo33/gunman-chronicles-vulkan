@@ -1167,6 +1167,9 @@ int CBaseMonster :: TakeDamage( entvars_t *pevInflictor, entvars_t *pevAttacker,
 		return DeadTakeDamage( pevInflictor, pevAttacker, flDamage, bitsDamageType );
 	}
 
+	if ( CoopIsProtected( this, pevAttacker ) )
+		return 0;
+
 	if ( pev->deadflag == DEAD_NO )
 	{
 		// no pain sound during death animation.

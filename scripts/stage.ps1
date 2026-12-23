@@ -182,6 +182,25 @@ coop_respawn_limit 0
 coop_drop_weapon 0
 // How much more monsters withstand for every player after the first. 0.5: half as much again.
 coop_monster_health 0.5
+// 1: players cannot hurt friendly characters.
+coop_protect_friends 1
+// 1: a new player gets the kinds of weapons the team has, the first one what the campaign has given so far. 0: nothing.
+coop_start_weapons 1
+// Weapons nobody can have, with spaces between them, for example "weapon_dml weapon_minigun".
+coop_banned_weapons ""
+
+// 1: players can have admin rights ("admin grant <player> <level>"). 0: only this console.
+sv_player_admins 1
+// 1: everyone may cheat.
+coop_cheats 0
+// 1: limits how much one player can send.
+sv_flood_protect 1
+// The campaign waits while nobody is there.
+coop_empty_pause 1
+
+// Only for players who know it:
+// sv_password "something"
+// All commands: type "admin help" here. Full guide: docs/development/SERVER_ADMINISTRATION.md
 "@ -Encoding ASCII
 }
 # -log server: a log of its own, so that a game can run from the same folder. server.cfg of the game is for deathmatch.

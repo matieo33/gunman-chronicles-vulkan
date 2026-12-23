@@ -37,6 +37,7 @@
 #include "weaponinfo.h"
 #include "usercmd.h"
 #include "netadr.h"
+#include "server_admin.h"
 
 extern DLL_GLOBAL ULONG		g_ulModelIndexPlayer;
 extern DLL_GLOBAL BOOL		g_fGameOver;
@@ -79,6 +80,7 @@ called when a player connects to a server
 */
 BOOL ClientConnect( edict_t *pEntity, const char *pszName, const char *pszAddress, char szRejectReason[ 128 ]  )
 {	
+	AdminClientConnect( pEntity, pszAddress );
 	return g_pGameRules->ClientConnected( pEntity, pszName, pszAddress, szRejectReason );
 
 // a client connecting during an intermission can cause problems
@@ -99,6 +101,7 @@ GLOBALS ASSUMED SET:  g_fGameOver
 */
 void ClientDisconnect( edict_t *pEntity )
 {
+	AdminClientGone( pEntity );
 	if (g_fGameOver)
 		return;
 
@@ -198,6 +201,8 @@ void ClientPutInServer( edict_t *pEntity )
 
 	// Reset interpolation during first frame
 	pPlayer->pev->effects |= EF_NOINTERP;
+
+	AdminClientSpawned( pEntity );
 }
 
 //// HOST_SAY
@@ -253,6 +258,14 @@ void Host_Say( edict_t *pEntity, int teamonly )
 		p++;
 		p[strlen(p)-1] = 0;
 	}
+
+	if ( gpGlobals->maxClients > 1 && *p == '/' && p[1] && p[1] != ' ' )
+	{
+		AdminChatCommand( pEntity, p + 1 );
+		return;
+	}
+	if ( !AdminMayTalk( pEntity ) )
+		return;
 
 // make sure the text has content
 	for ( char *pc = p; pc != NULL && *pc != 0; pc++ )
@@ -328,8 +341,6 @@ ClientCommand
 called each time a player uses a "cmd" command
 ============
 */
-extern float g_flWeaponCheat;
-
 // Use CMD_ARGV,  CMD_ARGV, and CMD_ARGC to get pointers the character string command.
 void ClientCommand( edict_t *pEntity )
 {
@@ -342,6 +353,9 @@ void ClientCommand( edict_t *pEntity )
 
 	entvars_t *pev = &pEntity->v;
 
+	if ( AdminClientCommand( pEntity, pcmd ) )
+		return;
+
 	if ( FStrEq(pcmd, "say" ) )
 	{
 		Host_Say( pEntity, 0 );
@@ -352,7 +366,7 @@ void ClientCommand( edict_t *pEntity )
 	}
 	else if ( FStrEq(pcmd, "give" ) )
 	{
-		if ( g_flWeaponCheat != 0.0)
+		if ( PlayerMayCheat( GetClassPtr((CBasePlayer *)pev) ) )
 		{
 			int iszItem = ALLOC_STRING( CMD_ARGV(1) );	// Make a copy of the classname
 			GetClassPtr((CBasePlayer *)pev)->GiveNamedItem( STRING(iszItem) );
@@ -366,7 +380,7 @@ void ClientCommand( edict_t *pEntity )
 	}
 	else if ( FStrEq(pcmd, "fov" ) )
 	{
-		if ( g_flWeaponCheat && CMD_ARGC() > 1)
+		if ( PlayerMayCheat( GetClassPtr((CBasePlayer *)pev) ) && CMD_ARGC() > 1)
 		{
 			GetClassPtr((CBasePlayer *)pev)->m_iFOV = atoi( CMD_ARGV(1) );
 		}
@@ -400,7 +414,7 @@ void ClientCommand( edict_t *pEntity )
 	else
 	{
 		// tell the user they entered an unknown command
-		ClientPrint( &pEntity->v, HUD_PRINTCONSOLE, UTIL_VarArgs( "Unknown command: %s\n", pcmd ) );
+		ClientPrint( &pEntity->v, HUD_PRINTCONSOLE, UTIL_VarArgs( "Unknown command: %.64s\n", pcmd ) );
 	}
 }
 
@@ -448,6 +462,7 @@ void ServerDeactivate( void )
 	}
 
 	g_serveractive = 0;
+	AdminServerActivate( FALSE );
 
 	// Peform any shutdown operations here...
 	//
@@ -460,6 +475,7 @@ void ServerActivate( edict_t *pEdictList, int edictCount, int clientMax )
 
 	// Every call to ServerActivate should be matched by a call to ServerDeactivate
 	g_serveractive = 1;
+	AdminServerActivate( TRUE );
 
 	// Clients have not been initialized yet
 	for ( i = 0; i < edictCount; i++ )
@@ -546,6 +562,7 @@ void StartFrame( void )
 		g_pGameRules->Think();
 
 	LagCompRecord();
+	AdminFrame();
 
 	if ( g_fGameOver )
 		return;

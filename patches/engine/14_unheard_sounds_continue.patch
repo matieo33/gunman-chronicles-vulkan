@@ -44,13 +44,15 @@
  
  		if( ch->entchannel == CHAN_VOICE || ch->entchannel == CHAN_STREAM )
  		{
-@@ -393,18 +391,19 @@
+@@ -393,18 +391,21 @@
  
  		double pitch = VOX_ModifyPitch( ch, ch->basePitch * 0.01 ) * pitch_mult;
  
 -		num_mixed_channels++;
 +		if( audible )
 +			num_mixed_channels++;
++
++		ch->engine_reserved[CHAN_PLAYED] += num_samples; // clock of the subtitles
  
  		if( ch->words )
  		{

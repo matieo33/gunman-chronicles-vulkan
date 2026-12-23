@@ -13,6 +13,7 @@
 #include	"weapons.h"
 #include	"gamerules.h"
 #include	"game.h"
+#include	"server_admin.h"
 #include	"effects.h"
 #include	"dmlrocket.h"
 #include	"chemgrenade.h"
@@ -301,6 +302,8 @@ static void GiveLoadout( CBasePlayer *pPlayer, loadout_t *pLoadout )
 	for ( i = pLoadout->iItems - 1; i >= 0; i-- )
 	{
 		loadoutitem_t *pStored = &pLoadout->rgItems[i];
+		if ( CoopIsWeaponBanned( pStored->szName ) )
+			continue;
 
 		CBasePlayerItem *pItem = FindPlayerItem( pPlayer, pStored->szName );
 		if ( !pItem )
@@ -342,6 +345,95 @@ static void GiveLoadout( CBasePlayer *pPlayer, loadout_t *pLoadout )
 }
 
 //=========================================================
+// What a player gets who has no loadout: a new one, or anyone at the start of a campaign (coop_start_weapons).
+//
+// The server decides, from the campaign: a new player gets the kinds of weapons that the team has. The first player gets
+// what the campaign has given up to the map, by the weapons that lie in the maps: nothing before the pistol range.
+//=========================================================
+static const char *g_rgpszStartWeapons[] =
+{
+	"weapon_fists", "weapon_gausspistol", "cust_2GaussPistolSniper", "weapon_shotgun", "weapon_minigun", "cust_2MinigunCooled",
+	"weapon_beamgun", "weapon_dml", "weapon_dmlGrenade", "weapon_SPchemicalgun",
+};
+enum
+{
+	START_FISTS = 1<<0, START_GAUSS = 1<<1, START_SNIPER = 1<<2, START_SHOTGUN = 1<<3, START_MINIGUN = 1<<4, START_COOLERS = 1<<5,
+	START_BEAMGUN = 1<<6, START_DML = 1<<7, START_CHEMGUN = 1<<9,
+	START_BASIC = START_FISTS | START_GAUSS
+};
+
+// In the order of the campaign, compared by the beginning of the name: the first match counts
+static const struct
+{
+	const char	*pszMap;
+	int			iWeapons;
+} g_StartWeapons[] =
+{
+	{ "city1",		0 },
+	{ "city2",		0 },	// the fists are in city2b
+	{ "city3",		START_FISTS },
+	{ "mayan0",		START_BASIC },
+	{ "mayan1",		START_BASIC | START_SHOTGUN },
+	{ "mayan3",		START_BASIC | START_SHOTGUN },
+	{ "demo",		START_BASIC | START_SHOTGUN },
+	{ "mayan4",		START_BASIC | START_SHOTGUN | START_DML },
+	{ "mayan6",		START_BASIC | START_SHOTGUN | START_DML },
+	{ "mayan8",		START_BASIC | START_SHOTGUN | START_DML | START_MINIGUN },
+	{ "rust1",		START_BASIC | START_SHOTGUN | START_DML | START_MINIGUN },
+	{ "rust2",		START_BASIC | START_SHOTGUN | START_DML | START_MINIGUN },	// the beam gun is in rust2a
+	{ "rust",		START_BASIC | START_SHOTGUN | START_DML | START_MINIGUN | START_BEAMGUN },
+	{ "west1",		START_BASIC },	// everything was taken away
+	{ "west2",		START_BASIC | START_SHOTGUN | START_DML | START_SNIPER },
+	{ "west3a",		START_BASIC | START_SHOTGUN | START_DML | START_SNIPER | START_MINIGUN },
+	{ "west",		START_BASIC | START_SHOTGUN | START_DML | START_SNIPER | START_MINIGUN | START_COOLERS },
+	{ "rebar3",		START_BASIC | START_SHOTGUN | START_DML | START_SNIPER | START_MINIGUN | START_COOLERS | START_CHEMGUN },
+	{ "rebar",		START_BASIC | START_SHOTGUN | START_DML | START_SNIPER | START_MINIGUN | START_COOLERS },
+};
+
+static int WeaponsOfTeam( CBasePlayer *pNew, BOOL &fTeam )
+{
+	int iWeapons = 0;
+	fTeam = FALSE;
+	for ( int i = 1; i <= gpGlobals->maxClients; i++ )
+	{
+		CBasePlayer *pPlayer = (CBasePlayer *)UTIL_PlayerByIndex( i );
+		if ( !IsConnectedPlayer( pPlayer ) || pPlayer == pNew || !pPlayer->IsAlive() )
+			continue;
+		fTeam = TRUE;
+		for ( int j = 0; j < ARRAYSIZE( g_rgpszStartWeapons ); j++ )
+			iWeapons |= FindPlayerItem( pPlayer, g_rgpszStartWeapons[j] ) ? 1 << j : 0;
+	}
+	return iWeapons;
+}
+
+static void GiveStartWeapons( CBasePlayer *pPlayer )
+{
+	int i, iWeapons = START_BASIC;		// maps that are not in the campaign
+	BOOL fTeam = FALSE;
+
+	if ( !coop_start_weapons.value )
+		return;
+	for ( i = 0; i < ARRAYSIZE( g_StartWeapons ); i++ )
+	{
+		if ( strnicmp( STRING( gpGlobals->mapname ), g_StartWeapons[i].pszMap, strlen( g_StartWeapons[i].pszMap ) ) )
+			continue;
+		iWeapons = g_StartWeapons[i].iWeapons;
+		break;
+	}
+	int iTeam = WeaponsOfTeam( pPlayer, fTeam );
+	if ( fTeam )
+		iWeapons = iTeam;
+
+	for ( i = 0; i < ARRAYSIZE( g_rgpszStartWeapons ); i++ )
+	{
+		if ( ( iWeapons & ( 1 << i ) ) && !CoopIsWeaponBanned( g_rgpszStartWeapons[i] ) && !FindPlayerItem( pPlayer, g_rgpszStartWeapons[i] ) )
+			pPlayer->GiveNamedItem( g_rgpszStartWeapons[i] );
+	}
+	pPlayer->SelectItem( FindPlayerItem( pPlayer, "weapon_gausspistol" ) ? "weapon_gausspistol" : "weapon_fists" );
+	ALERT( at_console, "Co-op: player %d starts with weapons %x, from %s\n", pPlayer->entindex(), iWeapons, fTeam ? "the team" : "the campaign" );
+}
+
+//=========================================================
 // Dropping a weapon on death (coop_drop_weapon)
 //=========================================================
 #define SF_COOP_DROPPED		( 1 << 29 )
@@ -353,7 +445,7 @@ typedef struct
 	const char	*rgpszCustomization[4];
 } droppable_t;
 
-// Not the fists and the Gauss pistol: everyone always has those.
+// Not the fists and the Gauss pistol: everyone keeps those.
 static const droppable_t g_Droppable[] =
 {
 	{ WEAPON_SHOTGUN,		"buckshot",		{ "cust_1ShotgunSpread", "cust_2ShotgunShells" } },
@@ -384,6 +476,23 @@ static void RemoveFromLoadout( loadout_t *pLoadout, const char *pszName )
 		memmove( &pLoadout->rgItems[i], &pLoadout->rgItems[i + 1], ( pLoadout->iItems - i ) * sizeof( loadoutitem_t ) );
 		return;
 	}
+}
+
+// coop_banned_weapons: class names with spaces between them
+BOOL CoopIsWeaponBanned( const char *pszName )
+{
+	const char *psz = coop_banned_weapons.string;
+	if ( !g_pGameRules->IsCoOp() || !psz )
+		return FALSE;
+	while ( *psz )
+	{
+		psz += strspn( psz, " ,;" );
+		int iLength = strcspn( psz, " ,;" );
+		if ( iLength && iLength == (int)strlen( pszName ) && !strnicmp( psz, pszName, iLength ) )
+			return TRUE;
+		psz += iLength;
+	}
+	return FALSE;
 }
 
 // Puts a copy of the weapon in hand on the ground, or a random other one if that cannot be dropped, and takes it out of
@@ -451,6 +560,8 @@ static void DropWeapon( CBasePlayer *pPlayer, loadout_t *pLoadout )
 // A dropped weapon waits for a player who does not have it. Others would take only its ammo, and the weapon would be gone.
 BOOL CCoopRules::CanHavePlayerItem( CBasePlayer *pPlayer, CBasePlayerItem *pWeapon )
 {
+	if ( CoopIsWeaponBanned( STRING( pWeapon->pev->classname ) ) )
+		return FALSE;
 	if ( ( pWeapon->pev->spawnflags & SF_COOP_DROPPED ) && pPlayer->HasPlayerItem( pWeapon ) )
 		return FALSE;
 	return CHalfLifeRules::CanHavePlayerItem( pPlayer, pWeapon );
@@ -497,7 +608,7 @@ static float g_flTeamRestart;		// 0: somebody is alive or will be
 typedef struct
 {
 	BOOL	fUsed;
-	char	szId[32];		// "coop_id" of the game folder, made up by the client DLL
+	char	szId[32];		// "_coop_id" of the game folder, made up by the client DLL. The engine does not show it to the other players
 	char	szName[32];
 	loadout_t	entry;
 	// only for the current map:
@@ -514,7 +625,7 @@ static void SetIdentity( absent_t *pAbsent, CBasePlayer *pPlayer )
 	char *pszInfo = g_engfuncs.pfnGetInfoKeyBuffer( pPlayer->edict() );
 	memset( pAbsent, 0, sizeof( *pAbsent ) );
 	pAbsent->fUsed = TRUE;
-	strncpy( pAbsent->szId, g_engfuncs.pfnInfoKeyValue( pszInfo, "coop_id" ), sizeof( pAbsent->szId ) - 1 );
+	strncpy( pAbsent->szId, g_engfuncs.pfnInfoKeyValue( pszInfo, "_coop_id" ), sizeof( pAbsent->szId ) - 1 );
 	strncpy( pAbsent->szName, STRING( pPlayer->pev->netname ), sizeof( pAbsent->szName ) - 1 );
 }
 
@@ -907,7 +1018,7 @@ void CoopRestoreCampaign( CRestore &restore )
 	g_Arrival = header.arrival;
 	if ( header.iRecordSize != sizeof( absent_t ) )
 	{
-		ALERT( at_console, "Co-op: the checkpoint is from another build, everyone starts with the basic weapons\n" );
+		ALERT( at_console, "Co-op: the checkpoint is from another build, everyone starts as a new player\n" );
 		memset( &g_Arrival, 0, sizeof( g_Arrival ) );
 		return;
 	}
@@ -993,6 +1104,42 @@ void CoopItemsChanged( void )
 		StoreLoadout( pLiving, pLoadout );
 		pLoadout->fArriving = FALSE;
 	}
+}
+
+// The player who caused the damage: the attacker, who fired or threw it, or who shot the barrel that exploded
+CBaseEntity *UTIL_ResponsiblePlayer( entvars_t *pevAttacker )
+{
+	edict_t *pentAttacker = pevAttacker ? ENT( pevAttacker ) : NULL;
+	for ( int i = 0; i < 4 && !FNullEnt( pentAttacker ); i++ )
+	{
+		CBaseEntity *pAttacker = CBaseEntity::Instance( pentAttacker );
+		if ( !pAttacker )
+			return NULL;
+		if ( pAttacker->IsPlayer() )
+			return pAttacker;
+		if ( FClassnameIs( pAttacker->pev, "func_breakable" ) || FClassnameIs( pAttacker->pev, "func_pushable" ) )
+			pentAttacker = pAttacker->pev->dmg_inflictor;
+		else
+			pentAttacker = pAttacker->pev->owner;
+	}
+	return NULL;
+}
+
+// coop_protect_friends: players cannot hurt those who are on their side, unless those have turned against the players.
+// Monsters, traps and scripts still can.
+BOOL CoopIsProtected( CBaseEntity *pVictim, entvars_t *pevAttacker )
+{
+	if ( !coop_protect_friends.value || !g_pGameRules || !g_pGameRules->IsCoOp() || !( pVictim->pev->flags & FL_MONSTER ) || !pVictim->IsAlive() )
+		return FALSE;
+
+	int iClass = pVictim->Classify();
+	if ( ( iClass != CLASS_PLAYER_ALLY && iClass != CLASS_HUMAN_PASSIVE ) || FClassnameIs( pVictim->pev, "decore_nest" ) )
+		return FALSE;
+
+	CBaseMonster *pMonster = pVictim->MyMonsterPointer();
+	if ( pMonster && pMonster->m_hEnemy != NULL && pMonster->m_hEnemy->IsPlayer() )
+		return FALSE;
+	return UTIL_ResponsiblePlayer( pevAttacker ) != NULL;
 }
 
 // Monsters withstand more when there are more players (coop_monster_health)
@@ -1468,11 +1615,7 @@ void CCoopRules::PlayerSpawn( CBasePlayer *pPlayer )
 
 	// The campaign expects weapons from earlier maps, which a new player does not have.
 	if ( !UTIL_FindEntityByClassname( NULL, "game_player_equip" ) )
-	{
-		pPlayer->GiveNamedItem( "weapon_fists" );
-		pPlayer->GiveNamedItem( "weapon_gausspistol" );
-		pPlayer->SelectItem( "weapon_gausspistol" );
-	}
+		GiveStartWeapons( pPlayer );
 }
 
 void CCoopRules::PlayerKilled( CBasePlayer *pVictim, entvars_t *pKiller, entvars_t *pInflictor )

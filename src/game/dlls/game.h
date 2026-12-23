@@ -31,6 +31,11 @@ extern cvar_t	coop_respawn_limit;
 extern cvar_t	coop_drop_weapon;
 extern cvar_t	coop_unlag;
 extern cvar_t	coop_monster_health;
+extern cvar_t	coop_start_weapons;
+extern cvar_t	coop_banned_weapons;
+extern cvar_t	coop_protect_friends;
+extern cvar_t	coop_cheats;
+extern cvar_t	sv_player_admins;
 
 // multiplayer server rules
 extern cvar_t	fraglimit;
