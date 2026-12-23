@@ -34,7 +34,12 @@ at startup and greys out the menu page.
 | Cvar | Default | Effect |
 |---|---|---|
 | `rt_brightness` | 4 | Exposure of the traced picture |
-| `rt_render_scale` | 1 | 0.25 to 1. Trace at this fraction of the screen width and height and upscale with a linear filter. Menu: Render scale |
+| `rt_render_scale` | 1 | 0.25 to 1. Trace at this fraction of the screen width and height and upscale. Menu: Render scale |
+| `rt_restir` | 1 | Pick one light per pixel, reuse the choice from neighbours and earlier frames (ReSTIR), and trace a shadow ray only to that one. 0: a shadow ray to every light nearby |
+| `rt_restir_gi` | 1 | Reuse bounced light between pixels and frames |
+| `rt_temporal_filter` | 1 | Remove noise by collecting light over many frames. Replaces `rt_denoise_gi_by_sh` while on. Leave it on with `rt_restir`, which is grainy without it |
+| `rt_upscale` | 1 | Smooth edges with earlier frames, and upscale when `rt_render_scale` is below 1. The same idea as FSR 2, but not AMD's code. 0: linear filter |
+| `rt_sharpness` | 0.4 | 0 to 1. Sharpening after `rt_upscale` |
 | `rt_tonemap` | 1 | Compress bright parts instead of clipping them to white. Darker parts do not change |
 | `rt_gi_bounces` | 1 | 1 to 8 bounces of indirect light. The cost grows with each. No effect in the Performance preset |
 | `rt_fill` | 0.02 | Ambient light, so unlit rooms are not black |
@@ -68,7 +73,25 @@ passes vary by up to 2 ms between runs:
 | Whole frame | 25.3 | 58.4 | 82.8 | 29.3 | 51.3 | 73.2 |
 | Whole frame before patch 24 | 28.4 | 57.9 | 92.6 | 33.1 | 54.4 | 76.3 |
 
-Every light near a pixel gets its own shadow ray, which is most of the cost. To read these numbers in the game: `r_speeds 1`, then
+In this table every light near a pixel gets its own shadow ray, which is most of the cost. Patch 25 changes that (`rt_restir`).
+
+With patch 25, `city2a` at 1920x1080, measured 2026-12-23 **with a 30 fps cap** to keep the card cool, one run, about 30 frames per setting. The card
+lowers its clock when it has little to do, so these times are longer than they would be without the cap, and are not directly comparable
+with the table above:
+
+| Preset, `rt_render_scale` | GPU time | GPU clock | Power |
+|---|---|---|---|
+| Performance, 0.5 | 17.0 ms | 700 MHz | 22 W |
+| Balanced, 0.5 | 8.3 ms | 1700 MHz | 48 W |
+| Balanced, 0.67 | 14.5 ms | 1820 MHz | 65 W |
+| Performance, 1 | 18.9 ms | 2130 MHz | 88 W |
+| Balanced, 1 | not measured, stopped at the 85 °C hotspot limit of the test | | |
+
+Compared with tracing every light, on `city2a` at 960x540, scale 0.5, with bounced light: 9.6-11.3 ms at 694 MHz instead of 19.7 ms at
+1124-1200 MHz. The picture differs by 4.8 of 255 (root mean square), where two pictures of the old method differ by 2.7. It is
+slightly darker, by 0.6 of 255.
+
+To read these numbers in the game: `r_speeds 1`, then
 `r_speeds_mlist gpuscope`.
 
 ## Effects ported from OpenGL

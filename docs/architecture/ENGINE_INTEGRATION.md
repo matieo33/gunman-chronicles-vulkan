@@ -50,6 +50,7 @@ file (`dlls/hl.def`). Shared struct layouts are checked by `scripts/check_abi.py
 | `renderer/vk/11_ref_vk_post` | Vulkan: the post-processing and world lighting port, water ripples, underwater fog, water seen from below |
 | `renderer/vk/15_ref_vk_player_weapons` | Vulkan: the weapon model attached to another player |
 | `renderer/vk/24_ref_vk_raytracing` | Vulkan ray tracing: shadow rays, bounced light, filter fixes, memory reserved on first use, optional extensions |
+| `renderer/vk/25_ref_vk_light_reuse` | Vulkan ray tracing: light picking and reuse (ReSTIR), noise filter over many frames, temporal upscaling. `-vkvalidate_gpu` |
 
 Renderer patches are kept apart; see [where to add code](../rendering/OVERVIEW.md#where-to-add-or-change-code).
 

@@ -1,0 +1,1222 @@
+--- a/ref/vk/sebastian.py
++++ b/ref/vk/sebastian.py
+@@ -486,6 +486,10 @@
+ 			self.producer = None
+ 
+ 		def checkSameTypeNode(self, node):
++			# Referenced only by the name of its previous frame counterpart
++			if not node:
++				return
++
+ 			if not self.type:
+ 				self.type = node.getType()
+ 				return
+--- a/ref/vk/shaders/ray_primary.comp
++++ b/ref/vk/shaders/ray_primary.comp
+@@ -67,7 +67,7 @@
+ 		return;
+ 	}
+ 
+-	const vec2 uv = (gl_GlobalInvocationID.xy + .5) / res;
++	const vec2 uv = (gl_GlobalInvocationID.xy + .5 + ubo.ubo.jitter) / res;
+ 	const Ray ray = getPrimaryRay(uv);
+ 
+ 	RayPayloadPrimary payload;
+--- a/ref/vk/shaders/rt.json
++++ b/ref/vk/shaders/rt.json
+@@ -35,6 +35,9 @@
+ 	"light_direct_point": {
+ 		"comp": "ray_light_direct_point"
+ 	},
++	"light_restir": {
++		"comp": "ray_light_restir"
++	},
+ 	"bounce": {
+ 		"comp": "bounce"
+ 	},
+@@ -68,8 +71,29 @@
+ 	"spatial_reconstruction_pass2": {
+ 		"comp": "spatial_reconstruction_pass2"
+ 	},
++	"filter_temporal": {
++		"comp": "filter_temporal"
++	},
++	"filter_spatial1": {
++		"comp": "filter_spatial_1"
++	},
++	"filter_spatial2": {
++		"comp": "filter_spatial_2"
++	},
++	"filter_spatial3": {
++		"comp": "filter_spatial_3"
++	},
++	"filter_spatial4": {
++		"comp": "filter_spatial_4"
++	},
+ 	"denoiser": {
+ 		"comp": "denoiser"
+ 	},
++	"upscale": {
++		"comp": "upscale"
++	},
++	"sharpen": {
++		"comp": "sharpen"
++	},
+ 	//"RESOURCES": { "position_t_prev": { "previous_frame": "position_t" }, },
+ }
+--- a/ref/vk/vk_core.c
++++ b/ref/vk/vk_core.c
+@@ -138,7 +138,9 @@
+ 	};
+ 
+ 	BOUNDED_ARRAY(VkValidationFeatureEnableEXT, validation_features, 8);
+-	BOUNDED_ARRAY_APPEND_ITEM(validation_features, VK_VALIDATION_FEATURE_ENABLE_GPU_ASSISTED_EXT);
++	// Instruments shaders. Ray tracing gets so slow that the driver is reset for taking too long.
++	if (gEngine.Sys_CheckParm("-vkvalidate_gpu"))
++		BOUNDED_ARRAY_APPEND_ITEM(validation_features, VK_VALIDATION_FEATURE_ENABLE_GPU_ASSISTED_EXT);
+ 	BOUNDED_ARRAY_APPEND_ITEM(validation_features, VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT);
+ 	BOUNDED_ARRAY_APPEND_ITEM(validation_features, VK_VALIDATION_FEATURE_ENABLE_BEST_PRACTICES_EXT);
+ 
+--- a/ref/vk/vulkan/VMeatpipe.c
++++ b/ref/vk/vulkan/VMeatpipe.c
+@@ -57,6 +57,7 @@
+ 	int write_from;
+ 	int resource_count;
+ 	int *resource_map;
++	qboolean is_output_size;
+ } vk_meatpipe_pass_t;
+ 
+ typedef struct cursor_t {
+@@ -260,6 +261,10 @@
+ 
+ 		if (write)
+ 			res->flags |= MEATPIPE_RES_WRITE;
++
++		// TODO this should be specified in rt.json
++		if (write && (Q_strcmp(name, "dest") == 0 || Q_strcmp(name, "upscaled") == 0))
++			pass->is_output_size = true;
+ 
+ 		if (create)
+ 			res->flags |= MEATPIPE_RES_CREATE;
+@@ -742,8 +747,8 @@
+ 			(ray_pass_perform_args_t){
+ 				.frame_sequence = args.frame_sequence,
+ 				.frame_set_slot = args.frame_set_slot,
+-				.width = args.width,
+-				.height = args.height,
++				.width = pass->is_output_size ? args.out_width : args.width,
++				.height = pass->is_output_size ? args.out_height : args.height,
+ 				.resources = meatpipe->acquired_resources,
+ 				.resources_map = pass->resource_map,
+ 			}
+--- a/ref/vk/vulkan/VMeatpipe.h
++++ b/ref/vk/vulkan/VMeatpipe.h
+@@ -14,6 +14,7 @@
+ 	// TODO This is kinda asking to be struct r_frame_context_t or something
+ 	int frame_set_slot; // 0 or 1, until we do num_frame_slots
+ 	int width, height;
++	int out_width, out_height; // for passes that write the picture of the final size
+ 	int is_discontinuous;
+ } vk_meatpipe_dispatch_t;
+ 
+--- /dev/null
++++ b/ref/vk/shaders/filter_spatial.glsl
+@@ -0,0 +1,88 @@
++#extension GL_GOOGLE_include_directive : require
++
++// One step of a filter that averages similar pixels. Where little noise is left, it hardly blurs.
++// Defines: STEP, IN_DIFFUSE, IN_SPECULAR, OUT_DIFFUSE, OUT_SPECULAR
++
++#include "utils.glsl"
++
++#define GLSL
++#include "ray_interop.h"
++#undef GLSL
++
++layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
++
++layout(set = 0, binding = 0) uniform UBO { UniformBuffer ubo; } ubo;
++layout(set = 0, binding = 1, rgba32f) uniform readonly image2D position_t;
++layout(set = 0, binding = 2, rgba16f) uniform readonly image2D normals_gs;
++layout(set = 0, binding = 3, rgba8) uniform readonly image2D material_rmxx;
++layout(set = 0, binding = 4, rgba16f) uniform readonly image2D IN_DIFFUSE;
++layout(set = 0, binding = 5, rgba16f) uniform readonly image2D IN_SPECULAR;
++layout(set = 0, binding = 6, rgba16f) uniform writeonly image2D OUT_DIFFUSE;
++layout(set = 0, binding = 7, rgba16f) uniform writeonly image2D OUT_SPECULAR;
++
++float luminance(vec3 c) { return dot(c, vec3(.2126, .7152, .0722)); }
++
++void main() {
++	const ivec2 res = ubo.ubo.res;
++	const ivec2 pix = ivec2(gl_GlobalInvocationID);
++	if (any(greaterThanEqual(pix, res)))
++		return;
++
++	if ((ubo.ubo.renderer_flags & RENDERER_FLAG_TEMPORAL_FILTER) == 0)
++		return;
++
++	const vec4 diffuse = imageLoad(IN_DIFFUSE, pix);
++	const vec4 specular = imageLoad(IN_SPECULAR, pix);
++	const vec4 pos_t = imageLoad(position_t, pix);
++	if (pos_t.w <= 0.) {
++		imageStore(OUT_DIFFUSE, pix, diffuse);
++		imageStore(OUT_SPECULAR, pix, specular);
++		return;
++	}
++
++	const vec4 packed_normal = imageLoad(normals_gs, pix);
++	const vec3 geometry_normal = normalDecode(packed_normal.xy);
++	const vec3 normal = normalDecode(packed_normal.zw);
++	const float roughness = imageLoad(material_rmxx, pix).r;
++
++	const vec2 lum = vec2(luminance(diffuse.rgb), luminance(specular.rgb));
++	const vec2 phi = 1. / (vec2(3., 2.) * sqrt(vec2(diffuse.a, specular.a)) + lum * .01 + 1e-5);
++	const float plane_scale = 1. / (.1 + pos_t.w * .003);
++	const float specular_reach = clamp(roughness * 3. / float(STEP), 0., 1.);
++
++	vec4 sum_diffuse = diffuse, sum_specular = specular;
++	vec2 total = vec2(1.);
++	for (int x = -1; x <= 1; ++x) {
++		for (int y = -1; y <= 1; ++y) {
++			if (x == 0 && y == 0)
++				continue;
++
++			const ivec2 p = pix + ivec2(x, y) * STEP;
++			if (any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, res)))
++				continue;
++
++			const vec4 other_pos = imageLoad(position_t, p);
++			if (other_pos.w <= 0.)
++				continue;
++
++			const vec3 other_normal = normalDecode(imageLoad(normals_gs, p).zw);
++			const float kernel = (x == 0 || y == 0) ? .5 : .25;
++			const float same = kernel
++				* exp(-abs(dot(other_pos.xyz - pos_t.xyz, geometry_normal)) * plane_scale)
++				* pow(max(0., dot(normal, other_normal)), 32.);
++			if (same < 1e-3)
++				continue;
++
++			const vec4 d = imageLoad(IN_DIFFUSE, p);
++			const vec4 s = imageLoad(IN_SPECULAR, p);
++			const vec2 w = same * exp(-abs(vec2(luminance(d.rgb), luminance(s.rgb)) - lum) * phi) * vec2(1., specular_reach);
++
++			sum_diffuse += d * vec4(w.xxx, w.x * w.x);
++			sum_specular += s * vec4(w.yyy, w.y * w.y);
++			total += w;
++		}
++	}
++
++	imageStore(OUT_DIFFUSE, pix, sum_diffuse / vec4(total.xxx, total.x * total.x));
++	imageStore(OUT_SPECULAR, pix, sum_specular / vec4(total.yyy, total.y * total.y));
++}
+--- /dev/null
++++ b/ref/vk/shaders/filter_spatial_1.comp
+@@ -0,0 +1,9 @@
++#version 460
++#extension GL_GOOGLE_include_directive : require
++
++#define STEP 1
++#define IN_DIFFUSE filter_diffuse_a
++#define IN_SPECULAR filter_specular_a
++#define OUT_DIFFUSE out_filter_diffuse_b
++#define OUT_SPECULAR out_filter_specular_b
++#include "filter_spatial.glsl"
+--- /dev/null
++++ b/ref/vk/shaders/filter_spatial_2.comp
+@@ -0,0 +1,9 @@
++#version 460
++#extension GL_GOOGLE_include_directive : require
++
++#define STEP 2
++#define IN_DIFFUSE filter_diffuse_b
++#define IN_SPECULAR filter_specular_b
++#define OUT_DIFFUSE out_filter_diffuse_a
++#define OUT_SPECULAR out_filter_specular_a
++#include "filter_spatial.glsl"
+--- /dev/null
++++ b/ref/vk/shaders/filter_spatial_3.comp
+@@ -0,0 +1,9 @@
++#version 460
++#extension GL_GOOGLE_include_directive : require
++
++#define STEP 4
++#define IN_DIFFUSE filter_diffuse_a
++#define IN_SPECULAR filter_specular_a
++#define OUT_DIFFUSE out_filter_diffuse_b
++#define OUT_SPECULAR out_filter_specular_b
++#include "filter_spatial.glsl"
+--- /dev/null
++++ b/ref/vk/shaders/filter_spatial_4.comp
+@@ -0,0 +1,9 @@
++#version 460
++#extension GL_GOOGLE_include_directive : require
++
++#define STEP 8
++#define IN_DIFFUSE filter_diffuse_b
++#define IN_SPECULAR filter_specular_b
++#define OUT_DIFFUSE out_filter_diffuse_a
++#define OUT_SPECULAR out_filter_specular_a
++#include "filter_spatial.glsl"
+--- /dev/null
++++ b/ref/vk/shaders/filter_temporal.comp
+@@ -0,0 +1,204 @@
++#version 460
++#extension GL_GOOGLE_include_directive : require
++
++// Collects light over many frames, and estimates how much noise is left in it for the spatial filter that follows.
++// Spatiotemporal variance-guided filtering, https://research.nvidia.com/publication/2017-07_spatiotemporal-variance-guided-filtering-real-time-reconstruction-path-traced
++
++#include "debug.glsl"
++#include "utils.glsl"
++#include "color_spaces.glsl"
++
++#define GLSL
++#include "ray_interop.h"
++#undef GLSL
++
++layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
++
++layout(set = 0, binding = 0) uniform UBO { UniformBuffer ubo; } ubo;
++
++layout(set = 0, binding = 1, rgba8) uniform readonly image2D base_color_a;
++layout(set = 0, binding = 2, rgba16f) uniform readonly image2D light_poly_diffuse;
++layout(set = 0, binding = 3, rgba16f) uniform readonly image2D light_poly_specular;
++layout(set = 0, binding = 4, rgba16f) uniform readonly image2D light_point_diffuse;
++layout(set = 0, binding = 5, rgba16f) uniform readonly image2D light_point_specular;
++layout(set = 0, binding = 6, rgba16f) uniform readonly image2D indirect_diffuse_atrous1;
++layout(set = 0, binding = 7, rgba16f) uniform readonly image2D indirect_specular_reconstructed;
++
++layout(set = 0, binding = 8, rgba32f) uniform readonly image2D position_t;
++layout(set = 0, binding = 9, rgba16f) uniform readonly image2D normals_gs;
++layout(set = 0, binding = 10, rgba8) uniform readonly image2D material_rmxx;
++layout(set = 0, binding = 11, rgba32f) uniform readonly image2D geometry_prev_position;
++layout(set = 0, binding = 12, rgba32f) uniform readonly image2D prev_position_t;
++layout(set = 0, binding = 13, rgba16f) uniform readonly image2D prev_normals_gs;
++
++layout(set = 0, binding = 14, rgba16f) uniform readonly image2D prev_history_diffuse;
++layout(set = 0, binding = 15, rgba16f) uniform readonly image2D prev_history_specular;
++layout(set = 0, binding = 16, rgba16f) uniform readonly image2D prev_history_moments;
++
++layout(set = 0, binding = 20, rgba16f) uniform writeonly image2D out_history_diffuse; // a = number of frames
++layout(set = 0, binding = 21, rgba16f) uniform writeonly image2D out_history_specular;
++layout(set = 0, binding = 22, rgba16f) uniform writeonly image2D out_history_moments; // mean and mean square of diffuse, then of specular
++layout(set = 0, binding = 23, rgba16f) uniform writeonly image2D out_filter_diffuse_a; // a = variance
++layout(set = 0, binding = 24, rgba16f) uniform writeonly image2D out_filter_specular_a;
++
++#include "reproject.glsl"
++
++const int INDIRECT_SCALE = 2;
++const float kMaxFrames = 32.;
++// Statistics follow changes of light much faster than the light itself
++const float kMaxFramesMoments = 6.;
++
++float luminance(vec3 c) { return dot(c, vec3(.2126, .7152, .0722)); }
++
++void loadDirect(ivec2 p, out vec3 diffuse, out vec3 specular) {
++	diffuse = imageLoad(light_poly_diffuse, p).rgb + imageLoad(light_point_diffuse, p).rgb;
++	specular = imageLoad(light_poly_specular, p).rgb + imageLoad(light_point_specular, p).rgb;
++}
++
++// Four nearest pixels of the half size image, but only those from the same surface
++void loadIndirect(ivec2 pix, vec3 pos, vec3 normal, float dist, out vec3 diffuse, out vec3 specular) {
++	diffuse = specular = vec3(0.);
++	const ivec2 res = ubo.ubo.res / INDIRECT_SCALE;
++	const ivec2 base = pix / INDIRECT_SCALE;
++	const ivec2 odd = pix & 1;
++	float total = 0.;
++	for (int i = 0; i < 4; ++i) {
++		const ivec2 o = ivec2(i & 1, i >> 1);
++		const ivec2 p = base + o;
++		if (any(greaterThanEqual(p, res)))
++			continue;
++		const vec2 b = mix(vec2(1.) - vec2(odd) * .5, vec2(odd) * .5, vec2(o));
++		const vec3 other = imageLoad(position_t, p * INDIRECT_SCALE).xyz;
++		const vec3 other_normal = normalDecode(imageLoad(normals_gs, p * INDIRECT_SCALE).xy);
++		const float w = b.x * b.y * exp(-abs(dot(other - pos, normal)) / (.2 + dist * .004)) * max(0., dot(normal, other_normal)) + 1e-5 * float(i == 0);
++		diffuse += imageLoad(indirect_diffuse_atrous1, p).rgb * w;
++		specular += imageLoad(indirect_specular_reconstructed, p).rgb * w;
++		total += w;
++	}
++	if (total > 0.) {
++		diffuse /= total;
++		specular /= total;
++	}
++}
++
++// Pull history to what recent frames have seen, so that light that was switched off does not linger
++vec3 limitHistory(vec3 history, vec2 moments, float frames) {
++	const float sigma = sqrt(max(0., moments.y - moments.x * moments.x));
++	const float l = luminance(history);
++	const float range = sigma * 1.5 + moments.x * .1 + 1e-4;
++	const float limited = clamp(l, moments.x - range, moments.x + range);
++	return l > 1e-6 ? history * (max(0., limited) / l) : history;
++}
++
++void main() {
++	const ivec2 res = ubo.ubo.res;
++	const ivec2 pix = ivec2(gl_GlobalInvocationID);
++	if (any(greaterThanEqual(pix, res)))
++		return;
++
++	if ((ubo.ubo.renderer_flags & RENDERER_FLAG_TEMPORAL_FILTER) == 0)
++		return;
++
++	const vec4 pos_t = imageLoad(position_t, pix);
++	if (pos_t.w <= 0.) {
++		imageStore(out_history_diffuse, pix, vec4(0.));
++		imageStore(out_history_specular, pix, vec4(0.));
++		imageStore(out_history_moments, pix, vec4(0.));
++		imageStore(out_filter_diffuse_a, pix, vec4(0.));
++		imageStore(out_filter_specular_a, pix, vec4(0.));
++		return;
++	}
++
++	const vec3 geometry_normal = normalDecode(imageLoad(normals_gs, pix).xy);
++	const vec4 material = imageLoad(material_rmxx, pix);
++
++	vec3 diffuse, specular;
++	loadDirect(pix, diffuse, specular);
++	if ((ubo.ubo.renderer_flags & RENDERER_FLAG_DISABLE_GI) == 0) {
++		vec3 idiffuse, ispecular;
++		loadIndirect(pix, pos_t.xyz, geometry_normal, pos_t.w, idiffuse, ispecular);
++		diffuse += idiffuse;
++		// Same as restoreSpecular() in denoiser.comp
++		const vec3 base_color = SRGBtoLINEAR(imageLoad(base_color_a, pix).rgb);
++		specular += ispecular * mix(vec3(.02), base_color, material.g);
++	}
++
++	if (IS_INVALIDV(diffuse)) diffuse = vec3(0.);
++	if (IS_INVALIDV(specular)) specular = vec3(0.);
++
++	// Bilinear reprojection, skipping pixels of other surfaces
++	vec4 history_diffuse = vec4(0.), history_specular = vec4(0.), history_moments = vec4(0.);
++	const vec3 prev_pos = imageLoad(geometry_prev_position, pix).xyz;
++	vec2 prev_pix;
++	float total = 0.;
++	if (reprojectToPrevious(prev_pos, res, prev_pix)) {
++		prev_pix -= .5;
++		const ivec2 base = ivec2(floor(prev_pix));
++		const vec2 f = prev_pix - vec2(base);
++		for (int i = 0; i < 4; ++i) {
++			const ivec2 o = ivec2(i & 1, i >> 1);
++			const ivec2 p = base + o;
++			if (any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, res)))
++				continue;
++			const vec2 b = mix(vec2(1.) - f, f, vec2(o));
++			const float w = b.x * b.y;
++			if (w < 1e-3 || !isSamePreviousSurface(p, prev_pos, geometry_normal, pos_t.w, .8))
++				continue;
++			history_diffuse += imageLoad(prev_history_diffuse, p) * w;
++			history_specular += imageLoad(prev_history_specular, p) * w;
++			history_moments += imageLoad(prev_history_moments, p) * w;
++			total += w;
++		}
++	}
++
++	float frames = 0.;
++	if (total > 1e-2) {
++		history_diffuse /= total;
++		history_specular /= total;
++		history_moments /= total;
++		frames = history_diffuse.a;
++	}
++	frames = min(frames + 1., kMaxFrames);
++
++	const vec2 lum = vec2(luminance(diffuse), luminance(specular));
++	vec4 moments = vec4(lum.x, lum.x * lum.x, lum.y, lum.y * lum.y);
++	moments = mix(history_moments, moments, 1. / min(frames, kMaxFramesMoments));
++
++	if (frames > kMaxFramesMoments) {
++		history_diffuse.rgb = limitHistory(history_diffuse.rgb, moments.xy, frames);
++		history_specular.rgb = limitHistory(history_specular.rgb, moments.zw, frames);
++	}
++
++	// Reflections move differently than the surface that they are seen on
++	const float specular_frames = min(frames, mix(4., kMaxFrames, clamp(material.r * 2., 0., 1.)));
++	const vec3 result_diffuse = mix(history_diffuse.rgb, diffuse, 1. / frames);
++	const vec3 result_specular = mix(history_specular.rgb, specular, 1. / specular_frames);
++
++	vec2 variance = max(vec2(0.), moments.yw - moments.xz * moments.xz);
++	if (frames < 4.) {
++		// Not enough frames, look around instead
++		vec4 m = vec4(0.);
++		float n = 0.;
++		for (int x = -1; x <= 1; ++x)
++			for (int y = -1; y <= 1; ++y) {
++				const ivec2 p = pix + ivec2(x, y) * 2;
++				if (any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, res)))
++					continue;
++				vec3 d, s;
++				loadDirect(p, d, s);
++				const vec2 l = vec2(luminance(d), luminance(s));
++				m += vec4(l.x, l.x * l.x, l.y, l.y * l.y);
++				n += 1.;
++			}
++		m /= n;
++		variance = max(variance, max(vec2(0.), m.yw - m.xz * m.xz) + lum * lum * .1);
++	}
++	// Of the average, not of a single frame. Frames are not independent when light samples are reused.
++	variance *= max(vec2(1. / frames, 1. / specular_frames), vec2(.12));
++
++	imageStore(out_history_diffuse, pix, vec4(result_diffuse, frames));
++	imageStore(out_history_specular, pix, vec4(result_specular, 0.));
++	imageStore(out_history_moments, pix, min(moments, vec4(6e4)));
++	imageStore(out_filter_diffuse_a, pix, vec4(result_diffuse, min(variance.x, 6e4)));
++	imageStore(out_filter_specular_a, pix, vec4(result_specular, min(variance.y, 6e4)));
++}
+--- /dev/null
++++ b/ref/vk/shaders/light_pick.glsl
+@@ -0,0 +1,252 @@
++#ifndef LIGHT_PICK_GLSL_INCLUDED
++#define LIGHT_PICK_GLSL_INCLUDED
++
++// Picks one light out of all lights that can reach a point, with a probability proportional to its estimated unshadowed
++// contribution. Only the light that was picked needs a shadow ray.
++// Requires LIGHT_POINT, LIGHT_POLYGON and light.glsl
++
++// Light ids: 0 is no light, then point lights, then polygon lights
++const uint kLightIdPolygons = 1 + MAX_POINT_LIGHTS;
++
++// Seed must survive being stored in a 32-bit float
++const uint kLightSeedMask = 0x7fffffu;
++
++struct LightSample {
++	uint id;
++	uint seed; // which point of the light
++};
++
++int lightClusterIndex(vec3 P) {
++	const ivec3 light_cell = ivec3(floor(P / LIGHT_GRID_CELL_SIZE)) - lights.m.grid_min_cell;
++	if (any(lessThan(light_cell, ivec3(0))) || any(greaterThanEqual(light_cell, lights.m.grid_size)))
++		return -1;
++	const uint index = uint(dot(light_cell, ivec3(1, lights.m.grid_size.x, lights.m.grid_size.x * lights.m.grid_size.y)));
++	return index < MAX_LIGHT_CLUSTERS ? int(index) : -1;
++}
++
++// Brightness of what evalSplitBRDF() returns. This runs for every light, so it does without colors.
++float brdfEstimate(vec3 N, vec3 L, vec3 V, float l_dot_n, MaterialProperties material) {
++	if (l_dot_n <= 0.)
++		return 0.;
++
++	const vec3 H = normalize(L + V);
++	const float h_dot_n = clamp(dot(H, N), 0., 1.);
++	const float n_dot_v = max(1e-4, dot(N, V));
++	const float alpha = material.roughness * material.roughness;
++	const float a2 = max(1e-5, alpha * alpha);
++	const float f0 = mix(.04, luminance(material.base_color), material.metalness);
++	const float d = h_dot_n * h_dot_n * (a2 - 1.) + 1.;
++	const float v = (l_dot_n + sqrt(a2 + (1. - a2) * l_dot_n * l_dot_n)) * (n_dot_v + sqrt(a2 + (1. - a2) * n_dot_v * n_dot_v));
++	return l_dot_n * kOneOverPi * ((1. - material.metalness) * .96 + f0 * a2 / (d * d * v));
++}
++
++// Estimated unshadowed contribution of the entire light. Must not be zero if any part of the light can contribute.
++float lightTarget(uint id, vec3 P, vec3 N, vec3 view_dir, MaterialProperties material) {
++	if (id == 0)
++		return 0.;
++
++	vec3 dir;
++	vec3 color;
++	float size; // sine of the angular radius
++	if (id < kLightIdPolygons) {
++		const uint i = id - 1;
++		if (i >= lights.m.num_point_lights)
++			return 0.;
++
++		const vec4 dir_stopdot2 = lights.m.point_lights[i].dir_stopdot2;
++		color = lights.m.point_lights[i].color_stopdot.rgb;
++		if (lights.m.point_lights[i].environment != 0) {
++			dir = dir_stopdot2.xyz;
++			size = sqrt(max(0., 1. - dir_stopdot2.a * dir_stopdot2.a));
++			color *= 2. * kPi * max(0., 1. - dir_stopdot2.a);
++		} else {
++			const vec4 origin_r2 = lights.m.point_lights[i].origin_r2;
++			dir = origin_r2.xyz - P;
++			const float dist2 = dot(dir, dir);
++			if (dist2 <= origin_r2.w)
++				return 0.;
++
++			dir *= inversesqrt(dist2);
++			const float sin2 = origin_r2.w / dist2;
++			size = sqrt(sin2);
++			color *= 2. * kPi * sin2 / (1. + sqrt(1. - sin2));
++
++			const float spot_dot = dot(dir, dir_stopdot2.xyz) + size;
++			if (spot_dot < dir_stopdot2.a)
++				return 0.;
++			const float stopdot = lights.m.point_lights[i].color_stopdot.a;
++			if (spot_dot < stopdot)
++				color *= (spot_dot - dir_stopdot2.a) / (stopdot - dir_stopdot2.a);
++		}
++	} else {
++		const uint i = id - kLightIdPolygons;
++		if (i >= lights.m.num_polygons)
++			return 0.;
++
++		const vec4 plane = lights.m.polygons[i].plane;
++		const float plane_dist = dot(plane, vec4(P, 1.));
++		if (plane_dist <= 0.)
++			return 0.;
++
++		// Twice the real area
++		const float area = .5 * lights.m.polygons[i].area;
++		dir = lights.m.polygons[i].center - P;
++		const float dist2 = dot(dir, dir);
++		const float dist = sqrt(dist2);
++		dir /= dist;
++		size = min(1., sqrt(area / dist2));
++		color = lights.m.polygons[i].emissive * min(2. * kPi, area * plane_dist / (dist * dist2));
++	}
++
++	const float n_dot_l = dot(N, dir);
++	if (n_dot_l + size <= 0.)
++		return 0.;
++
++	// The center can be below the horizon, or miss a highlight, while the rest of the light does not
++	return luminance(color) * (brdfEstimate(N, dir, view_dir, n_dot_l, material) + .1 * kOneOverPi * size);
++}
++
++// Unshadowed light coming from the given sample. Does the same math as computePointLights() and sampleEmissiveSurfaces().
++bool lightEvaluate(LightSample s, vec3 P, vec3 N, vec3 view_dir, MaterialProperties material, out vec3 light_dir, out float light_dist, out bool is_environment, out vec3 diffuse, out vec3 specular) {
++	light_dir = diffuse = specular = vec3(0.);
++	light_dist = 0.;
++	is_environment = false;
++
++	if (s.id == 0)
++		return false;
++
++	// The same seed must always give the same point
++	const uint prev_rand_state = rand01_state;
++	rand01_state = s.seed;
++
++	vec3 color = vec3(0.);
++	if (s.id < kLightIdPolygons) {
++		const vec2 rnd = vec2(rand01(), rand01());
++		rand01_state = prev_rand_state;
++
++		const uint i = s.id - 1;
++		const vec4 dir_stopdot2 = lights.m.point_lights[i].dir_stopdot2;
++		color = lights.m.point_lights[i].color_stopdot.rgb;
++		is_environment = lights.m.point_lights[i].environment != 0;
++		if (is_environment) {
++			light_dir = normalize(orthonormalBasisZ(dir_stopdot2.xyz) * sampleConeZ(rnd, dir_stopdot2.a));
++			color *= 2. * kPi * max(0., 1. - dir_stopdot2.a);
++		} else {
++			const vec4 origin_r2 = lights.m.point_lights[i].origin_r2;
++			light_dir = origin_r2.xyz - P;
++			const float dist2 = dot(light_dir, light_dir);
++			if (dist2 <= origin_r2.w)
++				return false;
++
++			light_dist = sqrt(dist2);
++			const float cos_theta_max = min(1., sqrt((dist2 - origin_r2.w) / dist2));
++			light_dir = normalize(orthonormalBasisZ(light_dir / light_dist) * sampleConeZ(rnd, cos_theta_max));
++
++			const float spot_dot = dot(light_dir, dir_stopdot2.xyz);
++			if (spot_dot < dir_stopdot2.a)
++				return false;
++
++			const float stopdot = lights.m.point_lights[i].color_stopdot.a;
++			if (spot_dot < stopdot)
++				color *= (spot_dot - dir_stopdot2.a) / (stopdot - dir_stopdot2.a);
++
++			// 1 - cos, without the loss of precision for small and distant lights
++			const float sin2 = origin_r2.w / dist2;
++			color *= 2. * kPi * sin2 / (1. + cos_theta_max);
++			light_dist += shadow_offset_fudge;
++		}
++	} else {
++		const PolygonLight poly = lights.m.polygons[s.id - kLightIdPolygons];
++		const float plane_dist = dot(poly.plane, vec4(P, 1.));
++#ifdef PROJECTED
++		const SampleContext ctx = buildSampleContext(P, N, view_dir);
++		const vec4 dir_weight = getPolygonLightSampleProjected(view_dir, ctx, poly);
++#else
++		const vec4 dir_weight = getPolygonLightSampleSimple(P, view_dir, poly);
++#endif
++		rand01_state = prev_rand_state;
++		if (plane_dist <= 0. || !(dir_weight.w > 0.))
++			return false;
++
++		light_dir = dir_weight.xyz;
++		light_dist = - plane_dist / dot(light_dir, poly.plane.xyz);
++		color = poly.emissive * dir_weight.w;
++	}
++
++	if (dot(light_dir, N) < 1e-5)
++		return false;
++
++	evalSplitBRDF(N, light_dir, view_dir, material, diffuse, specular);
++	diffuse *= color;
++	specular *= color;
++	return !(IS_INVALIDV(diffuse) || IS_INVALIDV(specular));
++}
++
++bool lightIsVisible(vec3 P, vec3 light_dir, float light_dist, bool is_environment) {
++	return is_environment ? !shadowedSky(P, light_dir) : !shadowed(P, light_dir, light_dist);
++}
++
++// Returns one over the probability of the light that was picked
++float pickLight(vec3 P, vec3 N, vec3 view_dir, MaterialProperties material, out LightSample s, out float target) {
++	s.id = 0;
++	s.seed = 0;
++	target = 0.;
++
++	const int cluster_index = lightClusterIndex(P);
++	if (cluster_index < 0)
++		return 0.;
++
++	float total = 0.;
++	float eps = rand01();
++	const uint num_points = uint(light_grid.clusters_[cluster_index].num_point_lights);
++	const uint num_polygons = uint(light_grid.clusters_[cluster_index].num_polygons);
++	for (uint j = 0; j < num_points + num_polygons; ++j) {
++		const uint id = j < num_points
++			? 1 + uint(light_grid.clusters_[cluster_index].point_lights[j])
++			: kLightIdPolygons + uint(light_grid.clusters_[cluster_index].polygons[j - num_points]);
++
++		const float t = lightTarget(id, P, N, view_dir, material);
++		if (!(t > 0.))
++			continue;
++
++		total += t;
++		const float p = t / total;
++		if (eps < p) {
++			s.id = id;
++			target = t;
++			eps /= p;
++		} else {
++			eps = (eps - p) / (1. - p);
++		}
++	}
++
++	if (s.id == 0)
++		return 0.;
++
++	s.seed = rand() & kLightSeedMask;
++	return total / target;
++}
++
++// All lights with a single shadow ray
++void computeLightingPicked(vec3 P, vec3 N, vec3 view_dir, MaterialProperties material, out vec3 diffuse, out vec3 specular) {
++	diffuse = specular = vec3(0.);
++	if ((ubo.ubo.debug_flags & DEBUG_FLAG_WHITE_FURNACE) != 0)
++		return;
++
++	LightSample s;
++	float target;
++	const float weight = pickLight(P, N, view_dir, material, s, target);
++
++	vec3 light_dir, ldiffuse, lspecular;
++	float light_dist;
++	bool is_environment;
++	if (!lightEvaluate(s, P, N, view_dir, material, light_dir, light_dist, is_environment, ldiffuse, lspecular))
++		return;
++	if (!lightIsVisible(P, light_dir, light_dist, is_environment))
++		return;
++
++	diffuse = ldiffuse * weight;
++	specular = lspecular * weight;
++}
++
++#endif // ifndef LIGHT_PICK_GLSL_INCLUDED
+--- /dev/null
++++ b/ref/vk/shaders/ray_light_restir.comp
+@@ -0,0 +1,166 @@
++#version 460 core
++#extension GL_GOOGLE_include_directive : require
++#extension GL_EXT_shader_16bit_storage : require
++#extension GL_EXT_ray_query: require
++
++// Direct light of all lights with one or two shadow rays per pixel.
++// Spatiotemporal reservoir resampling, https://research.nvidia.com/labs/rtr/publication/bitterli2020spatiotemporal/
++// Reservoirs of the previous frame are reused both from the same surface point and from around it, in a single pass.
++
++#define GLSL
++#include "ray_interop.h"
++#undef GLSL
++
++layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
++
++layout(set = 0, binding = 1) uniform accelerationStructureEXT tlas;
++layout(set = 0, binding = 2) uniform UBO { UniformBuffer ubo; } ubo;
++
++layout(set = 0, binding = 6) uniform sampler2D textures[MAX_TEXTURES];
++
++layout (set = 0, binding = 7) readonly buffer SBOLights { LightsMetadata m; } lights;
++layout (set = 0, binding = 8, align = 1) readonly buffer UBOLightClusters {
++	LightCluster clusters_[MAX_LIGHT_CLUSTERS];
++} light_grid;
++
++layout(set = 0, binding = 10, rgba32f) uniform readonly image2D position_t;
++layout(set = 0, binding = 11, rgba16f) uniform readonly image2D normals_gs;
++layout(set = 0, binding = 12, rgba8) uniform readonly image2D material_rmxx;
++layout(set = 0, binding = 13, rgba8) uniform readonly image2D base_color_a;
++layout(set = 0, binding = 14, rgba32f) uniform readonly image2D geometry_prev_position;
++layout(set = 0, binding = 15, rgba32f) uniform readonly image2D prev_position_t;
++layout(set = 0, binding = 16, rgba16f) uniform readonly image2D prev_normals_gs;
++layout(set = 0, binding = 17, rgba32f) uniform readonly image2D prev_light_reservoir;
++
++// The same images as in ray_light_direct_point.comp, which does nothing when this pass is enabled
++layout(set = 0, binding = 20, rgba16f) uniform writeonly image2D out_light_point_diffuse;
++layout(set = 0, binding = 21, rgba16f) uniform writeonly image2D out_light_point_specular;
++layout(set = 0, binding = 22, rgba32f) uniform writeonly image2D out_light_reservoir; // light id, weight, sample count, seed
++
++layout(set = 0, binding = 30, std430) readonly buffer ModelHeaders { ModelHeader a[]; } model_headers;
++layout(set = 0, binding = 31, std430) readonly buffer Kusochki { Kusok a[]; } kusochki;
++layout(set = 0, binding = 32, std430) readonly buffer Indices { uint16_t a[]; } indices;
++layout(set = 0, binding = 33, std430) readonly buffer Vertices { Vertex a[]; } vertices;
++
++#define RAY_QUERY
++#define LIGHT_POINT 1
++#define LIGHT_POLYGON 1
++
++#include "utils.glsl"
++#include "noise.glsl"
++#include "ray_kusochki.glsl"
++#include "color_spaces.glsl"
++#include "light.glsl"
++#include "light_pick.glsl"
++#include "reproject.glsl"
++
++const float kMaxHistory = 20.;
++const int kNeighbours = 2;
++const float kNeighbourRadius = 16.;
++const float kMaxWeight = 1e5;
++
++void main() {
++	const ivec2 pix = ivec2(gl_GlobalInvocationID);
++	const ivec2 res = ubo.ubo.res;
++	if (any(greaterThanEqual(pix, res)))
++		return;
++
++	if ((ubo.ubo.renderer_flags & RENDERER_FLAG_RESTIR) == 0)
++		return;
++
++	const vec4 pos_t = imageLoad(position_t, pix);
++	if (pos_t.w <= 0. || (ubo.ubo.debug_flags & DEBUG_FLAG_WHITE_FURNACE) != 0) {
++		imageStore(out_light_point_diffuse, pix, vec4(0.));
++		imageStore(out_light_point_specular, pix, vec4(0.));
++		imageStore(out_light_reservoir, pix, vec4(0.));
++		return;
++	}
++
++	rand01_state = xxhash32(uvec3(pix, ubo.ubo.random_seed));
++
++	const vec4 packed_normal = imageLoad(normals_gs, pix);
++	const vec3 geometry_normal = normalDecode(packed_normal.xy);
++	const vec3 N = normalDecode(packed_normal.zw);
++	const vec3 P = pos_t.xyz + geometry_normal * .001;
++	const vec3 view_dir = normalize((ubo.ubo.inv_view * vec4(0., 0., 0., 1.)).xyz - pos_t.xyz);
++
++	const vec4 material_data = imageLoad(material_rmxx, pix);
++	MaterialProperties material;
++	material.base_color = SRGBtoLINEAR(imageLoad(base_color_a, pix).rgb);
++	material.metalness = material_data.g;
++	material.roughness = material_data.r;
++
++	// 1. A new candidate of this frame. If it is in shadow, then it adds nothing but its sample count.
++	LightSample selected;
++	float selected_target;
++	float weight = pickLight(P, N, view_dir, material, selected, selected_target);
++
++	vec3 light_dir, diffuse, specular;
++	float light_dist;
++	bool is_environment;
++	bool visible = lightEvaluate(selected, P, N, view_dir, material, light_dir, light_dist, is_environment, diffuse, specular)
++		&& lightIsVisible(P, light_dir, light_dist, is_environment);
++
++	bool is_new = true;
++	float total_count = 1.;
++	float total = visible ? weight * selected_target : 0.;
++
++	// 2. What the previous frame has found out here and nearby
++	const vec3 prev_pos = imageLoad(geometry_prev_position, pix).xyz;
++	vec2 prev_pix;
++	if (reprojectToPrevious(prev_pos, res, prev_pix)) {
++		for (int i = 0; i <= kNeighbours; ++i) {
++			vec2 offset = vec2(0.);
++			if (i > 0) {
++				const float a = rand01() * 2. * kPi;
++				offset = vec2(cos(a), sin(a)) * (1. + sqrt(rand01()) * kNeighbourRadius);
++			}
++
++			const ivec2 p = ivec2(floor(prev_pix + offset));
++			if (any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, res)))
++				continue;
++			if (!isSamePreviousSurface(p, prev_pos, geometry_normal, pos_t.w, .9))
++				continue;
++
++			const vec4 r = imageLoad(prev_light_reservoir, p);
++			const float count = min(r.z, i == 0 ? kMaxHistory : kMaxHistory * .25);
++			if (!(count > 0.))
++				continue;
++
++			total_count += count;
++			const uint id = uint(r.x);
++			const float target = lightTarget(id, P, N, view_dir, material);
++			const float w = target * r.y * count;
++			if (!(w > 0.))
++				continue;
++
++			total += w;
++			if (rand01() * total < w) {
++				selected.id = id;
++				selected.seed = uint(r.w);
++				selected_target = target;
++				is_new = false;
++			}
++		}
++	}
++
++	weight = (total > 0. && selected_target > 0.) ? min(total / (total_count * selected_target), kMaxWeight) : 0.;
++
++	// 3. Shade with what was selected in the end
++	if (!is_new) {
++		visible = weight > 0.
++			&& lightEvaluate(selected, P, N, view_dir, material, light_dir, light_dist, is_environment, diffuse, specular)
++			&& lightIsVisible(P, light_dir, light_dist, is_environment);
++
++		// Forget faster when something has moved in between
++		if (!visible)
++			total_count *= .5;
++	}
++
++	if (!visible)
++		diffuse = specular = vec3(0.);
++
++	imageStore(out_light_point_diffuse, pix, vec4(diffuse * weight, 0.));
++	imageStore(out_light_point_specular, pix, vec4(specular * weight, 0.));
++	imageStore(out_light_reservoir, pix, vec4(float(selected.id), weight, total_count, float(selected.seed)));
++}
+--- /dev/null
++++ b/ref/vk/shaders/reproject.glsl
+@@ -0,0 +1,23 @@
++#ifndef REPROJECT_GLSL_INCLUDED
++#define REPROJECT_GLSL_INCLUDED
++
++// Needs images: prev_position_t, prev_normals_gs
++
++// Position in pixels of the previous frame, of a point that was at prev_pos then
++bool reprojectToPrevious(vec3 prev_pos, ivec2 res, out vec2 prev_pix) {
++	const vec4 clip = ubo.ubo.prev_view_proj * vec4(prev_pos, 1.);
++	prev_pix = (clip.xy / clip.w * .5 + .5) * vec2(res);
++	return clip.w > 0. && all(greaterThanEqual(prev_pix, vec2(0.))) && all(lessThan(prev_pix, vec2(res)));
++}
++
++// Whether the pixel of the previous frame shows the same surface
++bool isSamePreviousSurface(ivec2 p, vec3 prev_pos, vec3 geometry_normal, float dist, float normal_threshold) {
++	const vec4 other = imageLoad(prev_position_t, p);
++	if (other.w <= 0.)
++		return false;
++	if (abs(dot(other.xyz - prev_pos, geometry_normal)) > .5 + dist * .01)
++		return false;
++	return dot(normalDecode(imageLoad(prev_normals_gs, p).xy), geometry_normal) > normal_threshold;
++}
++
++#endif
+--- /dev/null
++++ b/ref/vk/shaders/restir_gi.glsl
+@@ -0,0 +1,119 @@
++#ifndef RESTIR_GI_GLSL_INCLUDED
++#define RESTIR_GI_GLSL_INCLUDED
++
++// Reuse of bounced diffuse light between pixels and frames
++// https://research.nvidia.com/publication/2021-06_restir-gi-path-resampling-real-time-path-tracing
++// Needs images: prev_gi_reservoir_position, prev_gi_reservoir_radiance, geometry_prev_position, and those of reproject.glsl
++
++struct GiSample {
++	vec3 pos, normal; // where the light comes from
++	vec3 radiance;
++};
++
++const float kGiMaxHistory = 12.;
++const int kGiNeighbours = 3;
++const float kGiNeighbourRadius = 12.; // in pixels of this pass
++const float kGiMaxWeight = 200.;
++
++// Normal and sample count in an integer that a 32-bit float can represent exactly
++float packNormalCount(vec3 normal, float count) {
++	const uvec2 n = uvec2(clamp(normalEncode(normal), 0., 1.) * 255. + .5);
++	return float(n.x | (n.y << 8) | (uint(clamp(count, 0., 63.)) << 16));
++}
++
++void unpackNormalCount(float packed_data, out vec3 normal, out float count) {
++	const uint v = uint(packed_data);
++	normal = normalDecode(vec2(v & 0xffu, (v >> 8) & 0xffu) / 255.);
++	count = float(v >> 16);
++}
++
++float giTarget(GiSample s, vec3 P, vec3 N) {
++	return luminance(s.radiance) * max(0., dot(N, normalize(s.pos - P))) * kOneOverPi;
++}
++
++// Change of the solid angle density when a sample found from prev_P is used at P
++float giJacobian(GiSample s, vec3 P, vec3 prev_P) {
++	const vec3 to = P - s.pos, prev_to = prev_P - s.pos;
++	const float d2 = dot(to, to), prev_d2 = dot(prev_to, prev_to);
++	const float c = dot(s.normal, to) * inversesqrt(d2), prev_c = dot(s.normal, prev_to) * inversesqrt(prev_d2);
++	if (c <= 0. || prev_c <= 1e-3 || d2 < 1e-3)
++		return 0.;
++	return (c * prev_d2) / (prev_c * d2);
++}
++
++// s: the sample traced in this frame, with its light already divided by the probability of everything except the cosine lobe.
++// Returns light that arrives at the pixel, in the same units
++vec3 giResample(ivec2 pix, int scale, vec3 P, vec3 N, vec3 geometry_normal, float dist, GiSample s, out vec4 out_pos, out vec4 out_radiance) {
++	const ivec2 full_res = ubo.ubo.res;
++
++	// target / pdf, cosines cancel out
++	float total = luminance(s.radiance);
++	float total_count = 1.;
++	bool is_neighbour = false;
++
++	const vec3 prev_pos = imageLoad(geometry_prev_position, pix * scale).xyz;
++	vec2 prev_pix;
++	if (reprojectToPrevious(prev_pos, full_res, prev_pix)) {
++		const ivec2 res = full_res / scale;
++		for (int i = 0; i <= kGiNeighbours; ++i) {
++			vec2 offset = vec2(0.);
++			if (i > 0) {
++				const float a = rand01() * 2. * kPi;
++				offset = vec2(cos(a), sin(a)) * (1. + sqrt(rand01()) * kGiNeighbourRadius);
++			}
++			const ivec2 p = ivec2(floor(prev_pix / float(scale) + offset));
++			if (any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, res)))
++				continue;
++			if (!isSamePreviousSurface(p * scale, prev_pos, geometry_normal, dist, .9))
++				continue;
++
++			const vec4 r_pos = imageLoad(prev_gi_reservoir_position, p);
++			const vec4 r_radiance = imageLoad(prev_gi_reservoir_radiance, p);
++
++			GiSample r;
++			float count;
++			r.pos = r_pos.xyz;
++			r.radiance = r_radiance.rgb;
++			unpackNormalCount(r_pos.w, r.normal, count);
++			count = min(count, i == 0 ? kGiMaxHistory : kGiMaxHistory * .5);
++			if (!(count > 0.))
++				continue;
++
++			// The surface can have moved, but not the light
++			const vec3 other_P = imageLoad(prev_position_t, p * scale).xyz;
++			const float jacobian = luminance(r.radiance) > 0. ? giJacobian(r, P, other_P) : 1.;
++			// Too different to be useful, would only add bright dots
++			if (jacobian > 4. || jacobian < .25)
++				continue;
++
++			total_count += count;
++			const float w = giTarget(r, P, N) * r_radiance.a * jacobian * count;
++			if (!(w > 0.))
++				continue;
++
++			total += w;
++			if (rand01() * total < w) {
++				s = r;
++				is_neighbour = i > 0;
++			}
++		}
++	}
++
++	const float target = giTarget(s, P, N);
++	float weight = target > 0. ? min(total / (total_count * target), kGiMaxWeight) : 0.;
++
++	// The sample was found from another place
++	if (is_neighbour && weight > 0.) {
++		const vec3 dir = s.pos - P;
++		const float d = length(dir);
++		if (shadowed(P, dir / d, d * .99))
++			weight = 0.;
++	}
++
++	out_pos = vec4(s.pos, packNormalCount(s.normal, total_count));
++	out_radiance = vec4(s.radiance, weight);
++
++	return s.radiance * max(0., dot(N, normalize(s.pos - P))) * kOneOverPi * weight;
++}
++
++#endif // ifndef RESTIR_GI_GLSL_INCLUDED
+--- /dev/null
++++ b/ref/vk/shaders/sharpen.comp
+@@ -0,0 +1,49 @@
++#version 460
++#extension GL_GOOGLE_include_directive : require
++
++// The last pass. Restores a bit of sharpness after upscaling, less where contrast is already high.
++
++#define GLSL
++#include "ray_interop.h"
++#undef GLSL
++
++layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
++
++layout(set = 0, binding = 0) uniform UBO { UniformBuffer ubo; } ubo;
++layout(set = 0, binding = 1, rgba16f) uniform readonly image2D final_color;
++layout(set = 0, binding = 2, rgba16f) uniform readonly image2D upscaled;
++layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D out_dest;
++
++vec3 load(ivec2 p) {
++	return imageLoad(upscaled, clamp(p, ivec2(0), ubo.ubo.out_res - 1)).rgb;
++}
++
++void main() {
++	const ivec2 pix = ivec2(gl_GlobalInvocationID);
++
++	if ((ubo.ubo.renderer_flags & RENDERER_FLAG_UPSCALE) == 0) {
++		if (all(lessThan(pix, ubo.ubo.res)))
++			imageStore(out_dest, pix, imageLoad(final_color, pix));
++		return;
++	}
++
++	if (any(greaterThanEqual(pix, ubo.ubo.out_res)))
++		return;
++
++	const vec3 c = load(pix);
++	if (ubo.ubo.sharpness <= 0.) {
++		imageStore(out_dest, pix, vec4(c, 0.));
++		return;
++	}
++
++	const vec3 n = load(pix + ivec2(0, -1)), s = load(pix + ivec2(0, 1));
++	const vec3 w = load(pix + ivec2(-1, 0)), e = load(pix + ivec2(1, 0));
++	const vec3 lo = min(c, min(min(n, s), min(w, e)));
++	const vec3 hi = max(c, max(max(n, s), max(w, e)));
++
++	// Contrast adaptive: no room to sharpen near black, white and strong edges
++	const vec3 room = sqrt(clamp(min(lo, 1. - hi) / max(hi, vec3(1e-4)), vec3(0.), vec3(1.)));
++	const vec3 weight = -room * .2 * ubo.ubo.sharpness;
++	const vec3 result = (c + (n + s + w + e) * weight) / (1. + 4. * weight);
++	imageStore(out_dest, pix, vec4(clamp(result, vec3(0.), vec3(1.)), 0.));
++}
+--- /dev/null
++++ b/ref/vk/shaders/upscale.comp
+@@ -0,0 +1,128 @@
++#version 460
++#extension GL_GOOGLE_include_directive : require
++
++// Temporal upscaling and antialiasing: every frame is traced with a slightly different offset within the pixel,
++// and frames are collected into a picture of the size of the screen.
++
++#include "debug.glsl"
++#include "utils.glsl"
++
++#define GLSL
++#include "ray_interop.h"
++#undef GLSL
++
++layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
++
++layout(set = 0, binding = 0) uniform UBO { UniformBuffer ubo; } ubo;
++layout(set = 0, binding = 1, rgba16f) uniform readonly image2D final_color;
++layout(set = 0, binding = 2, rgba32f) uniform readonly image2D position_t;
++layout(set = 0, binding = 3, rgba32f) uniform readonly image2D geometry_prev_position;
++layout(set = 0, binding = 4, rgba16f) uniform readonly image2D prev_upscaled;
++layout(set = 0, binding = 5, rgba16f) uniform writeonly image2D out_upscaled; // a = 1 for valid pixels
++
++vec3 toYCoCg(vec3 c) { return vec3(dot(c, vec3(.25, .5, .25)), dot(c, vec3(.5, 0., -.5)), dot(c, vec3(-.25, .5, -.25))); }
++vec3 fromYCoCg(vec3 c) { return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
++
++vec4 cubic(float x) {
++	const float x2 = x * x, x3 = x2 * x;
++	return vec4(-.5 * x3 + x2 - .5 * x, 1.5 * x3 - 2.5 * x2 + 1., -1.5 * x3 + 2. * x2 + .5 * x, .5 * x3 - .5 * x2);
++}
++
++vec4 loadHistory(vec2 pos) {
++	const ivec2 res = ubo.ubo.out_res;
++	pos -= .5;
++	const ivec2 base = ivec2(floor(pos));
++	const vec2 f = pos - vec2(base);
++	const vec4 wx = cubic(f.x), wy = cubic(f.y);
++	vec4 ret = vec4(0.);
++	float valid = 1.;
++	for (int y = 0; y < 4; ++y)
++		for (int x = 0; x < 4; ++x) {
++			const vec4 c = imageLoad(prev_upscaled, clamp(base + ivec2(x, y) - 1, ivec2(0), res - 1));
++			ret += c * wx[x] * wy[y];
++			valid = min(valid, c.a);
++		}
++	return vec4(ret.rgb, valid);
++}
++
++void main() {
++	const ivec2 pix = ivec2(gl_GlobalInvocationID);
++	const ivec2 res = ubo.ubo.res;
++	const ivec2 out_res = ubo.ubo.out_res;
++	if (any(greaterThanEqual(pix, out_res)))
++		return;
++
++	if ((ubo.ubo.renderer_flags & RENDERER_FLAG_UPSCALE) == 0)
++		return;
++
++	const vec2 uv = (vec2(pix) + .5) / vec2(out_res);
++	const vec2 scale = vec2(out_res) / vec2(res);
++	// Center of traced pixel p was at p + .5 + jitter
++	const vec2 center = uv * vec2(res) - ubo.ubo.jitter;
++	const ivec2 nearest = clamp(ivec2(floor(center)), ivec2(0), res - 1);
++
++	vec3 color = vec3(0.), mean = vec3(0.), mean2 = vec3(0.);
++	float total = 0., confidence = 0., count = 0.;
++	float closest_t = 1e30;
++	ivec2 closest = nearest;
++	for (int x = -1; x <= 1; ++x) {
++		for (int y = -1; y <= 1; ++y) {
++			const ivec2 p = nearest + ivec2(x, y);
++			if (any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, res)))
++				continue;
++
++			vec3 c = clamp(imageLoad(final_color, p).rgb, vec3(0.), vec3(1.));
++			if (IS_INVALIDV(c))
++				c = vec3(0.);
++			c = toYCoCg(c);
++
++			const vec2 d = vec2(p) + .5 - center;
++			const float w = exp(-2.3 * dot(d, d));
++			color += c * w;
++			total += w;
++			confidence = max(confidence, exp(-1.2 * dot(d * scale, d * scale)));
++
++			mean += c;
++			mean2 += c * c;
++			count += 1.;
++
++			// Edges move together with whatever is in front
++			const float t = imageLoad(position_t, p).w;
++			if (t > 0. && t < closest_t) {
++				closest_t = t;
++				closest = p;
++			}
++		}
++	}
++	color /= total;
++	mean /= count;
++	const vec3 sigma = sqrt(max(vec3(0.), mean2 / count - mean * mean));
++
++	// Where was this point on the screen in the previous frame?
++	const vec2 closest_ndc = (vec2(closest) + .5 + ubo.ubo.jitter) / vec2(res) * 2. - 1.;
++	vec4 prev_clip;
++	if (closest_t < 1e30) {
++		prev_clip = ubo.ubo.prev_view_proj * vec4(imageLoad(geometry_prev_position, closest).xyz, 1.);
++	} else {
++		// The sky is infinitely far away
++		const vec4 target = ubo.ubo.inv_proj * vec4(closest_ndc, 1., 1.);
++		prev_clip = ubo.ubo.prev_view_proj * vec4((ubo.ubo.inv_view * vec4(target.xyz / target.w, 0.)).xyz, 0.);
++	}
++	const vec2 motion = (prev_clip.xy / prev_clip.w - closest_ndc) * .5;
++	const vec2 prev_uv = uv + motion;
++
++	vec3 result = color;
++	if (prev_clip.w > 0. && all(greaterThanEqual(prev_uv, vec2(0.))) && all(lessThan(prev_uv, vec2(1.)))) {
++		const vec4 history = loadHistory(prev_uv * vec2(out_res));
++		if (history.a > .5) {
++			const float speed = length(motion * vec2(out_res));
++			// A still picture can keep detail that a single frame lacks
++			const vec3 range = sigma * mix(1.5, 1., clamp(speed, 0., 1.)) + 1e-3;
++			const vec3 h = clamp(toYCoCg(clamp(history.rgb, vec3(0.), vec3(1.))), mean - range, mean + range);
++			const float amount = max(.01, mix(.08, .16, clamp(speed * .1, 0., 1.)) * confidence);
++			result = mix(h, color, amount);
++		}
++	}
++
++	imageStore(out_upscaled, pix, vec4(clamp(fromYCoCg(result), vec3(0.), vec3(1.)), 1.));
++}

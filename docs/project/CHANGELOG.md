@@ -3,6 +3,18 @@
 Work before 2026-12-21 (Git history starts that day) is summarised at the end. The full
 reasoning for each of those fixes is in `docs/archive/PLAN.md` in Git history (commit `291ed8c`).
 
+## 2026-12-23: Vulkan ray tracing, light reuse and upscaling
+
+Settings and timings: [Vulkan renderer](../rendering/vk/OVERVIEW.md#ray-tracing).
+
+- One shadow ray per pixel to a well chosen light instead of one to every light nearby (`rt_restir`).
+- Bounced light is reused between pixels and frames (`rt_restir_gi`).
+- A noise filter that collects light over many frames (`rt_temporal_filter`).
+- Smooth edges, and upscaling from earlier frames for `rt_render_scale` below 1 (`rt_upscale`, `rt_sharpness`).
+- Ray tracing images are created with the first ray traced frame, not at startup.
+- Fixed: after ray tracing was switched off, the sky image was read in the wrong Vulkan image layout.
+- `-vkvalidate` no longer checks inside shaders, which reset the graphics driver with ray tracing. `-vkvalidate_gpu` adds that.
+
 ## 2026-12-23: Vulkan ray tracing fixes
 
 - Bright surfaces keep their detail instead of clipping to white (`rt_tonemap`, on by default).

@@ -4,7 +4,8 @@ Add options at the end of the launcher, for example `run\play_vulkan_raster.bat 
 
 | Option | Effect |
 |---|---|
-| `-vkvalidate` | Validation layer with GPU-assisted, synchronisation and best-practice checks. **Breaks into the debugger on an error**, so start the game from a debugger. Needs the Vulkan SDK |
+| `-vkvalidate` | Validation layer with synchronisation and best-practice checks. **Breaks into the debugger on an error**, so start the game from a debugger. Needs the Vulkan SDK |
+| `-vkvalidate_gpu` | With `-vkvalidate`: also check inside shaders. **Not with ray tracing**: on an RX 6650 XT it became so slow that Windows reset the graphics driver (`VK_ERROR_DEVICE_LOST`) |
 | `-vkdebug` | Object names and labels for RenderDoc and similar tools |
 | `-vkverboselogs` | Verbose renderer log |
 | `-vkdebugmem` | Log device memory allocations |

@@ -1,14 +1,48 @@
 --- a/ref/vk/shaders/bounce.comp
 +++ b/ref/vk/shaders/bounce.comp
-@@ -118,7 +118,6 @@
+@@ -30,10 +30,18 @@
+ layout(set = 0, binding = 12, rgba8) uniform readonly image2D material_rmxx;
+ layout(set = 0, binding = 13, rgba8) uniform readonly image2D base_color_a;
+ 
++layout(set = 0, binding = 14, rgba32f) uniform readonly image2D geometry_prev_position;
++layout(set = 0, binding = 15, rgba32f) uniform readonly image2D prev_position_t;
++layout(set = 0, binding = 16, rgba16f) uniform readonly image2D prev_normals_gs;
++layout(set = 0, binding = 17, rgba32f) uniform readonly image2D prev_gi_reservoir_position;
++layout(set = 0, binding = 18, rgba16f) uniform readonly image2D prev_gi_reservoir_radiance;
++
+ layout(set = 0, binding = 20, rgba16f) uniform writeonly image2D out_indirect_diffuse;
+ layout(set = 0, binding = 21, rgba16f) uniform writeonly image2D out_indirect_specular;
+ layout(set = 0, binding = 22, rgba32f) uniform writeonly image2D out_first_bounce_direction; // for spherical harmonics denoising
+ layout(set = 0, binding = 23, rgba32f) uniform writeonly image2D out_reflection_direction_pdf; // for spatial reconstruction
++layout(set = 0, binding = 24, rgba32f) uniform writeonly image2D out_gi_reservoir_position;
++layout(set = 0, binding = 25, rgba16f) uniform writeonly image2D out_gi_reservoir_radiance;
+ 
+ layout(set = 0, binding = 30, std430) readonly buffer ModelHeaders { ModelHeader a[]; } model_headers;
+ layout(set = 0, binding = 31, std430) readonly buffer Kusochki { Kusok a[]; } kusochki;
+@@ -49,6 +57,9 @@
+ #define LIGHT_POINT 1
+ 
+ #include "light.glsl"
++#include "light_pick.glsl"
++#include "reproject.glsl"
++#include "restir_gi.glsl"
+ 
+ #include "trace_simple_blending.glsl"
+ #include "trace_decals.glsl"
+@@ -118,9 +129,11 @@
  	//TODO float alpha;
  };
  
 -const int kMaxBounces = 1;
  const vec3 kThrougputExtinctionThreshold = vec3(1e-3);
  const float kRayNormalOffsetFudge = .01;
++
++// The first point that light has bounced off
++vec3 g_first_hit_pos, g_first_hit_normal;
  
-@@ -138,6 +137,10 @@
+ ivec2 pix;
+ void computeBounces(MaterialEx mat, vec3 pos, vec3 direction, int bouncesCount, inout vec3 diffuse, inout vec3 specular, inout vec3 first_bounce_direction) {
+@@ -138,6 +151,10 @@
  
  		if (brdf_type == BRDF_TYPE_NONE)
  			return;
@@ -19,7 +53,32 @@
  
  		if (IS_INVALIDV(throughput)) {
  #ifdef SHADER_DEBUG_ENABLE
-@@ -241,11 +244,6 @@
+@@ -197,7 +214,10 @@
+ 			break;
+ 		}
+ #endif
+-			computeLighting(hit_pos, hit_shading_normal, -bounce_direction, hit_material, ldiffuse, lspecular);
++			if ((ubo.ubo.renderer_flags & RENDERER_FLAG_RESTIR) != 0)
++				computeLightingPicked(hit_pos, hit_shading_normal, -bounce_direction, hit_material, ldiffuse, lspecular);
++			else
++				computeLighting(hit_pos, hit_shading_normal, -bounce_direction, hit_material, ldiffuse, lspecular);
+ 
+ 			if (IS_INVALIDV(ldiffuse)) {
+ #ifdef SHADER_DEBUG_ENABLE
+@@ -229,8 +249,11 @@
+ 		else
+ 			specular += contribution;
+ 
+-		if (i == 0)
++		if (i == 0) {
+ 			first_bounce_direction = hit_pos - pos;
++			g_first_hit_pos = did_hit ? hit_pos : pos + bounce_direction * 10000.;
++			g_first_hit_normal = did_hit ? normalDecode(payload.normals_gs.xy) : -bounce_direction;
++		}
+ 
+ 		if (!did_hit)
+ 			break;
+@@ -241,11 +264,6 @@
  		mat.prop = hit_material;
  		mat.geometry_normal = normalDecode(payload.normals_gs.xy);
  		mat.shading_normal = hit_shading_normal;
@@ -31,15 +90,46 @@
  	} // for bounces
  }
  
-@@ -296,7 +294,7 @@
+@@ -270,6 +288,7 @@
+ 	const vec4 pos_t = imageLoad(position_t, pix * INDIRECT_SCALE);
+ 	vec3 diffuse = vec3(0.), specular = vec3(0.);
+ 	vec3 first_bounce_direction = vec3(0.), reflection_direction = vec3(0.);
++	vec4 gi_position = vec4(0.), gi_radiance = vec4(0.);
+ 	if (pos_t.w > 0.) {
+ 		const vec3 origin    = (ubo.ubo.inv_view * vec4(0, 0, 0, 1)).xyz;
+ 		const vec4 target    = ubo.ubo.inv_proj * vec4(uv.x, uv.y, 1, 1);
+@@ -296,11 +315,21 @@
  			mat.prop.roughness = material_data.r;
  		}
  
 -		computeBounces(mat, pos_t.xyz, direction, kMaxBounces, diffuse, specular, first_bounce_direction);
++		g_first_hit_pos = pos_t.xyz + geometry_normal;
++		g_first_hit_normal = -geometry_normal;
 +		computeBounces(mat, pos_t.xyz, direction, int(ubo.ubo.max_bounces), diffuse, specular, first_bounce_direction);
  
  		if ((ubo.ubo.renderer_flags & RENDERER_FLAG_ONLY_DIFFUSE_GI) != 0) {
  			diffuse += specular;
+ 			specular = vec3(0.);
++		}
++
++		if ((ubo.ubo.renderer_flags & RENDERER_FLAG_RESTIR_GI) != 0) {
++			GiSample s;
++			s.pos = g_first_hit_pos;
++			s.normal = g_first_hit_normal;
++			s.radiance = IS_INVALIDV(diffuse) ? vec3(0.) : min(diffuse, vec3(1e3));
++			diffuse = giResample(pix, INDIRECT_SCALE, pos_t.xyz + geometry_normal * kRayNormalOffsetFudge, shading_normal, geometry_normal, pos_t.w, s, gi_position, gi_radiance);
+ 		}
+ 
+ 		if ((ubo.ubo.renderer_flags & RENDERER_FLAG_SEPARATED_REFLECTION) != 0) {
+@@ -334,6 +363,8 @@
+ 		reflection_direction = first_bounce_direction;
+ 	}
+ 
++	imageStore(out_gi_reservoir_position, pix, gi_position);
++	imageStore(out_gi_reservoir_radiance, pix, gi_radiance);
+ 	imageStore(out_indirect_diffuse, pix, vec4(diffuse, 0.f));
+ 	imageStore(out_indirect_specular, pix, vec4(specular, 0.f));
+ 	imageStore(out_first_bounce_direction, pix, vec4(first_bounce_direction, 0.f)); // for spherical harmonics denoising
 --- a/ref/vk/shaders/debug.glsl
 +++ b/ref/vk/shaders/debug.glsl
 @@ -6,11 +6,11 @@
@@ -265,9 +355,19 @@
  	}
 --- a/ref/vk/shaders/ray_light_direct.glsl
 +++ b/ref/vk/shaders/ray_light_direct.glsl
-@@ -28,6 +28,10 @@
+@@ -27,7 +27,20 @@
+ #error You have two choices here. Ray trace, or Rake Yuri. So what it's gonna be, huh? Choose wisely.
  #endif
  
++	// ray_light_restir.comp does all lights and writes them as point lights
++	if ((ubo.ubo.renderer_flags & RENDERER_FLAG_RESTIR) != 0) {
++#if LIGHT_POLYGON
++		imageStore(out_light_poly_diffuse, pix, vec4(0.));
++		imageStore(out_light_poly_specular, pix, vec4(0.));
++#endif
++		return;
++	}
++
  	rand01_state = ubo.ubo.random_seed + pix.x * 1833 + pix.y * 31337;
 +#if LIGHT_POINT
 +	// Do not repeat the random numbers of the polygon lights pass
