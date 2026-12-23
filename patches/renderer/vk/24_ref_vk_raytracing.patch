@@ -1,0 +1,546 @@
+--- a/ref/vk/shaders/bounce.comp
++++ b/ref/vk/shaders/bounce.comp
+@@ -118,7 +118,6 @@
+ 	//TODO float alpha;
+ };
+ 
+-const int kMaxBounces = 1;
+ const vec3 kThrougputExtinctionThreshold = vec3(1e-3);
+ const float kRayNormalOffsetFudge = .01;
+ 
+@@ -138,6 +137,10 @@
+ 
+ 		if (brdf_type == BRDF_TYPE_NONE)
+ 			return;
++
++		// The first surface is multiplied by its base color in the denoiser pass
++		if (i > 0 && brdf_type == BRDF_TYPE_DIFFUSE)
++			throughput *= mat.prop.base_color * (1. - mat.prop.metalness);
+ 
+ 		if (IS_INVALIDV(throughput)) {
+ #ifdef SHADER_DEBUG_ENABLE
+@@ -241,11 +244,6 @@
+ 		mat.prop = hit_material;
+ 		mat.geometry_normal = normalDecode(payload.normals_gs.xy);
+ 		mat.shading_normal = hit_shading_normal;
+-
+-		if (brdf_type == BRDF_TYPE_DIFFUSE) {
+-			const vec3 diffuse_color = mix(payload.base_color_a.rgb, vec3(0.), payload.material_rmxx.g);
+-			throughput *= diffuse_color;
+-		}
+ 	} // for bounces
+ }
+ 
+@@ -296,7 +294,7 @@
+ 			mat.prop.roughness = material_data.r;
+ 		}
+ 
+-		computeBounces(mat, pos_t.xyz, direction, kMaxBounces, diffuse, specular, first_bounce_direction);
++		computeBounces(mat, pos_t.xyz, direction, int(ubo.ubo.max_bounces), diffuse, specular, first_bounce_direction);
+ 
+ 		if ((ubo.ubo.renderer_flags & RENDERER_FLAG_ONLY_DIFFUSE_GI) != 0) {
+ 			diffuse += specular;
+--- a/ref/vk/shaders/debug.glsl
++++ b/ref/vk/shaders/debug.glsl
+@@ -6,11 +6,11 @@
+ 
+ // 2. Validate and clamp sensitive/output values -- cheap, fast, hides any math errors
+ //    Public beta? Release?
+-//#define DEBUG_VALIDATE
++#define DEBUG_VALIDATE
+ 
+ // 3. Validate, print and clamp sensitive -- printing is relatively slow, can detect errors for subsequent analysis
+ //    Public alpha/debug? -vkdebug? -vkvalidate?
+-#define DEBUG_VALIDATE_PRINT
++//#define DEBUG_VALIDATE_PRINT
+ 
+ // 4. Validate and clamp everything -- slow, but can help with analysis
+ //    Development/shader debugging only.
+@@ -25,7 +25,7 @@
+ #endif
+ 
+ // Print implies validation
+-#ifdef DEBUG_VALIDATE_PRINT
++#if defined(DEBUG_VALIDATE_PRINT) && !defined(DEBUG_VALIDATE)
+ #define DEBUG_VALIDATE
+ #endif
+ 
+--- a/ref/vk/shaders/indirect_diffuse_atrous1.comp
++++ b/ref/vk/shaders/indirect_diffuse_atrous1.comp
+@@ -26,7 +26,8 @@
+ 	const ivec2 pix = ivec2(gl_GlobalInvocationID);
+ 
+ 	// skip this pass if we used other denoising pipeline
+-	if ((ubo.ubo.renderer_flags & RENDERER_FLAG_DENOISE_GI_BY_SH) != 0) {
++	// or if there is no indirect light to filter
++	if ((ubo.ubo.renderer_flags & (RENDERER_FLAG_DENOISE_GI_BY_SH | RENDERER_FLAG_DISABLE_GI)) != 0) {
+ 		imageStore(out_indirect_diffuse_atrous1, pix, vec4(0.));
+ 		return;
+ 	}
+@@ -41,8 +42,8 @@
+ 
+ 	vec3 indiff = vec3(0.);
+ 	float weight_total_indirect_diffuse = 0.;
+-	for (int x = 0; x <= ATROUS_KERNEL_WIDTH; ++x) {
+-		for (int y = 0; y <= ATROUS_KERNEL_WIDTH; ++y) {
++	for (int x = 0; x < ATROUS_KERNEL_WIDTH; ++x) {
++		for (int y = 0; y < ATROUS_KERNEL_WIDTH; ++y) {
+ 			const ivec2 offset = ivec2(x, y);
+ 
+ 			// 3. Indirect diffuse
+--- a/ref/vk/shaders/light_common.glsl
++++ b/ref/vk/shaders/light_common.glsl
+@@ -22,26 +22,17 @@
+ #endif
+ 
+ #if defined(RAY_QUERY)
+-bool shadowTestAlphaMask(vec3 pos, vec3 dir, float dist) {
++// Opaque and alpha-tested geometry in a single traversal.
++// Opaque instances have FORCE_OPAQUE set and are committed by hardware, only alpha-tested ones get to be candidates.
++bool traceShadowQuery(vec3 pos, vec3 dir, float dist, bool ignore_sky) {
+ 	rayQueryEXT rq;
+-	const uint flags =  0
+-		// TODO figure out whether to turn off culling for alpha-tested geometry.
+-		// Alpha tested geometry usually comes as thick double-sided brushes.
+-		// Turning culling on makes shadows disappear from one side, which makes it look rather weird from one side.
+-		// Turning culling off makes such geometry cast "double shadow", which looks a bit weird from both sides.
+-		//| gl_RayFlagsCullFrontFacingTrianglesEXT
+-		//| gl_RayFlagsNoOpaqueEXT
+-		| gl_RayFlagsTerminateOnFirstHitEXT
+-		;
+-	rayQueryInitializeEXT(rq, tlas, flags, GEOMETRY_BIT_ALPHA_TEST, pos, 0., dir, dist);
++	// Culling for shadows breaks more things (e.g. de_cbble slightly off the ground boxes) than it probably fixes. Keep it turned off.
++	// For alpha tested geometry, which usually comes as thick double-sided brushes, it makes shadows disappear from one side.
++	// The sky is geometry too: whether it is the sky that was hit can only be told for the closest hit.
++	const uint flags = ignore_sky ? gl_RayFlagsNoneEXT : gl_RayFlagsTerminateOnFirstHitEXT;
++	rayQueryInitializeEXT(rq, tlas, flags, GEOMETRY_BIT_CASTS_SHADOW | GEOMETRY_BIT_ALPHA_TEST, pos, 0., dir, dist);
+ 
+ 	while (rayQueryProceedEXT(rq)) {
+-		// Alpha test, takes 10ms
+-		// TODO check other possible ways of doing alpha test. They might be more efficient:
+-		// 1. Do a separate ray query for alpha masked geometry. Reason: here we might accidentally do the expensive
+-		//    texture sampling for geometry that's ultimately invisible (i.e. behind walls). Also, shader threads congruence.
+-		//    Separate pass could be more efficient as it'd be doing the same thing for every invocation.
+-		// 2. Same as the above, but also with a completely independent TLAS. Why: no need to mask-check geometry for opaque-vs-alpha
+ 		const uint instance_kusochki_offset = rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false);
+ 		const uint geometry_index = rayQueryGetIntersectionGeometryIndexEXT(rq, false);
+ 		const uint kusok_index = instance_kusochki_offset + geometry_index;
+@@ -67,7 +58,14 @@
+ 		}
+ 	}
+ 
+-	return rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionTriangleEXT;
++	if (rayQueryGetIntersectionTypeEXT(rq, true) != gl_RayQueryCommittedIntersectionTriangleEXT)
++		return false;
++
++	if (!ignore_sky)
++		return true;
++
++	const uint kusok_index = rayQueryGetIntersectionInstanceCustomIndexEXT(rq, true) + rayQueryGetIntersectionGeometryIndexEXT(rq, true);
++	return getKusok(kusok_index).material.tex_base_color != TEX_BASE_SKYBOX;
+ }
+ #endif
+ 
+@@ -86,27 +84,11 @@
+ 	const uint hit_type = traceShadowRay(pos, dir, dist, flags);
+ 	return payload_shadow.hit_type == SHADOW_HIT;
+ #elif defined(RAY_QUERY)
+-	{
+-		dist -= shadow_offset_fudge;
+-		if (dist <= 0.)
+-			return false;
++	dist -= shadow_offset_fudge;
++	if (dist <= 0.)
++		return false;
+ 
+-		const uint flags =  0
+-			// Culling for shadows breaks more things (e.g. de_cbble slightly off the ground boxes) than it probably fixes. Keep it turned off.
+-			//| gl_RayFlagsCullFrontFacingTrianglesEXT
+-			| gl_RayFlagsOpaqueEXT
+-			| gl_RayFlagsTerminateOnFirstHitEXT
+-			;
+-		rayQueryEXT rq;
+-		rayQueryInitializeEXT(rq, tlas, flags, GEOMETRY_BIT_CASTS_SHADOW, pos, 0., dir, dist);
+-		while (rayQueryProceedEXT(rq)) {}
+-
+-		if (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionTriangleEXT)
+-			return true;
+-	}
+-
+-	return shadowTestAlphaMask(pos, dir, dist);
+-
++	return traceShadowQuery(pos, dir, dist, false);
+ #else
+ #error RAY_TRACE or RAY_QUERY
+ #endif
+@@ -123,35 +105,8 @@
+ 	const uint hit_type = traceShadowRay(pos, dir, dist, flags);
+ 	return payload_shadow.hit_type != SHADOW_SKY;
+ #elif defined(RAY_QUERY)
+-
+-	rayQueryEXT rq;
+-	const uint flags = 0
+-		// Culling for shadows breaks more things (e.g. de_cbble slightly off the ground boxes) than it probably fixes. Keep it turned off.
+-		//| gl_RayFlagsCullFrontFacingTrianglesEXT
+-		| gl_RayFlagsOpaqueEXT
+-		//| gl_RayFlagsTerminateOnFirstHitEXT
+-		//| gl_RayFlagsSkipClosestHitShaderEXT
+-		;
+ 	const float L = 10000.; // TODO Why 10k?
+-	rayQueryInitializeEXT(rq, tlas, flags, GEOMETRY_BIT_CASTS_SHADOW, pos, 0., dir, L);
+-
+-	// Find closest intersection, and then check whether that was a skybox
+-	while (rayQueryProceedEXT(rq)) {}
+-
+-	if (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionTriangleEXT) {
+-		const uint instance_kusochki_offset = rayQueryGetIntersectionInstanceCustomIndexEXT(rq, true);
+-		const uint geometry_index = rayQueryGetIntersectionGeometryIndexEXT(rq, true);
+-		const uint kusok_index = instance_kusochki_offset + geometry_index;
+-		const Kusok kusok = getKusok(kusok_index);
+-
+-		if (kusok.material.tex_base_color != TEX_BASE_SKYBOX)
+-			return true;
+-	}
+-
+-	// check for alpha-masked surfaces separately
+-	const float hit_t = rayQueryGetIntersectionTEXT(rq, true);
+-	return shadowTestAlphaMask(pos, dir, hit_t);
+-
++	return traceShadowQuery(pos, dir, L, true);
+ #else
+ #error RAY_TRACE or RAY_QUERY
+ #endif
+--- a/ref/vk/shaders/light_polygon.glsl
++++ b/ref/vk/shaders/light_polygon.glsl
+@@ -35,13 +35,27 @@
+ 
+ vec4 getPolygonLightSampleSimple(vec3 P, vec3 view_dir, const PolygonLight poly) {
+ 	const uint vertices_offset = poly.vertices_count_offset & 0xffffu;
+-	uint vertices_count = poly.vertices_count_offset >> 16;
+-
++	const uint vertices_count = poly.vertices_count_offset >> 16;
++
++	// Pick one triangle of the fan with a probability proportional to its area, so that the entire polygon is sampled uniformly
+ 	vec3 v[3];
+-	vertices_count = 3; // FIXME
+-
+-	for (uint i = 0; i < vertices_count; ++i) {
+-		v[i] = lights.m.polygon_vertices[vertices_offset + i].xyz;
++	v[0] = v[1] = v[2] = lights.m.polygon_vertices[vertices_offset].xyz;
++	vec3 prev = lights.m.polygon_vertices[vertices_offset + 1].xyz;
++	float total_area = 0.;
++	float eps = rand01();
++	for (uint i = 2; i < vertices_count; ++i) {
++		const vec3 next = lights.m.polygon_vertices[vertices_offset + i].xyz;
++		const float area = length(cross(prev - v[0], next - v[0]));
++		total_area += area;
++		const float keep = total_area > 0. ? 1. - area / total_area : 1.;
++		if (eps < keep) {
++			eps /= keep;
++		} else {
++			eps = keep < 1. ? (eps - keep) / (1. - keep) : eps;
++			v[1] = prev;
++			v[2] = next;
++		}
++		prev = next;
+ 	}
+ 
+ 	vec2 rnd = vec2(sqrt(rand01()), rand01());
+@@ -50,12 +64,13 @@
+ 
+ 	const vec3 light_dir = baryMix(v[0], v[1], v[2], rnd) - P;
+ 	const vec3 light_dir_n = normalize(light_dir);
+-	const float contrib = - poly.area * dot(light_dir_n, poly.plane.xyz ) / dot(light_dir, light_dir);
++	// Cross products give twice the area
++	const float contrib = - .5 * total_area * dot(light_dir_n, poly.plane.xyz ) / dot(light_dir, light_dir);
+ 
+ #ifdef DEBUG_VALIDATE_EXTRA
+ 	if (IS_INVALID(contrib)) {
+-		debugPrintfEXT("getPolygonLightSampleSimple: poly.area=%f light_dir=(%f,%f,%f) INVALID contrib=%f",
+-			poly.area,
++		debugPrintfEXT("getPolygonLightSampleSimple: total_area=%f light_dir=(%f,%f,%f) INVALID contrib=%f",
++			total_area,
+ 			PRIVEC3(light_dir),
+ 			contrib);
+ 	}
+--- a/ref/vk/shaders/ray_light_direct.glsl
++++ b/ref/vk/shaders/ray_light_direct.glsl
+@@ -28,6 +28,10 @@
+ #endif
+ 
+ 	rand01_state = ubo.ubo.random_seed + pix.x * 1833 + pix.y * 31337;
++#if LIGHT_POINT
++	// Do not repeat the random numbers of the polygon lights pass
++	rand01_state += 0x9e3779b9u;
++#endif
+ 
+ 	// FIXME incorrect for reflection/refraction
+ 	const vec4 target    = ubo.ubo.inv_proj * vec4(uv.x, uv.y, 1, 1);
+--- a/ref/vk/vulkan/VDevice.c
++++ b/ref/vk/vulkan/VDevice.c
+@@ -32,11 +32,15 @@
+ 
+ static const char* device_extensions_rt[] = {
+ 	VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
+-	VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME,
+ 	VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME,
+ 	VK_KHR_RAY_QUERY_EXTENSION_NAME,
+-
+-	// TODO optional under -vkvalidate
++};
++
++static const char* device_extensions_rt_pipeline[] = {
++	VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME,
++};
++
++static const char* device_extensions_non_semantic_info[] = {
+ 	VK_KHR_SHADER_NON_SEMANTIC_INFO_EXTENSION_NAME,
+ };
+ 
+@@ -266,6 +270,8 @@
+ 		INFO( "\t\tSupported device extensions: %u", extensions.count);
+ 		devicePrintExtensionsFromList(extensions.items, extensions.count, device_extensions_req, COUNTOF(device_extensions_req));
+ 		devicePrintExtensionsFromList(extensions.items, extensions.count, device_extensions_rt, COUNTOF(device_extensions_rt));
++		devicePrintExtensionsFromList(extensions.items, extensions.count, device_extensions_rt_pipeline, COUNTOF(device_extensions_rt_pipeline));
++		devicePrintExtensionsFromList(extensions.items, extensions.count, device_extensions_non_semantic_info, COUNTOF(device_extensions_non_semantic_info));
+ 		devicePrintExtensionsFromList(extensions.items, extensions.count, device_extensions_nv_checkpoint, COUNTOF(device_extensions_nv_checkpoint));
+ 		devicePrintExtensionsFromList(extensions.items, extensions.count, device_extensions_extra, COUNTOF(device_extensions_extra));
+ 		devicePrintExtensionsFromList(extensions.items, extensions.count, device_extensions_perf_query, COUNTOF(device_extensions_perf_query));
+@@ -293,6 +299,9 @@
+ 
+ 		info->ray_tracing = deviceSupportsExtensions(extensions.items, extensions.count, device_extensions_rt, COUNTOF(device_extensions_rt));
+ 		INFO("\t\tRay tracing supported: %d", info->ray_tracing);
++
++		info->ray_tracing_pipeline = info->ray_tracing && deviceSupportsExtensions(extensions.items, extensions.count, device_extensions_rt_pipeline, COUNTOF(device_extensions_rt_pipeline));
++		info->shader_non_semantic_info = info->ray_tracing && deviceSupportsExtensions(extensions.items, extensions.count, device_extensions_non_semantic_info, COUNTOF(device_extensions_non_semantic_info));
+ 
+ 		info->nv_checkpoint = vk_core.debug && deviceSupportsExtensions(extensions.items, extensions.count, device_extensions_nv_checkpoint, COUNTOF(device_extensions_nv_checkpoint));
+ 		INFO("\t\tNV checkpoints supported: %d", info->nv_checkpoint);
+@@ -325,12 +334,12 @@
+ 		if (info->ray_tracing) {
+ 			info->properties2.pNext = &info->properties_accel;
+ 			info->properties_accel.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR;
+-			info->properties_accel.pNext = &info->properties_ray_tracing_pipeline;
++			info->properties_accel.pNext = info->ray_tracing_pipeline ? &info->properties_ray_tracing_pipeline : NULL;
+ 			info->properties_ray_tracing_pipeline.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_PROPERTIES_KHR;
+ 			info->properties_ray_tracing_pipeline.pNext = NULL;
+ 		}
+ 		vkGetPhysicalDeviceProperties2(info->physical_device, &info->properties2);
+-		if (info->ray_tracing) {
++		if (info->ray_tracing_pipeline) {
+ 			//??? g_rtx.sbt_record_size = ALIGN_UP(info->properties_ray_tracing_pipeline.shaderGroupHandleSize, info->properties_ray_tracing_pipeline.shaderGroupHandleAlignment);
+ 			info->sbt_record_size = ALIGN_UP(info->properties_ray_tracing_pipeline.shaderGroupHandleSize, info->properties_ray_tracing_pipeline.shaderGroupBaseAlignment);
+ 		}
+@@ -441,7 +450,8 @@
+ 		.rayTracingPipeline = VK_TRUE,
+ 		// TODO .rayTraversalPrimitiveCulling = VK_TRUE,
+ 	};
+-	head = &ray_tracing_pipeline_feature;
++	if (info->ray_tracing_pipeline)
++		head = &ray_tracing_pipeline_feature;
+ 	VkPhysicalDeviceRayQueryFeaturesKHR ray_query_pipeline_feature = {
+ 		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR,
+ 		.pNext = head,
+@@ -495,6 +505,10 @@
+ 	device_extensions_count = appendDeviceExtensions(device_extensions, device_extensions_count, device_extensions_req, COUNTOF(device_extensions_req));
+ 	if (info->ray_tracing)
+ 		device_extensions_count = appendDeviceExtensions(device_extensions, device_extensions_count, device_extensions_rt, COUNTOF(device_extensions_rt));
++	if (info->ray_tracing && info->ray_tracing_pipeline)
++		device_extensions_count = appendDeviceExtensions(device_extensions, device_extensions_count, device_extensions_rt_pipeline, COUNTOF(device_extensions_rt_pipeline));
++	if (info->ray_tracing && info->shader_non_semantic_info)
++		device_extensions_count = appendDeviceExtensions(device_extensions, device_extensions_count, device_extensions_non_semantic_info, COUNTOF(device_extensions_non_semantic_info));
+ 	if (info->nv_checkpoint)
+ 		device_extensions_count = appendDeviceExtensions(device_extensions, device_extensions_count, device_extensions_nv_checkpoint, COUNTOF(device_extensions_nv_checkpoint));
+ 	if (info->calibrated_timestamps)
+--- a/ref/vk/vulkan/VDevice.h
++++ b/ref/vk/vulkan/VDevice.h
+@@ -20,6 +20,8 @@
+ 
+ 	qboolean anisotropy;
+ 	qboolean ray_tracing;
++	qboolean ray_tracing_pipeline; // Optional, only ray queries are used
++	qboolean shader_non_semantic_info; // Optional, needed for debugPrintfEXT in shaders
+ 	qboolean nv_checkpoint;
+ 	qboolean calibrated_timestamps;
+ 	qboolean perf_query;
+--- a/ref/vk/vulkan/VRayAccel.c
++++ b/ref/vk/vulkan/VRayAccel.c
+@@ -45,7 +45,7 @@
+ 		uint32_t *max_prim_counts;
+ 		VkAccelerationStructureBuildRangeInfoKHR *ranges;
+ 
+-		qboolean is_built, needs_to_be_built;
++		qboolean is_built, needs_to_be_built, failed;
+ 	} build;
+ } rt_blas_t;
+ 
+@@ -180,6 +180,24 @@
+ 	g_accel.tlas.handle = createAccel("TLAS", g_accel.tlas.geometry_info.type, g_accel.tlas.sizes_info.accelerationStructureSize);
+ 	ASSERT(g_accel.tlas.handle != VK_NULL_HANDLE);
+ 	g_accel.tlas.geometry_info.dstAccelerationStructure = g_accel.tlas.handle;
++}
++
++// Acceleration structures are big. Reserve memory for them only when there is something to trace,
++// i.e. not when ray tracing is supported, but switched off.
++static void ensureBuffers(void) {
++	if (g_accel.accels_buffer.buffer != VK_NULL_HANDLE)
++		return;
++
++	const qboolean created = VK_BufferCreate("ray accels_buffer", &g_accel.accels_buffer, MAX_ACCELS_BUFFER,
++			VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
++			VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
++		&& VK_BufferCreate("ray scratch_buffer", &g_accel.scratch_buffer, MAX_SCRATCH_BUFFER,
++			VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
++			VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
++	ASSERT(created);
++
++	g_accel.accels_buffer_addr = R_VkBufferGetDeviceAddress(g_accel.accels_buffer.buffer);
++	g_accel.scratch_buffer_addr = R_VkBufferGetDeviceAddress(g_accel.scratch_buffer.buffer);
+ }
+ 
+ static void tlasBuild(vk_combuf_t *combuf, VkDeviceAddress instances_addr) {
+@@ -270,10 +288,33 @@
+ 	return true;
+ }
+ 
+-static void blasBuildEnqueue(rt_blas_t* blas, VkDeviceAddress geometry_buffer_adderss) {
++static qboolean blasEnsureCreated(rt_blas_t *blas) {
++	if (blas->blas != VK_NULL_HANDLE)
++		return true;
++
++	// Do not try and complain again each frame
++	if (blas->build.failed)
++		return false;
++
++	blas->blas = createAccel(blas->debug_name, VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, blas->build.sizes.accelerationStructureSize);
++	if (blas->blas == VK_NULL_HANDLE) {
++		blas->build.failed = true;
++		return false;
++	}
++
++	blas->address = getAccelAddress(blas->blas);
++	blas->build.info.dstAccelerationStructure = blas->blas;
++	return true;
++}
++
++// Returns false if there's no valid BLAS to trace
++static qboolean blasBuildEnqueue(rt_blas_t* blas, VkDeviceAddress geometry_buffer_adderss) {
++	if (!blasEnsureCreated(blas))
++		return false;
++
+ 	// If all sequences match, no rebuild is needed
+ 	if (!blas->build.needs_to_be_built)
+-		return;
++		return true;
+ 
+ 	// FIXME handle: at the very least we could just ignore this BLAS for this frame
+ 	ASSERT(blasPrepareBuild(blas, geometry_buffer_adderss));
+@@ -285,6 +326,7 @@
+ 	BOUNDED_ARRAY_APPEND_ITEM(g_accel.build.geometry_infos, blas->build.info);
+ 	BOUNDED_ARRAY_APPEND_ITEM(g_accel.build.range_infos, blas->build.ranges);
+ 	ASSERT(g_accel.build.geometry_infos.count == g_accel.build.range_infos.count);
++	return true;
+ }
+ 
+ static void blasBuildPerform(vk_combuf_t *combuf, vk_resource_buffer_t *geometry) {
+@@ -345,13 +387,14 @@
+ 	for (uint32_t i = 0; i < instances_count; ++i) {
+ 		const rt_draw_instance_t* const instance = g_accel.frame.instances.items + i;
+ 
+-		blasBuildEnqueue(instance->blas, geometry_buffer_address);
+-
+-		ASSERT(instance->blas->address != 0);
++		// Zero address makes the instance inactive
++		const qboolean valid = blasBuildEnqueue(instance->blas, geometry_buffer_address);
++
++		ASSERT(!valid || instance->blas->address != 0);
+ 		inst[i] = (VkAccelerationStructureInstanceKHR){
+ 			.instanceCustomIndex = instance->kusochki_offset,
+ 			.instanceShaderBindingTableRecordOffset = 0,
+-			.accelerationStructureReference = instance->blas->address,
++			.accelerationStructureReference = valid ? instance->blas->address : 0,
+ 		};
+ 
+ 		const VkGeometryInstanceFlagsKHR flags =
+@@ -415,6 +458,10 @@
+ 
+ 	ASSERT(p == &g_accel.producer);
+ 
++	ensureBuffers();
++	if (g_accel.tlas.handle == VK_NULL_HANDLE)
++		tlasCreate();
++
+ 	// Feed tlas with dynamic data
+ 	RT_DynamicModelProcessFrame();
+ 
+@@ -489,23 +536,6 @@
+ 		return false;
+ 	}
+ 
+-	if (!VK_BufferCreate("ray accels_buffer", &g_accel.accels_buffer, MAX_ACCELS_BUFFER,
+-			VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+-			VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
+-		))
+-	{
+-		return false;
+-	}
+-	g_accel.accels_buffer_addr = R_VkBufferGetDeviceAddress(g_accel.accels_buffer.buffer);
+-
+-	if (!VK_BufferCreate("ray scratch_buffer", &g_accel.scratch_buffer, MAX_SCRATCH_BUFFER,
+-			VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+-			VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
+-		)) {
+-		return false;
+-	}
+-	g_accel.scratch_buffer_addr = R_VkBufferGetDeviceAddress(g_accel.scratch_buffer.buffer);
+-
+ 	// TODO this doesn't really need to be host visible, use staging
+ 	if (!VK_BufferCreate("ray tlas_geom_buffer", &g_accel.tlas_geom_buffer, sizeof(VkAccelerationStructureInstanceKHR) * MAX_INSTANCES * 2,
+ 			VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+@@ -565,15 +595,10 @@
+ 		aloPoolDestroy(g_accel.accels_buffer_alloc);
+ 	g_accel.accels_buffer_alloc = aloPoolCreate(MAX_ACCELS_BUFFER, expected_accels, accels_alignment);
+ 
+-	// Recreate tlas
+-	// Why here and not in init: to make sure that its memory is preserved. Map init will clear all memory regions.
+-	{
+-		if (g_accel.tlas.handle != VK_NULL_HANDLE) {
+-			vkDestroyAccelerationStructureKHR(vk_core.device, g_accel.tlas.handle, NULL);
+-			g_accel.tlas.handle = VK_NULL_HANDLE;
+-		}
+-
+-		tlasCreate();
++	// Its memory is gone. It will be created again when there is something to trace.
++	if (g_accel.tlas.handle != VK_NULL_HANDLE) {
++		vkDestroyAccelerationStructureKHR(vk_core.device, g_accel.tlas.handle, NULL);
++		g_accel.tlas.handle = VK_NULL_HANDLE;
+ 	}
+ }
+ 
+@@ -653,25 +678,13 @@
+ 
+ 	blas->build.sizes = getAccelSizes(&blas->build.info, blas->build.max_prim_counts);
+ 
+-	blas->blas = createAccel(blas->debug_name, VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, blas->build.sizes.accelerationStructureSize);
+-	blas->address = getAccelAddress(blas->blas);
+-
+-	if (!blas->blas) {
+-		ERR("Couldn't create vk accel");
+-		goto fail;
+-	}
+-
+-	blas->build.info.dstAccelerationStructure = blas->blas;
++	// The acceleration structure itself is created when it is built for the first time, see blasEnsureCreated()
+ 	blas->max_geoms = blas->build.info.geometryCount;
+ 
+ 	blas->build.is_built = false;
+ 	blas->build.needs_to_be_built = true;
+ 
+ 	return blas;
+-
+-fail:
+-	RT_BlasDestroy(blas);
+-	return NULL;
+ }
+ 
+ void RT_BlasDestroy(struct rt_blas_s* blas) {

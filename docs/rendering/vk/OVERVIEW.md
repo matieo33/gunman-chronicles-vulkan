@@ -35,6 +35,8 @@ at startup and greys out the menu page.
 |---|---|---|
 | `rt_brightness` | 4 | Exposure of the traced picture |
 | `rt_render_scale` | 1 | 0.25 to 1. Trace at this fraction of the screen width and height and upscale with a linear filter. Menu: Render scale |
+| `rt_tonemap` | 1 | Compress bright parts instead of clipping them to white. Darker parts do not change |
+| `rt_gi_bounces` | 1 | 1 to 8 bounces of indirect light. The cost grows with each. No effect in the Performance preset |
 | `rt_fill` | 0.02 | Ambient light, so unlit rooms are not black |
 | `rt_lamps` | 1 | Light from textures named "light" or "lamp"; applies on map load. A `.rad` entry takes precedence |
 | `rt_disable_gi`, `rt_only_diffuse_gi`, `rt_separated_reflection`, `rt_spatial_reconstruction`, `rt_denoise_gi_by_sh` | 0 | Upstream quality switches, set by the menu's presets |
@@ -50,7 +52,24 @@ Measured 2026-12-22 on an RX 6650 XT, windowed, VSync off, standing at the start
 | Quality | 12-13 fps | 28-30 fps |
 
 Raster mode on the same spots ran at several hundred fps. These were measured at full resolution; the cost follows the pixel count,
-which `rt_render_scale` reduces. Performance preset on `city2a` at 1920x1080: 32 fps at scale 1, 62 fps at 0.67, about 127 fps at 0.5. The passes have not been profiled.
+which `rt_render_scale` reduces. Performance preset on `city2a` at 1920x1080: 32 fps at scale 1, 62 fps at 0.67, about 127 fps at 0.5. These
+readings are from before patch 24.
+
+GPU time per pass in milliseconds, measured 2026-12-23 on the same card at 1920x1080 with patch 24. One run per map, median of 8 frames. Single
+passes vary by up to 2 ms between runs:
+
+| Pass | `city2a` Performance | Balanced | Quality | `rebar2a` Performance | Balanced | Quality |
+|---|---|---|---|---|---|---|
+| Primary rays | 4.5 | 4.2 | 4.1 | 2.5 | 2.4 | 2.4 |
+| Point lights | 13.3 | 12.9 | 12.9 | 10.0 | 9.8 | 9.7 |
+| Lamp surfaces | 0.5 | 0.5 | 0.5 | 11.7 | 11.4 | 11.3 |
+| Bounced light | 0 | 27.5 | 53.3 | 0 | 19.2 | 38.5 |
+| Final filter | 5.6 | 7.5 | 5.2 | 3.8 | 5.4 | 5.3 |
+| Whole frame | 25.3 | 58.4 | 82.8 | 29.3 | 51.3 | 73.2 |
+| Whole frame before patch 24 | 28.4 | 57.9 | 92.6 | 33.1 | 54.4 | 76.3 |
+
+Every light near a pixel gets its own shadow ray, which is most of the cost. To read these numbers in the game: `r_speeds 1`, then
+`r_speeds_mlist gpuscope`.
 
 ## Effects ported from OpenGL
 

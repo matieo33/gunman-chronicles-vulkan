@@ -17,21 +17,24 @@
  
  	r_dlight_virtual_radius = gEngine.Cvar_Get( "r_dlight_virtual_radius", "3", FCVAR_GLCONFIG, "increase dlight radius virtually by this amount" );
  	r_lighting_modulate = gEngine.Cvar_Get( "r_lighting_modulate", "0.6", FCVAR_ARCHIVE, "lightstyles modulate scale" );
-@@ -40,7 +46,12 @@
+@@ -40,14 +46,21 @@
  	rt_capable = gEngine.Cvar_Get( "rt_capable", vk_core.rtx ? "1" : "0", FCVAR_READ_ONLY, "" );
  
  	if (vk_core.rtx) {
 -		rt_enable = gEngine.Cvar_Get( "rt_enable", "1", FCVAR_GLCONFIG, "Enable or disable Ray Tracing mode" );
+-		rt_bounces = gEngine.Cvar_Get( "rt_bounces", "3", FCVAR_GLCONFIG, "Path tracing ray bounces" );
 +		// off by default: the classic renderer is the game's intended look. Menu: Video > Ray tracing.
 +		rt_enable = gEngine.Cvar_Get( "vk_raytracing", "0", FCVAR_GLCONFIG, "Enable or disable Ray Tracing mode" );
 +		rt_brightness = gEngine.Cvar_Get( "rt_brightness", "4", FCVAR_GLCONFIG, "Exposure of the ray traced picture" );
 +		rt_fill = gEngine.Cvar_Get( "rt_fill", "0.02", FCVAR_GLCONFIG, "Ambient light added to the ray traced picture, so unlit rooms are not black" );
 +		rt_render_scale = gEngine.Cvar_Get( "rt_render_scale", "1", FCVAR_GLCONFIG, "Ray trace at this fraction of the screen width and height (0.25 to 1), then upscale" );
 +		rt_lamps = gEngine.Cvar_Get( "rt_lamps", "1", FCVAR_GLCONFIG, "Light emitted by lamp textures, applies on map load" );
- 		rt_bounces = gEngine.Cvar_Get( "rt_bounces", "3", FCVAR_GLCONFIG, "Path tracing ray bounces" );
++		// Not "rt_bounces": that one had no effect, and existing configs have it saved as 3
++		rt_gi_bounces = gEngine.Cvar_Get( "rt_gi_bounces", "1", FCVAR_GLCONFIG, "Indirect light bounces (1 to 8). Each one costs about as much as the first" );
++		rt_tonemap = gEngine.Cvar_Get( "rt_tonemap", "1", FCVAR_GLCONFIG, "Compress bright parts of the ray traced picture instead of clipping them to white" );
  		rt_only_diffuse_gi = gEngine.Cvar_Get("rt_only_diffuse_gi", "", FCVAR_GLCONFIG, "Make global illumination only diffuse");
  		rt_separated_reflection = gEngine.Cvar_Get("rt_separated_reflection", "", FCVAR_GLCONFIG, "Add separated high quality reflection pass");
-@@ -48,6 +59,6 @@
+ 		rt_denoise_gi_by_sh = gEngine.Cvar_Get("rt_denoise_gi_by_sh", "", FCVAR_GLCONFIG, "Denoise global illumination by spherical harmonics");
  		rt_disable_gi = gEngine.Cvar_Get("rt_disable_gi", "", FCVAR_GLCONFIG, "Disable global illumination calculation");
  		rt_spatial_reconstruction = gEngine.Cvar_Get("rt_spatial_reconstruction", "", FCVAR_GLCONFIG, "Apply spatial reconstruction to specular");
  	} else {
@@ -2035,42 +2038,150 @@
  layout(location=0) in vec3 a_pos;
 --- a/ref/vk/shaders/denoiser.comp
 +++ b/ref/vk/shaders/denoiser.comp
-@@ -622,6 +622,8 @@
+@@ -84,6 +84,19 @@
+ 	return c * (1. + c / Cwhite2) / (1. + c);
+ }
+ 
++// Leaves everything below kShoulder as it is and compresses only what is brighter, which would otherwise clip to white.
++// Scales all channels together to keep the hue.
++vec3 tonemapShoulder(vec3 color) {
++	const float kShoulder = .5;
++	const float peak = max(color.r, max(color.g, color.b));
++	if (peak <= kShoulder)
++		return color;
++
++	const float range = 1. - kShoulder;
++	const float compressed = kShoulder + range * (1. - exp(-(peak - kShoulder) / range));
++	return color * (compressed / peak);
++}
++
+ float normpdf2(in float x2, in float sigma) { return 0.39894*exp(-0.5*x2/(sigma*sigma))/sigma; }
+ float normpdf(in float x, in float sigma) { return normpdf2(x*x, sigma); }
+ 
+@@ -185,8 +198,9 @@
+ 	float weight_total_indirect_specular = 0.;
+ 	vec3 indirect_diffuse_c2 = vec3(0.);
+ 	const ivec2 res_scaled = res / INDIRECT_SCALE;
+-	for (int x = 0; x <= ATROUS_KERNEL_WIDTH; ++x) {
+-		for (int y = 0; y <= ATROUS_KERNEL_WIDTH; ++y) {
++	const bool have_indirect = (ubo.ubo.renderer_flags & RENDERER_FLAG_DISABLE_GI) == 0;
++	for (int x = 0; x < ATROUS_KERNEL_WIDTH; ++x) {
++		for (int y = 0; y < ATROUS_KERNEL_WIDTH; ++y) {
+ 			const ivec2 offset = ivec2(x, y);
+ 			// 1. Direct diffuse
+ 			{
+@@ -223,7 +237,7 @@
+ 			}
+ 
+ 			// 3. Indirect diffuse
+-			{
++			if (have_indirect) {
+ 				const float sn_phi = .5;
+ 				const float p_phi = 3.;
+ 				const int step_width = 2;
+@@ -242,7 +256,7 @@
+ 			}
+ 
+ 			// 4. Indirect specular
+-			{
++			if (have_indirect) {
+ 				const float sn_phi = .5;
+ 				const float p_phi = 1.;
+ 				const int step_width = 1;
+@@ -264,8 +278,8 @@
+ 
+ 	const float one_over_weight_diffuse = 1. / weight_total_diffuse;
+ 	const float one_over_weight_specular = 1. / weight_total_specular;
+-	const float one_over_weight_indirect_diffuse = 1. / weight_total_indirect_diffuse;
+-	const float one_over_weight_indirect_specular = 1. / weight_total_indirect_specular;
++	const float one_over_weight_indirect_diffuse = weight_total_indirect_diffuse > 0. ? 1. / weight_total_indirect_diffuse : 0.;
++	const float one_over_weight_indirect_specular = weight_total_indirect_specular > 0. ? 1. / weight_total_indirect_specular : 0.;
+ 	c.direct_diffuse *= one_over_weight_diffuse;
+ 	c.direct_specular *= one_over_weight_specular;
+ 
+@@ -496,7 +510,7 @@
+ 		const vec3 origin = (ubo.ubo.inv_view * vec4(0., 0., 0., 1.)).xyz;
+ 		const float depth = length(origin - position);
+ 		const vec3 prev_position = imageLoad(geometry_prev_position, pix).rgb;
+-		const vec4 clip_space = inverse(ubo.ubo.prev_inv_proj) * vec4((inverse(ubo.ubo.prev_inv_view) * vec4(prev_position, 1.)).xyz, 1.);
++		const vec4 clip_space = ubo.ubo.prev_view_proj * vec4(prev_position, 1.);
+ 		const vec2 reproj_uv = clip_space.xy / clip_space.w;
+ 		const ivec2 reproj_pix = ivec2((reproj_uv * 0.5 + vec2(0.5)) * vec2(res));
+ 		const vec3 prev_origin = (ubo.ubo.prev_inv_view * vec4(0., 0., 0., 1.)).xyz;
+@@ -558,7 +572,7 @@
+ 			const float refl_center = prev_distance_to_plane / (prev_distance_to_plane + refl_distance_to_plane);
+ 			const vec3 parallax_position = mix(prev_origin_on_plane, refl_on_plane, refl_center);
+ 
+-			const vec4 clip_space = inverse(ubo.ubo.prev_inv_proj) * vec4((inverse(ubo.ubo.prev_inv_view) * vec4(parallax_position, 1.)).xyz, 1.);
++			const vec4 clip_space = ubo.ubo.prev_view_proj * vec4(parallax_position, 1.);
+ 			const vec2 parallax_uv = clip_space.xy / clip_space.w;
+ 			const ivec2 parallax_pix = ivec2((parallax_uv * 0.5 + vec2(0.5)) * vec2(res));
+ 
+@@ -622,6 +636,11 @@
  	colour += imageLoad(emissive, pix).rgb;
  	// Revealage. TODO: which colorspace?
  	colour *= legacy_blend.a;
 +	colour *= ubo.ubo.brightness;
 +	colour += base_color * ubo.ubo.fill_light * legacy_blend.a;
++
++	if ((ubo.ubo.renderer_flags & RENDERER_FLAG_TONEMAP) != 0)
++		colour = tonemapShoulder(colour);
  
  	colour = LINEARtoSRGB(colour);
  
 --- a/ref/vk/shaders/ray_interop.h
 +++ b/ref/vk/shaders/ray_interop.h
-@@ -214,6 +214,8 @@
+@@ -200,10 +200,13 @@
+ #define RENDERER_FLAG_DENOISE_GI_BY_SH (1<<2)
+ #define RENDERER_FLAG_DISABLE_GI (1<<3)
+ #define RENDERER_FLAG_SPATIAL_RECONSTRUCTION (1<<4)
++#define RENDERER_FLAG_TONEMAP (1<<5)
++
++#define MAX_BOUNCES 8
+ 
+ struct UniformBuffer {
+ 	mat4 inv_proj, inv_view;
+-	mat4 prev_inv_proj, prev_inv_view;
++	mat4 prev_view_proj, prev_inv_view;
+ 	ivec2 res;
+ 	float ray_cone_width;
+ 	uint random_seed;
+@@ -214,6 +217,9 @@
  	uint debug_flags;
  
  	uint renderer_flags;
 +	float brightness;
 +	float fill_light;
++	uint max_bounces;
  };
  
  #undef PAD
 --- a/ref/vk/vk_cvar.h
 +++ b/ref/vk/vk_cvar.h
-@@ -26,6 +26,10 @@
+@@ -26,7 +26,12 @@
  	X(rt_capable) \
  	X(rt_force_disable) \
  	X(rt_enable) \
+-	X(rt_bounces) \
 +	X(rt_brightness) \
 +	X(rt_lamps) \
 +	X(rt_fill) \
 +	X(rt_render_scale) \
- 	X(rt_bounces) \
++	X(rt_gi_bounces) \
++	X(rt_tonemap) \
  	X(rt_only_diffuse_gi) \
  	X(rt_separated_reflection) \
+ 	X(rt_denoise_gi_by_sh) \
 --- a/ref/vk/vk_rtx.c
 +++ b/ref/vk/vk_rtx.c
-@@ -54,6 +54,7 @@
+@@ -48,12 +48,13 @@
+ 	struct vk_meatpipe_s *meatpipe;
+ 	rt_resource_t *meatpipe_out;
+ 
+-	matrix4x4 prev_inv_proj, prev_inv_view;
++	matrix4x4 prev_view_proj, prev_inv_view;
+ 
+ 	qboolean reload_pipeline;
  	qboolean discontinuity;
  
  	int max_frame_width, max_frame_height;
@@ -2078,16 +2189,53 @@
  
  	struct {
  		cvar_t *rt_debug_display_only;
-@@ -193,6 +194,8 @@
+@@ -168,13 +169,13 @@
+ 	const size_t ubo_slot_offset = (ctx->frame_sequence % MAX_FRAMES_IN_FLIGHT) * g_rtx.uniform.unit_size;
+ 	struct UniformBuffer *const ubo = PTR_CAST(struct UniformBuffer, (char*)g_rtx.uniform.buffer.mapped + ubo_slot_offset);
+ 	g_rtx.uniform.resource->offset = ubo_slot_offset;
++	memcpy(ubo, &g_rtx.uniform.current, sizeof(struct UniformBuffer));
+ 	ubo->frame_counter = ctx->frame_sequence;
+-	memcpy(ubo, &g_rtx.uniform.current, sizeof(struct UniformBuffer));
+ }
+ 
+ static struct UniformBuffer prepareUniformBuffer( const vk_ray_frame_render_args_t *args, float fov_angle_y, int frame_width, int frame_height ) {
+ 	struct UniformBuffer ret;
+-	matrix4x4 proj_inv, view_inv;
++	matrix4x4 proj_inv, view_inv, view_proj;
+ 	Matrix4x4_Invert_Full(proj_inv, *args->projection);
+ 	Matrix4x4_ToArrayFloatGL(proj_inv, (float*)ret.inv_proj);
+ 
+@@ -184,15 +185,19 @@
+ 	Matrix4x4_ToArrayFloatGL(view_inv, (float*)ret.inv_view);
+ 
+ 	// previous frame matrices
+-	Matrix4x4_ToArrayFloatGL(g_rtx.prev_inv_proj, (float*)ret.prev_inv_proj);
++	Matrix4x4_Concat(view_proj, *args->projection, *args->view);
++	Matrix4x4_ToArrayFloatGL(g_rtx.prev_view_proj, (float*)ret.prev_view_proj);
+ 	Matrix4x4_ToArrayFloatGL(g_rtx.prev_inv_view, (float*)ret.prev_inv_view);
+ 	Matrix4x4_Copy(g_rtx.prev_inv_view, view_inv);
+-	Matrix4x4_Copy(g_rtx.prev_inv_proj, proj_inv);
++	Matrix4x4_Copy(g_rtx.prev_view_proj, view_proj);
+ 
+ 	ret.res[0] = frame_width;
  	ret.res[1] = frame_height;
  	ret.ray_cone_width = atanf((2.0f*tanf(DEG2RAD(fov_angle_y) * 0.5f)) / (float)frame_height);
  	ret.skybox_exposure = R_TexturesGetSkyboxInfo().exposure;
 +	ret.brightness = bound( 0.25f, rt_brightness->value, 16.f );
 +	ret.fill_light = bound( 0.f, rt_fill->value, 0.25f );
++	ret.max_bounces = bound( 1, (int)rt_gi_bounces->value, MAX_BOUNCES );
  
  	parseDebugDisplayValue();
  	if (g_rtx.debug.rt_debug_display_only_value) {
-@@ -328,8 +331,18 @@
+@@ -210,6 +215,7 @@
+ 	ret.renderer_flags = SET_RENDERER_FLAG(rt_only_diffuse_gi, RENDERER_FLAG_ONLY_DIFFUSE_GI) |
+ 						  SET_RENDERER_FLAG(rt_separated_reflection, RENDERER_FLAG_SEPARATED_REFLECTION) |
+ 						  SET_RENDERER_FLAG(rt_denoise_gi_by_sh, RENDERER_FLAG_DENOISE_GI_BY_SH) |
++						  SET_RENDERER_FLAG(rt_tonemap, RENDERER_FLAG_TONEMAP) |
+ 						  SET_RENDERER_FLAG(rt_disable_gi, RENDERER_FLAG_DISABLE_GI) |
+ 						  SET_RENDERER_FLAG(rt_spatial_reconstruction, RENDERER_FLAG_SPATIAL_RECONSTRUCTION);
+ #undef SET_RENDERER_FLAG
+@@ -328,8 +334,18 @@
  	reloadOrResizeIfNeeded(args);
  
  	// TODO dynamic scaling based on perf

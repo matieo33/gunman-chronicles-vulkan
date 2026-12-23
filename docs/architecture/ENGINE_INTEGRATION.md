@@ -49,6 +49,7 @@ file (`dlls/hl.def`). Shared struct layouts are checked by `scripts/check_abi.py
 | `renderer/gl/08_ref_gl_effects` | OpenGL: post-processing, world lighting, compute ray tracing, decal and texture guards |
 | `renderer/vk/11_ref_vk_post` | Vulkan: the post-processing and world lighting port, water ripples, underwater fog, water seen from below |
 | `renderer/vk/15_ref_vk_player_weapons` | Vulkan: the weapon model attached to another player |
+| `renderer/vk/24_ref_vk_raytracing` | Vulkan ray tracing: shadow rays, bounced light, filter fixes, memory reserved on first use, optional extensions |
 
 Renderer patches are kept apart; see [where to add code](../rendering/OVERVIEW.md#where-to-add-or-change-code).
 

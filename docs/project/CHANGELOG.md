@@ -3,6 +3,16 @@
 Work before 2026-12-21 (Git history starts that day) is summarised at the end. The full
 reasoning for each of those fixes is in `docs/archive/PLAN.md` in Git history (commit `291ed8c`).
 
+## 2026-12-23: Vulkan ray tracing fixes
+
+- Bright surfaces keep their detail instead of clipping to white (`rt_tonemap`, on by default).
+- Light bounced off surfaces lit by lamps had the wrong strength: only a part of each lamp was used, at twice its area.
+- The noise filter read past the end of its table and was off centre.
+- Less wasted work: filtering of indirect light while it is off, matrices inverted for every pixel, two rays per shadow instead of one.
+- `rt_gi_bounces` (1 to 8, default 1) sets the number of light bounces. `rt_bounces`, which did nothing, is gone.
+- 640 MB of video memory are reserved when ray tracing is first used, not whenever the graphics card supports it.
+- Ray tracing no longer requires two Vulkan extensions that it does not use.
+
 ## 2026-12-23: co-op shortcuts
 
 - `stage.ps1` also writes `coop_host.bat` and `coop_join.bat`. A separate run folder for co-op is no longer needed.

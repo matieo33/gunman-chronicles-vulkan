@@ -26,6 +26,8 @@
 
 - A full playthrough. Known play tests cover a handful of maps.
 - Vulkan ray tracing after the ring allocator fix in patch 05.
+- Vulkan ray tracing after patch 24: a long session (switching it on and off and one map change passed a 7 second scripted run), `rt_gi_bounces`
+  above 1, graphics cards without `VK_KHR_ray_tracing_pipeline`, and the Vulkan validation layers.
 - The ported Vulkan effects in play: dynamic lights, smoke, motion blur, depth of field, sky effects and sky fog.
 - Underwater fog with a player who is actually swimming. It was compared by forcing the water level in a test build.
 - A play test with OpenGL: combat, save and load, level changes, resolution change, frame rate.
