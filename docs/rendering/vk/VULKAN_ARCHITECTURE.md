@@ -38,8 +38,8 @@ Order matters: each step uses the ones before it.
 | FrameRendered -> RenderingEnqueued | 2D overlay |
 | RenderingEnqueued -> Submitted | Submit to the queue and present |
 
-Two frames can be in flight. The constant is defined separately in `vk_render.c` (`MAX_CONCURRENT_FRAMES`) and `vk_rtx.c`
-(`MAX_FRAMES_IN_FLIGHT`); change them together.
+Two frames can be in flight. The number is defined three times: `MAX_CONCURRENT_FRAMES` in `vk_framectl.h` and in `vk_render.c`, and
+`MAX_FRAMES_IN_FLIGHT` in `vk_rtx.c`. Change them together.
 
 There are three render pass variants: clear and draw; keep the previous image (`raster_keep`, patch 05, loading screens); and draw 2D
 after ray tracing wrote the image.
@@ -55,4 +55,4 @@ after ray tracing wrote the image.
 | `MAX_UNIFORM_SLOTS` | 4097 | `vk_render.c` |
 | Static / dynamic vertices | 131,072 / 262,144 | `vk_geometry.c` |
 | Device memory slots | 128 | `vulkan/VDevmem.c` |
-| Staging ring | 1 GB (patch 06; upstream 512 MB) | `vulkan/VStaging.c` |
+| Staging ring | 1 GB (patch 05; upstream 512 MB) | `vulkan/VStaging.c` |

@@ -6,6 +6,7 @@
 |---|---|
 | `run\logs\engine.log` | Filtered by `-quietlog`: known chatter hidden, other lines at most 3 times. Crash reports are never filtered |
 | `run\logs\engine_verbose.log` | Everything |
+| `run\logs\server.log` | The dedicated co-op server |
 | `build\logs\build_*.log` | Build output |
 
 Compiler messages appear in the language of the Visual Studio installation. Search for the code (`C2065`, `LNK2019`).

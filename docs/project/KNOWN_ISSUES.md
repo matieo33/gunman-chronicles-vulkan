@@ -29,7 +29,6 @@
 - The ported Vulkan effects in play: dynamic lights, smoke, motion blur, depth of field, sky effects and sky fog.
 - Underwater fog with a player who is actually swimming. It was compared by forcing the water level in a test build.
 - A play test with OpenGL: combat, save and load, level changes, resolution change, frame rate.
-- The round 9-12 fixes were built; no result of a play test is recorded.
 - The pushable block fix in play, and the scientist crash fix (the crash was not reproduced after the change).
 - Raster frame rate in play. [Ray tracing frame rate](../rendering/vk/OVERVIEW.md#frame-rate) was measured standing still only.
 - Multiplayer between two PCs or in a long session, and more than two players. Two scripted clients on one PC were used, partly through a relay

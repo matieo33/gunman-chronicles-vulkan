@@ -26,9 +26,9 @@ patched, and the game's own DLLs built from decompiled source. Windows x64, C/C+
 - Read engine code in `external/xash3d-fwgs`, not in the patches: some are thousands of lines. The
   [patch list](docs/architecture/ENGINE_INTEGRATION.md#engine-changes) says what each one does.
 - Search tools skip folders that Git ignores. For `external/`, `reference/` and `gamedata/`, name the folder in the search.
-- `src/game/dlls` contains 40 files that are **not compiled** (Half-Life leftovers). Check its `CMakeLists.txt` before editing a file.
+- `src/game/dlls` contains 39 files that are **not compiled** (Half-Life leftovers). Check its `CMakeLists.txt` before editing a file.
 - `reference/sdk-decomps-gunman-chronicles` has the same file names as `src/game`. Never edit or quote it as the current code.
-- Skip `docs/archive` unless you need history, and `docs/research` unless the task is co-op or textures.
+- Skip `docs/research` unless the task is textures. Removed documents are in Git history.
 
 ## Hard rules
 

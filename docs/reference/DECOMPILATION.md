@@ -24,7 +24,8 @@ To see what changed in a file since the import:
 git diff 180b663 -- src/game/dlls/player.cpp
 ```
 
-To bring in a newer decompilation, convert it with `docs/archive/legacy-scripts/patch_decomp.py` and merge by hand, with `180b663` as the base
+To bring in a newer decompilation, convert it with `patch_decomp.py` (`docs/archive/legacy-scripts/` in Git history, commit `291ed8c`) and merge by
+hand, with `180b663` as the base
 ([decision 0001](../decisions/0001-project-structure.md)).
 
 ## Rebuilding the original 32-bit DLLs

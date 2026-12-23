@@ -16,4 +16,4 @@ the depth image, views and framebuffers and builds new ones.
 Patch 05 adds a second framebuffer path with `loadOp = LOAD`. While connecting or loading it is used for swapchain images that already
 hold a rendered game frame, so the last frame stays visible behind the loading text.
 
-To add other present modes: query the surface's present modes and choose in `VSwapchain.c:109`; the alternatives are there as comments.
+The present mode is chosen in `choosePresentMode`.

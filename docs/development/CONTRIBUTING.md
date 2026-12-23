@@ -20,8 +20,8 @@ A decision that is hard to reverse or that others will question gets a [decision
 | `feature/...`, `fix/...` | One piece of work, branched from `remake` and merged back when it builds and is play tested |
 | `vulkan` | Release branch for the base game. It deliberately removes the Remake's features, so **never merge it with `remake`** in either direction; cherry-pick single fixes |
 
-On 2026-12-22 `feature/unified-renderers` holds all current development and is strictly ahead of `remake`, so it can be merged by fast-forward.
-Until that happens, branch from it instead of from `remake`.
+On 2026-12-23 `feature/coop` holds all current development. It contains `feature/unified-renderers`, which contains `remake`, so both can be
+brought up to date by fast-forward. Until that happens, branch from `feature/coop`.
 
 Tags: `v0.1.0` is the first release, on `vulkan`. `baseline-original-layout` is the project before the restructuring of 2026-12-21.
 

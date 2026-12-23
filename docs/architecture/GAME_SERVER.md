@@ -1,6 +1,6 @@
 # Game server (`gunman.dll`)
 
-Source: `src/game/dlls`, 125 files listed in `src/game/dlls/CMakeLists.txt`. The structure is the Half-Life SDK's.
+Source: `src/game/dlls`, 126 files listed in `src/game/dlls/CMakeLists.txt`. The structure is the Half-Life SDK's.
 
 | Area | Files |
 |---|---|
@@ -67,7 +67,7 @@ from the console while playing:
 
 ## Things to know
 
-- **40 files in this folder are not compiled**, mostly Half-Life monsters and weapons (`hgrunt.cpp`, `barney.cpp`, `gauss.cpp`,
+- **39 files in this folder are not compiled**, mostly Half-Life monsters and weapons (`hgrunt.cpp`, `barney.cpp`, `gauss.cpp`,
   `rpg.cpp` ...). The retail DLL does not contain them either. Check `CMakeLists.txt` before editing a file.
 - `placeholder_object1.cpp`, `placeholder_object2.cpp` and `gunman_pending.cpp` are part of the decompilation's effort to match the
   layout of the retail DLL.

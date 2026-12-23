@@ -24,7 +24,7 @@ at commit `c3c8dad5` on 2026-12-21.
 | Post-processing, world lighting, per-pixel lights | Implemented | Ported from OpenGL, raster mode only. See below |
 | Water ripples (`r_ripple`), underwater fog (`gl_fog`), water seen from below | Implemented | Ported from OpenGL. Water from below only when ray tracing is unavailable or disabled |
 
-47 places call `PRINT_NOT_IMPLEMENTED`, 38 of them in `vk_rmain.c`.
+Most of what is missing calls `PRINT_NOT_IMPLEMENTED`, mainly in `vk_rmain.c`.
 
 ## Ray tracing
 

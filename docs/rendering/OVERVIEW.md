@@ -46,7 +46,7 @@ Rules:
 A new patch for a renderer:
 
 ```powershell
-python -I scripts\patches.py refresh external\xash3d-fwgs --new patches\renderer\gl\09_short_name.patch
+python -I scripts\patches.py refresh external\xash3d-fwgs --new patches\renderer\gl\19_short_name.patch
 ```
 
 `refresh` already puts edits to an owned file back into its patch. `--new` collects every unowned file into one patch, so create

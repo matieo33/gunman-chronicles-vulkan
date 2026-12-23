@@ -13,7 +13,7 @@ Double-click in the project folder:
 | `RUN_ME_rebuild_engine.bat` | Engine, both renderers, menu + stage |
 | `RUN_ME_rebuild_game.bat` | Game DLLs + stage |
 
-Then start `run\play_vulkan_raster.bat` or `run\play_opengl.bat`.
+Then start `run\play_vulkan_raster.bat` or `run\play_opengl.bat`. `run\play_server.bat` is the [co-op server](../architecture/GAME_SERVER.md#co-op).
 
 > Staging a changed `gunman.dll` makes existing saves unusable. Copy `run\rewolf\save` first, or build without staging.
 
@@ -63,9 +63,6 @@ Copy `scripts\config.local.example.ps1` to `scripts\config.local.ps1` (ignored b
 
 ### Game folder
 
-**Soundtrack.** The music was audio tracks on the game CD. Put your rips in the game folder as `rewolf\media\Track 2.mp3` to
-`Track 12.mp3`; staging then writes the playlist and uses track 12 as the menu music.
-
 The game folder is the one that contains `rewolf\liblist.gam`. `run\` is not one: it holds only the build, saves and settings. `stage.ps1` takes the first of these:
 
 1. `-GameDir`.
@@ -75,6 +72,11 @@ The game folder is the one that contains `rewolf\liblist.gam`. `run\` is not one
 
 With the game in `gamedata\`, the launchers use a relative path and keep working when the project folder is moved or renamed. With a game
 folder elsewhere they keep its full path, so stage again after moving the game.
+
+### Soundtrack
+
+The music was audio tracks on the game CD. Put your rips in the game folder as `rewolf\media\Track 2.mp3` to `Track 12.mp3`; staging then
+writes the playlist and uses track 12 as the menu music.
 
 ### Files the retail game does not have
 

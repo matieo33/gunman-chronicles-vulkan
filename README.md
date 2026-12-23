@@ -13,7 +13,7 @@ effects, optional ray tracing, the CD soundtrack, tank spawning and modern key b
 | Vulkan, raster mode | Playable. The recommended way to play |
 | OpenGL with the Remake's effects | Runs; not play tested |
 | Vulkan ray tracing | Experimental, off by default |
-| Co-op campaign | [Whole route loads and saves](docs/architecture/GAME_SERVER.md#co-op) with two scripted players on one PC; not yet played through by people |
+| Co-op campaign, up to four players | Every level change and checkpoint works with two scripted players on one PC; not yet played through by people |
 | Linux | Never tested |
 
 No full playthrough has been done. More: [overview](docs/project/OVERVIEW.md), [known issues](docs/project/KNOWN_ISSUES.md),
@@ -31,6 +31,9 @@ After changing code, run `RUN_ME_rebuild_all.bat`, `_engine.bat` or `_game.bat`.
 
 Several features read files that neither this repository nor the retail game has, such as `subtitles.txt` and the tank models. Without them
 those features are missing ([list](docs/development/BUILDING.md#files-the-retail-game-does-not-have)).
+
+**Co-op**: in the game, Multiplayer > Co-op campaign; `run\play_server.bat` starts a dedicated server. Everyone needs the same build, and over the
+internet the host opens UDP port 27015. More: [co-op](docs/architecture/GAME_SERVER.md#co-op).
 
 Details: [setup](docs/development/WINDOWS_SETUP.md), [building](docs/development/BUILDING.md), [testing](docs/development/TESTING.md).
 
@@ -64,7 +67,8 @@ More: [architecture](docs/architecture/OVERVIEW.md), [the two renderers](docs/re
 | Branch | What it is |
 |---|---|
 | [`remake`](https://github.com/matieo33/gunman-chronicles-vulkan/tree/remake) | Default branch: the Remake described here |
-| [`feature/unified-renderers`](https://github.com/matieo33/gunman-chronicles-vulkan/tree/feature/unified-renderers) | Current development, ahead of `remake`: adds the OpenGL renderer and everything since |
+| [`feature/unified-renderers`](https://github.com/matieo33/gunman-chronicles-vulkan/tree/feature/unified-renderers) | Ahead of `remake`: adds the OpenGL renderer and the work after it |
+| `feature/coop` | Ahead of both: the co-op campaign |
 | [`vulkan`](https://github.com/matieo33/gunman-chronicles-vulkan/tree/vulkan) | The base game for a plain install: Vulkan only, stock menu, cheats locked. [Releases](https://github.com/matieo33/gunman-chronicles-vulkan/releases) are made from it |
 
 Workflow: [contributing](docs/development/CONTRIBUTING.md). AI agents: [AGENTS.md](AGENTS.md).

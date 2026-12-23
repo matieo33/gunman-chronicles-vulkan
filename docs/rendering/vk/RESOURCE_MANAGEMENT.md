@@ -15,9 +15,9 @@
 Uploads are written to the ring and copied by the GPU. Space is freed when the frame that used it has finished, using the ring
 position stored as the frame's tag.
 
-If the ring is full, the log says who asked for how much (`staging exhausted: user=...`, patch 06) and the renderer asserts.
+If the ring is full, the log says who asked for how much (`staging exhausted: user=...`, patch 05) and the renderer asserts.
 
-**The bug behind patch 06's ring fix:** loading a map leaves two frames in flight with the same tag. The first free empties and resets
+**The bug behind the ring fix in patch 05:** loading a map leaves two frames in flight with the same tag. The first free empties and resets
 the ring. The second one then moved `tail` beyond the live data, so the ring believed almost everything was in use, at any size. A free
 with a tag newer than `head` is now ignored while the ring has not wrapped. If you see "exhausted" with little actually allocated,
 suspect the tags, not the size.

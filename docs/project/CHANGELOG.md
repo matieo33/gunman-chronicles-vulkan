@@ -1,7 +1,12 @@
 # Changelog
 
-Work before 2026-12-21 (Git history starts that day) is summarised from the archived
-[PLAN.md](../archive/PLAN.md), which has the full reasoning for each fix.
+Work before 2026-12-21 (Git history starts that day) is summarised at the end. The full
+reasoning for each of those fixes is in `docs/archive/PLAN.md` in Git history (commit `291ed8c`).
+
+## 2026-12-23: documentation review
+
+- Removed the superseded `docs/archive` and the co-op feasibility study, and cut the texture research down to its results and how to repeat them.
+- Corrected outdated branches, patch numbers, counts and paths.
 
 ## 2026-12-22: co-op campaign, whole route
 

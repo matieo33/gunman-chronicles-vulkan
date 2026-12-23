@@ -14,7 +14,7 @@ seconds, then logs an error and keeps waiting), then frees the staging memory of
 | `sem_done2` (per frame) | This frame's submit | The next frame's submit |
 
 `sem_done2` makes consecutive frames run strictly one after another on the GPU, because they share resources such as the depth image and
-acceleration structures. A comment in `vk_framectl.c:471` plans to replace it with barriers.
+acceleration structures. A comment in `vk_framectl.c:492` plans to replace it with barriers.
 
 ## Within a frame
 

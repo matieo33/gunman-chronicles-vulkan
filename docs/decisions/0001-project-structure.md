@@ -25,6 +25,6 @@ build. Nobody could edit the compiled code directly, see a diff, or build on ano
 
 - Game code is edited like any other code.
 - Later improvements to the external decompilation have to be merged by hand. The unmodified import commit is the merge base, and
-  `docs/archive/legacy-scripts/patch_decomp.py` can still convert a new version.
+  `patch_decomp.py`, kept in Git history under `docs/archive/legacy-scripts/`, can still convert a new version.
 - The repository contains source whose rights belong to others. Publishing it was a separate decision by the project owner on 2026-12-21; see
   [licences](../project/DEPENDENCIES.md).

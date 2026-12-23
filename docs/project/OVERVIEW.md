@@ -1,6 +1,6 @@
 # Project overview
 
-Gunman Chronicles (2000) is a single-player game on Valve's GoldSrc engine. This project runs it on a 64-bit
+Gunman Chronicles (2000) is a game with a single-player campaign and deathmatch on Valve's GoldSrc engine. This project runs it on a 64-bit
 [Xash3D FWGS](https://github.com/FWGS/xash3d-fwgs) engine, with an OpenGL renderer (`ref_gl`) or the experimental
 Vulkan renderer (`ref_vk`). See [rendering](../rendering/OVERVIEW.md).
 
@@ -11,7 +11,7 @@ A 64-bit engine cannot load the original 32-bit game libraries, so there are two
 
 You need your own copy of the game. It is only read; saves and settings go to `run/rewolf`.
 
-## Status (2026-12-22)
+## Status (2026-12-23)
 
 | Goal | State |
 |---|---|
@@ -22,6 +22,7 @@ You need your own copy of the game. It is only read; saves and settings go to `r
 | OpenGL renderer with the Remake's effects | Built; first map and menu pages checked. Not play tested |
 | Vulkan hardware ray tracing | Experimental, off by default, lit differently from the classic game |
 | Post-processing effects on Vulkan | Ported from OpenGL; not play tested |
+| Co-op campaign for up to four players | Built; the whole route tested with two scripted players, not played by people |
 | Behaviour comparison with the 32-bit game | Not started |
 
 "Done" means built and run on the development PC (Windows 10, AMD RX 6650 XT). Linux has never been built.

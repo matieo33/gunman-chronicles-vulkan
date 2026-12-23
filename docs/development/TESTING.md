@@ -26,6 +26,7 @@ There are **no automated gameplay or rendering tests**. A passing run does not m
 | `src/game/dlls` | `test.ps1`; new game, save, load, die, change level. Old saves will not load |
 | `src/game/cl_dll` | `test.ps1`; HUD, resolution change, weapon switching |
 | `src/game/pm_shared` or a weapon file | Both rows above: this code is in both DLLs |
+| Co-op rules, level changes, `patches/engine/17` | Two clients on one PC: join, die, respawn, change level, `coop_continue`; then single-player save and load |
 | Headers in `src/game/{engine,common,pm_shared}` | The ABI check must pass; rebuild both DLLs |
 | `ref/gl` | `test.ps1`; one indoor and one outdoor map; also with `r_post 0` |
 | `ref/vk` | `test.ps1`; one indoor and one outdoor map in raster mode; also `-vkvalidate` |
@@ -42,7 +43,7 @@ Set-Content D:\Temp\gunman-smoke\rewolf\vk.cfg 'rt_force_disable "1"'
 ```
 
 Then, in that folder:
-`xash3d.exe -rodir "C:\MagiPacks\Gunman Chronicles" -game rewolf -ref vk -windowed -width 640 -height 480 -dev 2 -log -quietlog +map city1a`.
+`xash3d.exe -rodir "<your game folder>" -game rewolf -ref vk -windowed -width 640 -height 480 -dev 2 -log -quietlog +map city1a`.
 For OpenGL use `-ref gl`; `vk.cfg` does not matter. The log must reach `Game started` and contain only messages listed in [known issues](../project/KNOWN_ISSUES.md#not-bugs).
 
 ## Manual play test
@@ -59,7 +60,7 @@ Do it once with `run\play_vulkan_raster.bat` and once with `run\play_opengl.bat`
 
 ## Engine unit tests
 
-Upstream has tests for the renderer's allocator and hash map. The allocator is changed by patch 06, so run them after touching `ref/vk/std`.
+Upstream has tests for the renderer's allocator and hash map. The allocator is changed by patch 05, so run them after touching `ref/vk/std`.
 **Use a copy of the engine folder**, because this reconfigures its build. In an x64 prompt:
 
 ```powershell
