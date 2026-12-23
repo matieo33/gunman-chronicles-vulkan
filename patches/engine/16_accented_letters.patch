@@ -1,5 +1,14 @@
 --- a/engine/client/client.h
 +++ b/engine/client/client.h
+@@ -89,7 +89,7 @@
+ 	float		total;
+ } pred_viewangle_t;
+ 
+-#define ANGLE_BACKUP	16
++#define ANGLE_BACKUP	32
+ #define ANGLE_MASK		(ANGLE_BACKUP - 1)
+ 
+ #define CL_UPDATE_MASK	(CL_UPDATE_BACKUP - 1)
 @@ -1061,6 +1061,7 @@
  void CL_MoveSpectatorCamera( void );
  void CL_SetLastUpdate( void );

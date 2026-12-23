@@ -201,7 +201,23 @@
  }
 --- a/engine/client/cl_main.c
 +++ b/engine/client/cl_main.c
-@@ -3921,6 +3921,7 @@
+@@ -610,8 +610,13 @@
+ 	pred_viewangle_t	*prev = NULL, *next = NULL;
+ 	float		addangletotal = 0.0f;
+ 	float		amove, frac = 0.0f;
+-
+-	CL_FindInterpolatedAddAngle( cl.time, &frac, &prev, &next );
++	double		t = cl.time;
++
++	// in multiplayer the mover is drawn in the past, see CL_InterpolateModel. Turn the view with what is drawn
++	if( cl.maxclients > 1 && cl_bmodelinterp.value )
++		t -= cl_interp.value;
++
++	CL_FindInterpolatedAddAngle( t, &frac, &prev, &next );
+ 
+ 	if( prev && next )
+ 		addangletotal = prev->total + frac * ( next->total - prev->total );
+@@ -3921,6 +3926,7 @@
  CL_InitLocal
  =================
  */
@@ -209,7 +225,7 @@
  static void CL_InitLocal( void )
  {
  	cls.state = ca_disconnected;
-@@ -4228,6 +4229,7 @@
+@@ -4228,6 +4234,7 @@
  		return; // nothing running on the client
  
  	CL_InitLocal();

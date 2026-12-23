@@ -3,6 +3,10 @@
 Work before 2026-12-21 (Git history starts that day) is summarised at the end. The full
 reasoning for each of those fixes is in `docs/archive/PLAN.md` in Git history (commit `291ed8c`).
 
+## 2026-12-23: co-op, turning trains
+
+- On a train that turns, the view of a player in multiplayer turns smoothly with it. Before, it jumped by up to 3.4 degrees with every server update.
+
 ## 2026-12-23: co-op, admin keys and bans
 
 - Admin rights use a key pair. The secret never leaves the player's computer and is encrypted for the Windows account. Levels granted before have to be

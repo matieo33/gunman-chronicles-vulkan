@@ -1,0 +1,19 @@
+--- a/engine/client/parse/cl_parse.c
++++ b/engine/client/parse/cl_parse.c
+@@ -1281,6 +1281,16 @@
+ static void CL_ParseAddAngle( sizebuf_t *msg )
+ {
+ 	float delta_yaw = MSG_ReadBitAngle( msg, 16 );
++	pred_viewangle_t *last = &cl.predicted_angle[cl.angle_position];
++
++	// the turn begins at the previous snapshot, not at the end of the turn before it
++	if( last->starttime < cl.mtime[1] )
++	{
++		cl.angle_position = (cl.angle_position + 1) & ANGLE_MASK;
++		cl.predicted_angle[cl.angle_position].starttime = cl.mtime[1];
++		cl.predicted_angle[cl.angle_position].total = cl.addangletotal;
++	}
++
+ #if 0
+ 	cl.viewangles[YAW] += delta_yaw;
+ 	return;
