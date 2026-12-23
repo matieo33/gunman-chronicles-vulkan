@@ -22,6 +22,7 @@ The game has two renderers. Each is a separate DLL that the engine loads at star
 | Water ripples, underwater fog | Yes | Yes |
 | Video menu | "Graphics effects" and "Experimental" | "Graphics effects" and "Ray tracing" |
 | VSync | `gl_vsync`; switched on once at first start | `gl_vsync` |
+| Frame rate limit | `fps_max`, with VSync on or off | The same |
 
 Game logic, saves, HUD code, subtitles and the console are the same under both.
 

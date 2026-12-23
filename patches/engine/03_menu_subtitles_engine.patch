@@ -7171,7 +7171,41 @@
  			break;
 --- a/engine/platform/sdl2/vid_sdl2.c
 +++ b/engine/platform/sdl2/vid_sdl2.c
-@@ -1043,7 +1043,19 @@
+@@ -355,6 +355,33 @@
+ 	}
+ 
+ 	return func;
++}
++
++/*
++===============
++Platform_GetRefreshRate
++
++of the monitor the window is on, 0 if unknown. Asks SDL once a second, because this is called many times per frame
++===============
++*/
++int Platform_GetRefreshRate( void )
++{
++	static int rate;
++	static double next_check;
++	const double now = Platform_DoubleTime();
++
++	if( now >= next_check )
++	{
++		SDL_DisplayMode mode;
++		const int display_index = host.hWnd ? SDL_GetWindowDisplayIndex( host.hWnd ) : -1;
++
++		next_check = now + 1.0;
++		rate = 0;
++		if( display_index >= 0 && SDL_GetCurrentDisplayMode( display_index, &mode ) == 0 )
++			rate = mode.refresh_rate;
++	}
++
++	return rate;
+ }
+ 
+ /*
+@@ -1043,7 +1070,19 @@
  	if( !host.hWnd )
  		err = VID_CreateWindow( width, height, window_mode );
  	else

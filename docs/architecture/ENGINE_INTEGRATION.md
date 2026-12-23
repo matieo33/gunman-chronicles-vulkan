@@ -41,6 +41,7 @@ file (`dlls/hl.def`). Shared struct layouts are checked by `scripts/check_abi.py
 | `engine/21_join_dialogue` | Co-op: whoever joins hears the running dialogue from the right second (`SND_RESTORE_ELAPSED`), subtitles follow the sound, `coop_empty_pause` |
 | `engine/22_server_security` | `COM_SecureRandom` for seeds and challenges. The rest of the server protection is in `engine/01`, `03` and `17`, which own those files: `SV_Permission`, `SV_MayCheat`, `SV_IsFlooding`, `SV_CheckAutoCheats` |
 | `engine/23_turning_movers` | With `engine/03` and `16`: on a turning train or lift in multiplayer, the view turns with the train as it is drawn, not in steps with every server update |
+| `engine/26_fps_limit_vsync` | With `engine/03`: `fps_max` also applies while VSync is on. Near the refresh rate VSync sets the pace (`Host_MaxFPS`) |
 | `ui/10_mainui_renderer_restart` | Video modes offers to restart when the renderer changes (command `vid_restart_renderer` in `engine/03`) |
 | `ui/12_mainui_no_update` | No "Update" button in the Configuration menu |
 | `ui/13_mainui_4k_font` | Font texture page grows to fit large fonts; 4K crashed without it |

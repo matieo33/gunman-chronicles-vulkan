@@ -31,6 +31,7 @@
 - Vulkan ray tracing after patch 25: play. It was tested with scripted runs of under half a minute, standing still and turning. Not tested: trails behind
   moving characters, doors and the weapon in hand, flickering lights, frame rate without a cap, Balanced and Quality at full 1920x1080, and the
   amount of extra video memory (calculated as about 430 MB at 1920x1080).
+- `fps_max` with VSync on: measured at 20 to 30 only. Not tested: values near the refresh rate of the monitor, where VSync sets the pace.
 - The ported Vulkan effects in play: dynamic lights, smoke, motion blur, depth of field, sky effects and sky fog.
 - Underwater fog with a player who is actually swimming. It was compared by forcing the water level in a test build.
 - A play test with OpenGL: combat, save and load, level changes, resolution change, frame rate.
