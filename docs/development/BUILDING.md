@@ -80,7 +80,8 @@ writes the playlist and uses track 12 as the menu music.
 
 ### Files the retail game does not have
 
-Menu labels come from `src/compat/menu_strings_english.txt`, which staging copies. Subtitles (`subtitles.txt`), the 1920 wide HUD text
+Menu labels come from `src/compat/menu_strings_english.txt`, which staging copies. Staging also adds the cameras in
+`src/compat/menu_bgcam.txt` to the menu backgrounds of the game folder, or to those the player has saved with `bgcam_save`. Subtitles (`subtitles.txt`), the 1920 wide HUD text
 scheme and fonts, the menu background camera (`scripts/menu_bgcam.txt`), tank models and `controls_modern.cfg` come from the 32-bit
 Remake and are not in this repository. Put them in the game folder's `rewolf` (for example `gamedata\rewolf`) to have them.
 

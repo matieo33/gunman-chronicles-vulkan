@@ -63,6 +63,20 @@ Copy-Item "$BuildDir\x64\bin\Release\client.dll" "$rw\cl_dlls\client_amd64.dll" 
 New-Item -ItemType Directory -Force "$rw\resource" | Out-Null
 Copy-Item "$Root\src\compat\menu_strings_english.txt" "$rw\resource\rewolf_english.txt" -Force
 
+# Maps and cameras behind the main menu. Adds the project's own to what the game folder or the player (bgcam_save) already has.
+$cams = @(Get-Content "$Root\src\compat\menu_bgcam.txt" | Where-Object { $_.Trim() })
+$lists = [ordered]@{ "menu_bgcam.txt" = $cams; "chapterbackgrounds.txt" = @($cams | ForEach-Object { ($_ -split '\s+')[0] } | Select-Object -Unique) }
+foreach ($name in $lists.Keys) {
+  $own = "$rw\scripts\$name"
+  $from = if (Test-Path -LiteralPath $own) { $own } else { "$GameDir\rewolf\scripts\$name" }
+  $have = @(if (Test-Path -LiteralPath $from) { Get-Content -LiteralPath $from | Where-Object { $_.Trim() } })
+  $add = @($lists[$name] | Where-Object { $have -notcontains $_ })
+  if ($add) {
+    New-Item -ItemType Directory -Force "$rw\scripts" | Out-Null
+    Set-Content -LiteralPath $own ($have + $add) -Encoding ASCII
+  }
+}
+
 # The intro videos, played by the engine through FFmpeg. The retail list names a valve.avi that Gunman does not ship.
 $media = Join-Path "$GameDir\rewolf" "media"
 $intro = @("sierra.avi", "rewolf.bik" | Where-Object { Test-Path -LiteralPath (Join-Path $media $_) } | ForEach-Object { "media/$_" })
