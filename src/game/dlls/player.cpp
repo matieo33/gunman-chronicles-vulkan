@@ -3910,6 +3910,7 @@ void CBasePlayer::CheatImpulseCommands( int iImpulse )
 		if ( !g_pGameRules->IsMultiplayer() )
 		{
 			gEvilImpulse101 = TRUE;
+			g_fCoopGift = TRUE;
 			GiveNamedItem( "weapon_fists" );
 			GiveNamedItem( "cust_1fistsKnife" );
 			GiveNamedItem( "weapon_shotgun" );
@@ -3922,6 +3923,7 @@ void CBasePlayer::CheatImpulseCommands( int iImpulse )
 			GiveNamedItem( "weapon_dml" );
 			GiveNamedItem( "weapon_dmlGrenade" );
 			GiveNamedItem( "weapon_aicore" );
+			g_fCoopGift = FALSE;
 			gEvilImpulse101 = FALSE;
 		}
 		break;

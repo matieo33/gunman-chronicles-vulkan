@@ -3,6 +3,14 @@
 Work before 2026-12-21 (Git history starts that day) is summarised at the end. The full
 reasoning for each of those fixes is in `docs/archive/PLAN.md` in Git history (commit `291ed8c`).
 
+## 2026-12-23: co-op, admin keys and bans
+
+- Admin rights use a key pair. The secret never leaves the player's computer and is encrypted for the Windows account. Levels granted before have to be
+  granted again.
+- `admin banid`, `bans` and `unbanid`: bans by hardware ID, kept over a restart. Mutes go by the ID too.
+- Weapons from an admin or a cheat are no longer handed to players who join later.
+- Existing saves and co-op checkpoints do not load with the new `gunman.dll`.
+
 ## 2026-12-23: co-op, server authority and synchronisation
 
 Guide: [running a co-op server](../development/SERVER_ADMINISTRATION.md).

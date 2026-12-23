@@ -80,7 +80,11 @@ called when a player connects to a server
 */
 BOOL ClientConnect( edict_t *pEntity, const char *pszName, const char *pszAddress, char szRejectReason[ 128 ]  )
 {	
-	AdminClientConnect( pEntity, pszAddress );
+	if ( !AdminClientConnect( pEntity, pszAddress ) )
+	{
+		strcpy( szRejectReason, "You are banned from this server" );
+		return FALSE;
+	}
 	return g_pGameRules->ClientConnected( pEntity, pszName, pszAddress, szRejectReason );
 
 // a client connecting during an intermission can cause problems
@@ -369,7 +373,9 @@ void ClientCommand( edict_t *pEntity )
 		if ( PlayerMayCheat( GetClassPtr((CBasePlayer *)pev) ) )
 		{
 			int iszItem = ALLOC_STRING( CMD_ARGV(1) );	// Make a copy of the classname
+			g_fCoopGift = TRUE;
 			GetClassPtr((CBasePlayer *)pev)->GiveNamedItem( STRING(iszItem) );
+			g_fCoopGift = FALSE;
 		}
 	}
 

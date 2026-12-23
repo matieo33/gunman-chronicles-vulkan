@@ -17,7 +17,7 @@ enum
 void AdminInit( void );								// GameDLLInit
 void AdminServerActivate( BOOL fActive );
 void AdminFrame( void );
-void AdminClientConnect( edict_t *pEntity, const char *pszAddress );
+BOOL AdminClientConnect( edict_t *pEntity, const char *pszAddress );	// FALSE: banned
 void AdminClientSpawned( edict_t *pEntity );		// has an entity
 void AdminClientReady( CBasePlayer *pPlayer );		// can receive user messages
 void AdminClientGone( edict_t *pEntity );

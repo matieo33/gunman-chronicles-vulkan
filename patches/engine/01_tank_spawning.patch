@@ -214,7 +214,17 @@
  
  		cl->pViewEntity = NULL; // reset pViewEntity
  	}
-@@ -1746,7 +1859,7 @@
+@@ -1676,6 +1789,9 @@
+ 	Q_strncpy( szAddress, NET_AdrToString( cl->netchan.remote_address ), sizeof( szAddress ) );
+ 	Q_strncpy( szRejectReason, "Connection rejected by game\n", sizeof( szRejectReason ) );
+ 
++	// the hardware ID, for bans in the game dll. It goes back only to its owner. hashedcdkey lacks the last digit
++	Info_SetValueForKey( cl->physinfo, "uid", NET_IsLocalAddress( cl->netchan.remote_address ) ? "" : Info_ValueForKey( cl->useragent, "uuid" ), MAX_INFO_STRING );
++
+ 	// Allow the game dll to reject this client.
+ 	if( !svgame.dllFuncs.pfnClientConnect( cl->edict, szName, szAddress, szRejectReason ))
+ 	{
+@@ -1746,7 +1862,7 @@
  	if( UI_CreditsActive( ))
  		return true;
  
@@ -223,7 +233,7 @@
  	{
  		SV_ClientPrintf( cl, "Pause not allowed.\n" );
  		return true;
-@@ -1989,7 +2102,7 @@
+@@ -1989,7 +2105,7 @@
  {
  	edict_t	*pEntity = cl->edict;
  
@@ -232,7 +242,7 @@
  		return true;
  
  	if( pEntity->v.movetype != MOVETYPE_NOCLIP )
-@@ -2015,7 +2128,7 @@
+@@ -2015,7 +2131,7 @@
  {
  	edict_t	*pEntity = cl->edict;
  
@@ -241,7 +251,7 @@
  		return true;
  
  	pEntity->v.flags = pEntity->v.flags ^ FL_GODMODE;
-@@ -2036,7 +2149,7 @@
+@@ -2036,7 +2152,7 @@
  {
  	edict_t	*pEntity = cl->edict;
  
@@ -250,7 +260,7 @@
  		return true;
  
  	pEntity->v.flags = pEntity->v.flags ^ FL_NOTARGET;
-@@ -2223,6 +2336,8 @@
+@@ -2223,6 +2339,8 @@
  	}
  
  	SV_PutClientInServer( cl );
@@ -259,7 +269,7 @@
  
  	cl->state = cs_spawning;
  
-@@ -2251,6 +2366,9 @@
+@@ -2251,6 +2369,9 @@
  	cl->state = cs_spawned;
  	cl->connecttime = host.realtime;
  	SetBits( cl->flags, FCL_HOLD_FIRST_DATAGRAM );
@@ -269,7 +279,7 @@
  
  	return true;
  }
-@@ -3159,6 +3277,60 @@
+@@ -3159,6 +3280,60 @@
  { "ent_list", SV_EntList_f },
  };
  
@@ -330,7 +340,7 @@
  /*
  ==================
  SV_ExecuteUserCommand
-@@ -3169,6 +3341,9 @@
+@@ -3169,6 +3344,9 @@
  	int i;
  
  	Cmd_TokenizeString( s );
@@ -340,7 +350,7 @@
  
  	for( i = 0; i < ARRAYSIZE( ucmds ); i++ )
  	{
-@@ -3187,7 +3362,7 @@
+@@ -3187,7 +3365,7 @@
  	{
  		qboolean fullupdate;
  

@@ -135,6 +135,7 @@ set_target_properties(gunman_server PROPERTIES OUTPUT_NAME gunman PREFIX "")
 target_compile_definitions(gunman_server PRIVATE VALVE_DLL)
 # rand_s, for the admin keys. A header that is always included reads stdlib.h first, so not in the file itself
 set_source_files_properties(server_admin.cpp PROPERTIES COMPILE_DEFINITIONS _CRT_RAND_S)
-target_link_libraries(gunman_server PRIVATE gunman_common)
+# bcrypt: signatures of admin keys. crypt32 is for the client's half of signature.h
+target_link_libraries(gunman_server PRIVATE gunman_common bcrypt crypt32)
 # hl.def exports GiveFnptrsToDll. Its LIBRARY line says "hl", hence the harmless linker warning LNK4070.
 target_link_options(gunman_server PRIVATE "/DEF:${CMAKE_CURRENT_SOURCE_DIR}/hl.def")

@@ -33,10 +33,13 @@ Dedicated server, all settings, admin commands and security: [running a co-op se
   slot**: a level change reconnects every client and gives them a new user id. A new weapon setting must be added to `ExchangeSettings`.
 - Weapons of a new player: `GiveStartWeapons`. The kinds a living teammate carries, else the table by map prefix. A new weapon, or a map that gives
   one out earlier, must be entered there.
+- Gifts of an admin and items from cheats carry `SF_COOP_GIFT`, also in loadouts and checkpoints, and new players do not get them. Code that gives such an
+  item sets `g_fCoopGift` around `GiveNamedItem`. Touching the same item in the map makes it an ordinary one.
 - Friendly characters: `CoopIsProtected`, asked in every `TakeDamage` of a friendly class. `UTIL_ResponsiblePlayer` finds the player behind an
   explosion or a broken barrel. A new friendly class needs the same line.
 - Permissions: `server_admin.cpp`. Whatever changes the game for a player on request asks `PlayerPermission` or `PlayerMayCheat`, never `sv_cheats`
-  alone. The engine reads the physics info keys `perm` and `cheat`, which only the DLL can set. A new command goes into the table at the end of the
+  alone. The engine reads the physics info keys `perm` and `cheat`, which only the DLL can set, and writes `uid`, the hardware ID
+  for bans. Admin keys: `common/signature.h`, ECDSA P-256 and DPAPI from Windows. A new command goes into the table at the end of the
   file; the help comes from it.
 - Everything in a `ClientCommand` comes from the client: check ranges and ownership (`MayCustomize`), and limit what goes into a fixed buffer.
 - After a death, players respawn with what they carried when they died, and full health. After a mission failure everyone goes back to

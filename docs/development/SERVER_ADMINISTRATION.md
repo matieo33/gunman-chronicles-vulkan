@@ -36,7 +36,7 @@ In `coop.cfg` or the server console. `admin set <setting> <value>` changes one u
 |---|---|
 | player | `help`, `players`, `settings` |
 | moderator | `kick`, `mute`, `unmute`, `pause` |
-| admin | `ban`, `unban`, `map`, `restart`, `set` |
+| admin | `ban`, `unban`, `banid`, `bans`, `unbanid`, `map`, `restart`, `set` |
 | gamemaster | `give`, `strip`, `heal`, `god`, `noclip`, `notarget`, `goto`, `bring`, `teleport`, `where`, `spawn`, `remove` |
 | owner | `grant`, `revoke`, `admins`, `forget` |
 
@@ -53,16 +53,32 @@ usage and level, `admin help all` lists everything, `admin help <command>` expla
 | `admin revoke Anna` | Takes it away. `admin admins` and `admin forget <number>` do it for someone who is not there |
 | `admin kick Anna "reason"` | |
 | `admin ban Anna 60` | Bans the address for 60 minutes; 0 is for ever. Refused if another player shares the address |
+| `admin banid Anna 60` | Bans the computer instead, see [bans](#bans) |
 | `admin set coop_banned_weapons "weapon_dml"` | |
 | `admin give shotgun Anna` | `weapon_` can be left out |
 | `admin map rust1` | Starts a new campaign at that map |
 
 `pause` is the ordinary command, without `admin`.
 
-**How a level is kept.** `admin grant` makes a random key. The server stores it in `rewolf\admins.txt`, the player's game in
-`rewolf\admin_keys.txt`, next to the address of the server. When the player connects, the server asks a question that only the key answers. A
-name or a `coop_id` proves nothing. Keep both files private. The level belongs to that copy of the game: anyone who plays from the same folder has
-it, and it has to be granted again when the address or port of the server changes.
+**How a level is kept.** `admin grant` makes the player's game create a key pair. The secret half never leaves that computer: it is in
+`rewolf\admin_keys.txt`, encrypted for the Windows account, so a copy of the folder on another computer or account has no rights. The server stores
+only the public half, in `rewolf\admins.txt`. When the player connects, the server sends a random text and the game signs it. A name or a
+`coop_id` proves nothing. A level has to be granted again when the address or port of the server changes, or after a new Windows installation.
+
+### Bans
+
+Start with `kick`. The two bans last 60 minutes unless you give a time; 0 is for ever.
+
+| | `ban` | `banid` |
+|---|---|---|
+| Goes by | Network address | Hardware ID that the engine makes from disk, BIOS and network card |
+| Also hits | Everyone behind the same router | Everyone on the same computer, and a later owner |
+| Is escaped with | A new address | A modified game, which can send any ID |
+| Kept in | `listip.cfg`, only bans for ever | `id_bans.txt`, all |
+| Ended with | `admin unban <address>` | `admin bans`, then `admin unbanid <number>` |
+
+The server never sees serial numbers, only a hash that depends on its own address. So the same player has another ID on another server, and the ID
+bans stop working when the address of your server changes. Mutes go by this ID too. Against strangers, `sv_password` does more than any ban.
 
 ## Security
 
@@ -106,7 +122,7 @@ line itself is full: the packets have used up the bandwidth before the game sees
 
 ### Known limits
 
-- The key of a level crosses the network once, unencrypted, when it is granted. Someone who can read the traffic then can copy it. Grant over a network
-  you trust; `revoke` and `grant` make a new key.
-- Mutes and bans go by address. A new address escapes them, and several people behind one router share one.
-- With `coop_start_weapons 1`, weapons that a gamemaster gives to one player are handed to those who join later too.
+- Game traffic is not encrypted. Reading it gives nobody a level, but someone who can also change it on the way could tamper with the session of an
+  admin, or put their own key in place while a level is granted. Only a VPN prevents that. `admin grant` again makes a new key.
+- People who share a Windows account and a game folder share the level.
+- Bans stop casual troublemakers, not somebody who changes the game: see [bans](#bans).

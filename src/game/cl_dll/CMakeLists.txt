@@ -79,4 +79,4 @@ set_target_properties(gunman_client PROPERTIES OUTPUT_NAME client PREFIX "")
 target_compile_definitions(gunman_client PRIVATE CLIENT_DLL)
 # Valve's VGUI1 headers; freevgui implements the same API and vtable order.
 target_include_directories(gunman_client PRIVATE "${PROJECT_SOURCE_DIR}/src/game/utils/vgui/include")
-target_link_libraries(gunman_client PRIVATE gunman_common winmm wsock32 user32 gdi32 advapi32)
+target_link_libraries(gunman_client PRIVATE gunman_common winmm wsock32 user32 gdi32 advapi32 bcrypt crypt32)

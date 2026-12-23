@@ -3,15 +3,16 @@
 //
 // The server alone decides. A level belongs to a player slot from the moment the player has proved who they are:
 // - the player who hosts from the game is the owner: the engine gives their address as "loopback"
-// - "admin grant" makes a random key. The server keeps it in admins.txt, the player's game in admin_keys.txt. On every
-//   connection the server sends a random challenge and the client answers with an HMAC of it, so that the key itself
-//   goes over the network only once.
-// The engine reads two physics info keys, which only the server can set: "perm" (the level) and "cheat".
+// - "admin grant" asks the player's game for a key pair. The secret half stays in its admin_keys.txt, encrypted for the
+//   Windows account; the public half goes to admins.txt here. On every connection the server sends a random challenge,
+//   which the client signs (signature.h).
+// The engine reads two physics info keys, which only the server can set: "perm" (the level) and "cheat". It writes one,
+// "uid": the ID that the player's engine makes from the hardware, hashed with the address of the server. For bans.
 // All commands are "admin <command>", in the console of a player or of the server, or "/<command>" in the chat.
 // See docs/development/SERVER_ADMINISTRATION.md.
 //=========================================================
-#define _CRT_RAND_S
 #include	<stdlib.h>
+#include	<time.h>
 #include	<stdarg.h>
 #include	<ctype.h>
 
@@ -23,19 +24,21 @@
 #include	"gamerules.h"
 #include	"game.h"
 #include	"server_admin.h"
-#include	"sha256.h"
+#include	"signature.h"
 
 extern int gmsgAdminAuth;
 extern int gEvilImpulse101;
 
 #define ADMINS_FILE		"admins.txt"
+#define BANS_FILE		"id_bans.txt"
 #define MAX_ADMINS		64
+#define MAX_ID_BANS		256
 #define MAX_MUTED		32
 #define ENTITY_RESERVE	300		// "admin spawn" leaves this many for the game
 #define CHAT_BURST		5
 #define CHAT_INTERVAL	0.75	// seconds for one more line
 
-enum { AUTH_CHALLENGE = 1, AUTH_KEY = 2 };
+enum { AUTH_CHALLENGE = 1, AUTH_MAKE_KEY = 2 };
 
 static const char *g_rgpszLevels[] = { "player", "moderator", "admin", "gamemaster", "owner", "console" };
 
@@ -44,14 +47,16 @@ typedef struct
 	int		iLevel;
 	BOOL	fHost;
 	char	szAddress[64];		// without the port
+	char	szId[33];			// "uid", or empty
 	char	szChallenge[33];	// waiting for the answer to this
-	char	szKey[33];			// the one that was proved
+	BOOL	fGranting;			// the answer brings a new key for iLevel
+	char	szKey[SIG_HEX + 1];	// public, the one that was proved
 	float	flChatTokens;
 	float	flChatTime;
 } permission_t;
 
 static permission_t g_Permissions[33];	// by entity index
-static char g_szMuted[MAX_MUTED][64];	// addresses, or a mute would end with a reconnect
+static char g_szMuted[MAX_MUTED][64];	// see PersonOf
 static BOOL g_fActive;
 static float g_flPublishedCheats = -1;
 static float g_flPublishedAdmins = -1;
@@ -59,9 +64,16 @@ static float g_flPublishedAdmins = -1;
 typedef struct
 {
 	int		iLevel;
-	char	szKey[33];
+	char	szKey[SIG_HEX + 1];
 	char	szName[32];
 } adminrecord_t;
+
+typedef struct
+{
+	long long	iEnd;			// time(), 0: for ever
+	char		szId[33];
+	char		szName[32];
+} idban_t;
 
 typedef struct
 {
@@ -261,7 +273,7 @@ static void Publish( edict_t *pEntity )
 	g_engfuncs.pfnSetPhysicsKeyValue( pEntity, "cheat", PlayerMayCheat( pPlayer ) ? "1" : "0" );
 }
 
-static void MakeKey( char *pszOut )		// 128 random bits
+static void MakeChallenge( char *pszOut )		// 128 random bits
 {
 	for ( int i = 0; i < 4; i++ )
 	{
@@ -293,8 +305,8 @@ static int LoadAdmins( adminrecord_t *pRecords )
 	{
 		adminrecord_t *pRecord = &pRecords[iCount];
 		memset( pRecord, 0, sizeof( *pRecord ) );
-		if ( sscanf( szLine, "%d %32s %31[^\r\n]", &pRecord->iLevel, pRecord->szKey, pRecord->szName ) >= 2
-			&& pRecord->iLevel > PERM_PLAYER && pRecord->iLevel <= PERM_OWNER && strlen( pRecord->szKey ) == 32 )
+		if ( sscanf( szLine, "%d %128s %31[^\r\n]", &pRecord->iLevel, pRecord->szKey, pRecord->szName ) >= 2
+			&& pRecord->iLevel > PERM_PLAYER && pRecord->iLevel <= PERM_OWNER && SigIsHex( pRecord->szKey, SIG_HEX ) )
 			iCount++;
 	}
 	fclose( pFile );
@@ -308,7 +320,7 @@ static BOOL SaveAdmins( const adminrecord_t *pRecords, int iCount )
 	FILE *pFile = fopen( szPath, "w" );
 	if ( !pFile )
 		return FALSE;
-	fprintf( pFile, "// Written by \"admin grant\". Level, key, name. The keys are secret: do not share this file.\n" );
+	fprintf( pFile, "// Written by \"admin grant\". Level, public key, name.\n" );
 	for ( int i = 0; i < iCount; i++ )
 		fprintf( pFile, "%d %s %s\n", pRecords[i].iLevel, pRecords[i].szKey, pRecords[i].szName );
 	fclose( pFile );
@@ -333,24 +345,52 @@ static void SendAuth( CBasePlayer *pPlayer, int iType, const char *pszText )
 	MESSAGE_END();
 }
 
+// The key that the client made after "admin grant". The signature shows that it has the secret half.
+static void AcceptKey( CBasePlayer *pPlayer, const char *pszKey, const char *pszSignature )
+{
+	permission_t *pPerm = PermissionOf( pPlayer->edict() );
+	if ( !pPerm || !pPerm->fGranting )
+		return;
+	pPerm->fGranting = FALSE;
+
+	adminargs_t args = { 0 };
+	static adminrecord_t records[MAX_ADMINS];
+	int iCount = LoadAdmins( records );
+	if ( !SigVerify( pszKey, pPerm->szChallenge, pszSignature ) || FindRecord( records, iCount, pszKey ) >= 0 || iCount >= MAX_ADMINS )
+	{
+		LogAction( pPlayer, "sent a new key that cannot be used", args );
+		return;
+	}
+	pPerm->szChallenge[0] = 0;
+
+	adminrecord_t *pRecord = &records[iCount++];
+	memset( pRecord, 0, sizeof( *pRecord ) );
+	pRecord->iLevel = pPerm->iLevel;
+	strcpy( pRecord->szKey, pszKey );
+	strncpy( pRecord->szName, NameOf( pPlayer ), sizeof( pRecord->szName ) - 1 );
+	CleanText( pRecord->szName );
+	if ( !SaveAdmins( records, iCount ) )
+	{
+		LogAction( pPlayer, "has rights only until the next map: cannot write " ADMINS_FILE, args );
+		return;
+	}
+	strcpy( pPerm->szKey, pszKey );
+	LogAction( pPlayer, "has a new key", args );
+}
+
 // The client's answer. One try for each challenge, and one challenge for each connection to a map.
 static void CheckAnswer( CBasePlayer *pPlayer, const char *pszAnswer )
 {
 	permission_t *pPerm = PermissionOf( pPlayer->edict() );
-	if ( !pPerm || !pPerm->szChallenge[0] )
+	if ( !pPerm || !pPerm->szChallenge[0] || pPerm->fGranting )
 		return;
 
 	static adminrecord_t records[MAX_ADMINS];
 	int iCount = LoadAdmins( records );
 	int iMatch = -1;
-	for ( int i = 0; strlen( pszAnswer ) == 64 && i < iCount; i++ )
+	for ( int i = 0; iMatch < 0 && i < iCount; i++ )
 	{
-		char szExpected[65];
-		HmacSha256Hex( records[i].szKey, pPerm->szChallenge, szExpected );
-		int iDifference = 0;
-		for ( int j = 0; j < 64; j++ )
-			iDifference |= szExpected[j] ^ pszAnswer[j];
-		if ( !iDifference )
+		if ( SigVerify( records[i].szKey, pPerm->szChallenge, pszAnswer ) )
 			iMatch = i;
 	}
 	pPerm->szChallenge[0] = 0;
@@ -443,11 +483,17 @@ static void Cmd_Set( CBasePlayer *pActor, adminargs_t &args )
 //=========================================================
 // Players
 //=========================================================
-static BOOL IsMuted( const char *pszAddress )
+// What a mute goes by. The ID tells the players of one home apart and stays with a new address.
+static const char *PersonOf( const permission_t *pPerm )
+{
+	return pPerm->szId[0] ? pPerm->szId : pPerm->szAddress;
+}
+
+static BOOL IsMuted( const char *pszPerson )
 {
 	for ( int i = 0; i < MAX_MUTED; i++ )
 	{
-		if ( g_szMuted[i][0] && !strcmp( g_szMuted[i], pszAddress ) )
+		if ( g_szMuted[i][0] && !strcmp( g_szMuted[i], pszPerson ) )
 			return TRUE;
 	}
 	return FALSE;
@@ -462,7 +508,7 @@ static void Cmd_Players( CBasePlayer *pActor, adminargs_t &args )
 			continue;
 		permission_t *pPerm = PermissionOf( pPlayer->edict() );
 		Reply( pActor, "#%-4d %-11s %s%s%s%s\n", GETPLAYERUSERID( pPlayer->edict() ), g_rgpszLevels[ LevelOf( pPlayer ) ], NameOf( pPlayer ),
-			IsMuted( pPerm->szAddress ) ? " (muted)" : "",
+			IsMuted( PersonOf( pPerm ) ) ? " (muted)" : "",
 			LevelOf( pActor ) >= PERM_ADMIN ? "  " : "", LevelOf( pActor ) >= PERM_ADMIN ? pPerm->szAddress : "" );
 	}
 }
@@ -489,19 +535,19 @@ static void Cmd_Mute( CBasePlayer *pActor, adminargs_t &args )
 	if ( !pTarget || !MayActOn( pActor, pTarget ) )
 		return;
 
-	const char *pszAddress = PermissionOf( pTarget->edict() )->szAddress;
+	const char *pszPerson = PersonOf( PermissionOf( pTarget->edict() ) );
 	BOOL fMute = !stricmp( args.argv[0], "mute" );
 	int i;
 	for ( i = 0; i < MAX_MUTED; i++ )
 	{
-		if ( !strcmp( g_szMuted[i], pszAddress ) )
+		if ( !strcmp( g_szMuted[i], pszPerson ) )
 			g_szMuted[i][0] = 0;
 	}
 	for ( i = 0; fMute && i < MAX_MUTED; i++ )
 	{
 		if ( g_szMuted[i][0] )
 			continue;
-		strcpy( g_szMuted[i], pszAddress );
+		strcpy( g_szMuted[i], pszPerson );
 		break;
 	}
 	Reply( pActor, "%s can%s chat.\n", NameOf( pTarget ), fMute ? "not" : "" );
@@ -511,6 +557,18 @@ static void Cmd_Mute( CBasePlayer *pActor, adminargs_t &args )
 static BOOL IsAddress( const char *psz )
 {
 	return psz[0] && strspn( psz, "0123456789abcdefABCDEF.:/" ) == strlen( psz );
+}
+
+// -1: not a time
+static int BanMinutes( CBasePlayer *pActor, adminargs_t &args )
+{
+	if ( args.argc < 3 )
+		return 60;
+	int iLength = strlen( args.argv[2] );
+	if ( iLength >= 1 && iLength <= 7 && (int)strspn( args.argv[2], "0123456789" ) == iLength )
+		return atoi( args.argv[2] );
+	Reply( pActor, "The time is in minutes. 0 is for ever.\n" );
+	return -1;
 }
 
 static void Cmd_Ban( CBasePlayer *pActor, adminargs_t &args )
@@ -533,12 +591,9 @@ static void Cmd_Ban( CBasePlayer *pActor, adminargs_t &args )
 		Reply( pActor, "%s plays from the same address and would be banned too. Use \"kick\".\n", NameOf( pOther ) );
 		return;
 	}
-	int iMinutes = args.argc > 2 ? atoi( args.argv[2] ) : 60;
-	if ( iMinutes < 0 || ( iMinutes == 0 && args.argc > 2 && strcmp( args.argv[2], "0" ) ) )
-	{
-		Reply( pActor, "The time is in minutes. 0 is for ever.\n" );
+	int iMinutes = BanMinutes( pActor, args );
+	if ( iMinutes < 0 )
 		return;
-	}
 	Reply( pActor, iMinutes ? "%s (%s) is banned for %d minutes.\n" : "%s (%s) is banned for ever.\n", NameOf( pTarget ), pPerm->szAddress, iMinutes );
 	SERVER_COMMAND( UTIL_VarArgs( "addip %d %s\nwriteip\n", iMinutes, pPerm->szAddress ) );
 }
@@ -552,6 +607,129 @@ static void Cmd_Unban( CBasePlayer *pActor, adminargs_t &args )
 	}
 	SERVER_COMMAND( UTIL_VarArgs( "removeip %s\nwriteip\n", args.argv[1] ) );
 	Reply( pActor, "%s is not banned any more.\n", args.argv[1] );
+}
+
+//=========================================================
+// id_bans.txt: one line for each computer, "<end> <id> <name>". The IP bans are the engine's, these are not: its "banid"
+// forgets who is banned with the next start.
+//=========================================================
+static idban_t g_IdBans[MAX_ID_BANS];
+
+static void IdBansPath( char *pszOut )
+{
+	GET_GAME_DIR( pszOut );
+	strcat( pszOut, "/" BANS_FILE );
+}
+
+// Leaves out those that are over
+static int LoadIdBans( void )
+{
+	char szPath[300], szLine[256];
+	IdBansPath( szPath );
+	FILE *pFile = fopen( szPath, "r" );
+	int iCount = 0;
+	while ( pFile && iCount < MAX_ID_BANS && fgets( szLine, sizeof( szLine ), pFile ) )
+	{
+		idban_t *pBan = &g_IdBans[iCount];
+		memset( pBan, 0, sizeof( *pBan ) );
+		if ( sscanf( szLine, "%lld %32s %31[^\r\n]", &pBan->iEnd, pBan->szId, pBan->szName ) >= 2 && SigIsHex( pBan->szId, 32 )
+			&& ( !pBan->iEnd || pBan->iEnd > (long long)time( NULL ) ) )
+			iCount++;
+	}
+	if ( pFile )
+		fclose( pFile );
+	return iCount;
+}
+
+static BOOL SaveIdBans( int iCount )
+{
+	char szPath[300];
+	IdBansPath( szPath );
+	FILE *pFile = fopen( szPath, "w" );
+	if ( !pFile )
+		return FALSE;
+	fprintf( pFile, "// Written by \"admin banid\". End (seconds since 1970, 0: for ever), hardware ID, name.\n" );
+	for ( int i = 0; i < iCount; i++ )
+		fprintf( pFile, "%lld %s %s\n", g_IdBans[i].iEnd, g_IdBans[i].szId, g_IdBans[i].szName );
+	fclose( pFile );
+	return TRUE;
+}
+
+static void Cmd_BanId( CBasePlayer *pActor, adminargs_t &args )
+{
+	CBasePlayer *pTarget = FindPlayer( pActor, args.argv[1] );
+	if ( !pTarget || !MayActOn( pActor, pTarget ) )
+		return;
+	permission_t *pPerm = PermissionOf( pTarget->edict() );
+	if ( pTarget == pActor || pPerm->fHost || !pPerm->szId[0] )
+	{
+		Reply( pActor, "This player cannot be banned.\n" );
+		return;
+	}
+	for ( int i = 1; i <= gpGlobals->maxClients; i++ )
+	{
+		CBasePlayer *pOther = PlayerAt( i );
+		if ( !pOther || pOther == pTarget || strcmp( PermissionOf( pOther->edict() )->szId, pPerm->szId ) )
+			continue;
+		Reply( pActor, "%s plays on the same computer and would be banned too. Use \"kick\".\n", NameOf( pOther ) );
+		return;
+	}
+	int iMinutes = BanMinutes( pActor, args );
+	if ( iMinutes < 0 )
+		return;
+
+	int iCount = LoadIdBans();
+	if ( iCount >= MAX_ID_BANS )
+	{
+		Reply( pActor, "There are %d ID bans already. See \"admin bans\".\n", MAX_ID_BANS );
+		return;
+	}
+	idban_t *pBan = &g_IdBans[iCount++];
+	memset( pBan, 0, sizeof( *pBan ) );
+	pBan->iEnd = iMinutes ? (long long)time( NULL ) + iMinutes * 60LL : 0;
+	strcpy( pBan->szId, pPerm->szId );
+	strncpy( pBan->szName, NameOf( pTarget ), sizeof( pBan->szName ) - 1 );
+	CleanText( pBan->szName );
+	if ( !SaveIdBans( iCount ) )
+	{
+		Reply( pActor, BANS_FILE " cannot be written: nobody is banned.\n" );
+		return;
+	}
+	Reply( pActor, iMinutes ? "The computer of %s is banned for %d minutes.\n" : "The computer of %s is banned for ever.\n", NameOf( pTarget ), iMinutes );
+	SERVER_COMMAND( UTIL_VarArgs( "kick #%d \"You are banned\"\n", GETPLAYERUSERID( pTarget->edict() ) ) );
+}
+
+static void Cmd_Bans( CBasePlayer *pActor, adminargs_t &args )
+{
+	int iCount = LoadIdBans();
+	if ( !iCount )
+		Reply( pActor, "No computer is banned.\n" );
+	for ( int i = 0; i < iCount; i++ )
+	{
+		char szTime[32] = "for ever";
+		if ( g_IdBans[i].iEnd )
+			sprintf( szTime, "%lld minutes", ( g_IdBans[i].iEnd - (long long)time( NULL ) + 59 ) / 60 );
+		Reply( pActor, "%2d  %-16s %s  %s\n", i + 1, szTime, g_IdBans[i].szId, g_IdBans[i].szName );
+	}
+}
+
+static void Cmd_UnbanId( CBasePlayer *pActor, adminargs_t &args )
+{
+	int iCount = LoadIdBans();
+	int iBan = -1;
+	for ( int i = 0; i < iCount; i++ )
+	{
+		if ( !strcmp( args.argv[1], g_IdBans[i].szId ) || ( strlen( args.argv[1] ) < 4 && atoi( args.argv[1] ) == i + 1 ) )
+			iBan = i;
+	}
+	if ( iBan < 0 )
+	{
+		Reply( pActor, "Give the number from \"admin bans\".\n" );
+		return;
+	}
+	idban_t ban = g_IdBans[iBan];
+	memmove( &g_IdBans[iBan], &g_IdBans[iBan + 1], ( iCount - iBan - 1 ) * sizeof( g_IdBans[0] ) );
+	Reply( pActor, SaveIdBans( iCount - 1 ) ? "%s is not banned any more.\n" : BANS_FILE " cannot be written: %s stays banned.\n", ban.szName );
 }
 
 static void Cmd_Grant( CBasePlayer *pActor, adminargs_t &args )
@@ -591,30 +769,23 @@ static void Cmd_Grant( CBasePlayer *pActor, adminargs_t &args )
 	int iOld = FindRecord( records, iCount, pPerm->szKey );
 	if ( iOld >= 0 )
 		records[iOld] = records[--iCount];
-
-	char szKey[33] = "";
-	if ( iLevel > PERM_PLAYER )
+	if ( iLevel > PERM_PLAYER && iCount >= MAX_ADMINS )
 	{
-		if ( iCount >= MAX_ADMINS )
-		{
-			Reply( pActor, "There are %d admins already. See \"admin admins\".\n", MAX_ADMINS );
-			return;
-		}
-		MakeKey( szKey );
-		adminrecord_t *pRecord = &records[iCount++];
-		memset( pRecord, 0, sizeof( *pRecord ) );
-		pRecord->iLevel = iLevel;
-		strcpy( pRecord->szKey, szKey );
-		strncpy( pRecord->szName, NameOf( pTarget ), sizeof( pRecord->szName ) - 1 );
-		CleanText( pRecord->szName );
+		Reply( pActor, "There are %d admins already. See \"admin admins\".\n", MAX_ADMINS );
+		return;
 	}
+	// always a new key: the old one is worth nothing from now on
 	BOOL fSaved = SaveAdmins( records, iCount );
 
 	pPerm->iLevel = iLevel;
 	pPerm->szChallenge[0] = 0;
-	strcpy( pPerm->szKey, szKey );
-	if ( iLevel > PERM_PLAYER && fSaved )
-		SendAuth( pTarget, AUTH_KEY, szKey );
+	pPerm->szKey[0] = 0;
+	pPerm->fGranting = iLevel > PERM_PLAYER && fSaved;
+	if ( pPerm->fGranting )
+	{
+		MakeChallenge( pPerm->szChallenge );
+		SendAuth( pTarget, AUTH_MAKE_KEY, pPerm->szChallenge );	// AcceptKey writes the record
+	}
 	Publish( pTarget->edict() );
 
 	Reply( pActor, "%s is %s now%s.\n", NameOf( pTarget ), g_rgpszLevels[iLevel],
@@ -717,7 +888,9 @@ static void Cmd_Give( CBasePlayer *pActor, adminargs_t &args )
 			Reply( pActor, "%s is in coop_banned_weapons.\n", g_rgpszItems[i] );
 		else
 		{
+			g_fCoopGift = TRUE;
 			pTarget->GiveNamedItem( g_rgpszItems[i] );
+			g_fCoopGift = FALSE;
 			Reply( pActor, "%s gets %s.\n", NameOf( pTarget ), g_rgpszItems[i] );
 		}
 		return;
@@ -891,6 +1064,9 @@ static const admincommand_t g_Commands[] =
 	{ "pause",		"",						PERM_MODERATOR,	"pause or go on. Without \"admin\" in front", NULL },
 	{ "ban",		"<player> [minutes]",	PERM_ADMIN,		"ban the address of a player. 60 minutes, 0: for ever", Cmd_Ban },
 	{ "unban",		"<address>",			PERM_ADMIN,		"end a ban", Cmd_Unban },
+	{ "banid",		"<player> [minutes]",	PERM_ADMIN,		"ban the computer of a player, whatever its address. 60 minutes, 0: for ever", Cmd_BanId },
+	{ "bans",		"",						PERM_ADMIN,		"the banned computers", Cmd_Bans },
+	{ "unbanid",	"<number>",				PERM_ADMIN,		"end a ban from \"bans\"", Cmd_UnbanId },
 	{ "map",		"<map>",				PERM_ADMIN,		"start a new campaign at a map", Cmd_Map },
 	{ "restart",	"",						PERM_ADMIN,		"back to the last checkpoint", Cmd_Restart },
 	{ "set",		"<setting> <value>",	PERM_ADMIN,		"change a setting, see \"settings\"", Cmd_Set },
@@ -1039,11 +1215,12 @@ void AdminFrame( void )
 	}
 }
 
-void AdminClientConnect( edict_t *pEntity, const char *pszAddress )
+// FALSE: banned
+BOOL AdminClientConnect( edict_t *pEntity, const char *pszAddress )
 {
 	permission_t *pPerm = PermissionOf( pEntity );
 	if ( !pPerm )
-		return;
+		return TRUE;
 	memset( pPerm, 0, sizeof( *pPerm ) );
 	pPerm->fHost = !strcmp( pszAddress, "loopback" );
 
@@ -1056,6 +1233,24 @@ void AdminClientConnect( edict_t *pEntity, const char *pszAddress )
 		pszPort = strchr( pPerm->szAddress, ':' );
 	if ( pszPort )
 		*pszPort = 0;
+
+	const char *pszId = g_engfuncs.pfnGetPhysicsKeyValue( pEntity, "uid" );
+	if ( pPerm->fHost || !SigIsHex( pszId, 32 ) )
+		return TRUE;
+	strcpy( pPerm->szId, pszId );
+	if ( gpGlobals->maxClients <= 1 )
+		return TRUE;
+	for ( int i = LoadIdBans() - 1; i >= 0; i-- )
+	{
+		if ( strcmp( g_IdBans[i].szId, pszId ) )
+			continue;
+		char szLine[160];
+		sprintf( szLine, "Admin: %s was refused: banned as %s\n", pPerm->szAddress, g_IdBans[i].szName );
+		UTIL_LogPrintf( "%s", szLine );
+		g_engfuncs.pfnServerPrint( szLine );
+		return FALSE;
+	}
+	return TRUE;
 }
 
 void AdminClientSpawned( edict_t *pEntity )
@@ -1069,7 +1264,7 @@ void AdminClientReady( CBasePlayer *pPlayer )
 	permission_t *pPerm = PermissionOf( pPlayer->edict() );
 	if ( !pPerm || gpGlobals->maxClients <= 1 || pPerm->fHost || pPerm->iLevel )
 		return;
-	MakeKey( pPerm->szChallenge );
+	MakeChallenge( pPerm->szChallenge );
 	SendAuth( pPlayer, AUTH_CHALLENGE, pPerm->szChallenge );
 }
 
@@ -1083,13 +1278,22 @@ void AdminClientGone( edict_t *pEntity )
 BOOL AdminClientCommand( edict_t *pEntity, const char *pszCommand )
 {
 	BOOL fAnswer = FStrEq( pszCommand, "_admin_auth" );
-	if ( !fAnswer && !FStrEq( pszCommand, "admin" ) )
+	BOOL fKey = FStrEq( pszCommand, "_admin_key" );
+	if ( !fAnswer && !fKey && !FStrEq( pszCommand, "admin" ) )
 		return FALSE;
 
 	CBasePlayer *pPlayer = (CBasePlayer *)CBaseEntity::Instance( pEntity );
 	if ( fAnswer )
 	{
 		CheckAnswer( pPlayer, CMD_ARGV( 1 ) );
+		return TRUE;
+	}
+	if ( fKey )
+	{
+		char szKey[SIG_HEX + 1];
+		strncpy( szKey, CMD_ARGV( 1 ), SIG_HEX );
+		szKey[SIG_HEX] = 0;
+		AcceptKey( pPlayer, szKey, CMD_ARGV( 2 ) );
 		return TRUE;
 	}
 	adminargs_t args;
@@ -1121,7 +1325,7 @@ BOOL AdminMayTalk( edict_t *pEntity )
 	permission_t *pPerm = PermissionOf( pEntity );
 	if ( !pPerm || gpGlobals->maxClients <= 1 )
 		return TRUE;
-	if ( IsMuted( pPerm->szAddress ) )
+	if ( IsMuted( PersonOf( pPerm ) ) )
 	{
 		CLIENT_PRINTF( pEntity, print_console, "An admin has muted you.\n" );
 		return FALSE;

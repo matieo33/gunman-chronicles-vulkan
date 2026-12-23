@@ -1,15 +1,16 @@
 //=========================================================
 // admin_key.cpp - proves to a server that this player has admin rights there
 //
-// The other half is dlls/server_admin.cpp. admin_keys.txt has one line for each server, "<address> <key>". A key goes
-// only to the address that it came from, and only as an answer to a challenge.
+// The other half is dlls/server_admin.cpp. "admin grant" asks this game to make a key pair, and only the public half leaves
+// this computer. admin_keys.txt has one line for each server, "<address> <secret>". The secret is encrypted for the Windows
+// account (signature.h), so a copy of the file is of no use to anybody else. Every server gets a pair of its own.
 //=========================================================
+#include "signature.h"
 #include "hud.h"
 #include "cl_util.h"
 #include "parsemsg.h"
 #include "net_api.h"
 #include "demo_api.h"
-#include "sha256.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -17,12 +18,12 @@
 #define KEYS_FILE	"admin_keys.txt"
 #define MAX_KEYS	128
 
-enum { AUTH_CHALLENGE = 1, AUTH_KEY = 2 };
+enum { AUTH_CHALLENGE = 1, AUTH_MAKE_KEY = 2 };
 
 typedef struct
 {
 	char szAddress[64];
-	char szKey[33];
+	char szSecret[SIG_SECRET_MAX];
 } adminkey_t;
 
 static adminkey_t g_Keys[MAX_KEYS];
@@ -35,18 +36,32 @@ static void KeysPath( char *pszOut, int iSize )
 
 static int LoadKeys( void )
 {
-	char szPath[512], szLine[256];
+	char szPath[512];
+	static char szLine[SIG_SECRET_MAX + 128];
 	int iCount = 0;
 	KeysPath( szPath, sizeof( szPath ) );
 	FILE *pFile = fopen( szPath, "r" );
 	while ( pFile && iCount < MAX_KEYS && fgets( szLine, sizeof( szLine ), pFile ) )
 	{
-		if ( sscanf( szLine, "%63s %32s", g_Keys[iCount].szAddress, g_Keys[iCount].szKey ) == 2 && strlen( g_Keys[iCount].szKey ) == 32 )
+		// 2047: SIG_SECRET_MAX - 1
+		if ( sscanf( szLine, "%63s %2047s", g_Keys[iCount].szAddress, g_Keys[iCount].szSecret ) == 2 )
 			iCount++;
 	}
 	if ( pFile )
 		fclose( pFile );
 	return iCount;
+}
+
+static bool SaveKeys( int iCount )
+{
+	char szPath[512];
+	KeysPath( szPath, sizeof( szPath ) );
+	FILE *pFile = fopen( szPath, "w" );
+	if ( !pFile )
+		return false;
+	for ( int i = 0; i < iCount; i++ )
+		fprintf( pFile, "%s %s\n", g_Keys[i].szAddress, g_Keys[i].szSecret );
+	return fclose( pFile ) == 0;
 }
 
 static bool ServerAddress( char *pszOut, int iSize )
@@ -65,11 +80,10 @@ int __MsgFunc_AdminAuth( const char *pszName, int iSize, void *pbuf )
 {
 	BEGIN_READ( pbuf, iSize );
 	int iType = READ_BYTE();
-	const char *pszText = READ_STRING();
+	const char *pszChallenge = READ_STRING();
 
-	char szAddress[64];
-	if ( gEngfuncs.pDemoAPI->IsPlayingback() || strlen( pszText ) != 32 || strspn( pszText, "0123456789abcdef" ) != 32
-		|| !ServerAddress( szAddress, sizeof( szAddress ) ) )
+	char szAddress[64], szSignature[SIG_HEX + 1], szCommand[SIG_HEX * 2 + 32];
+	if ( gEngfuncs.pDemoAPI->IsPlayingback() || !SigIsHex( pszChallenge, 32 ) || !ServerAddress( szAddress, sizeof( szAddress ) ) )
 		return 1;
 
 	int i, iCount = LoadKeys();
@@ -78,31 +92,30 @@ int __MsgFunc_AdminAuth( const char *pszName, int iSize, void *pbuf )
 
 	if ( iType == AUTH_CHALLENGE && i < iCount )
 	{
-		char szAnswer[65], szCommand[96];
-		HmacSha256Hex( g_Keys[i].szKey, pszText, szAnswer );
-		sprintf( szCommand, "_admin_auth %s", szAnswer );
+		if ( !SigSign( g_Keys[i].szSecret, pszChallenge, szSignature ) )
+		{
+			ConsolePrint( "The admin key for this server is from another Windows account or damaged. It has to be granted again.\n" );
+			return 1;
+		}
+		sprintf( szCommand, "_admin_auth %s", szSignature );
 		ServerCmd( szCommand );
 	}
-	else if ( iType == AUTH_KEY )
+	else if ( iType == AUTH_MAKE_KEY )
 	{
 		if ( i == MAX_KEYS )
 			i = 0;
-		strcpy( g_Keys[i].szAddress, szAddress );
-		strcpy( g_Keys[i].szKey, pszText );
 		if ( i == iCount )
 			iCount++;
 
-		char szPath[512];
-		KeysPath( szPath, sizeof( szPath ) );
-		FILE *pFile = fopen( szPath, "w" );
-		if ( !pFile )
+		char szPublic[SIG_HEX + 1];
+		strcpy( g_Keys[i].szAddress, szAddress );
+		if ( !SigCreate( szPublic, g_Keys[i].szSecret ) || !SigSign( g_Keys[i].szSecret, pszChallenge, szSignature ) || !SaveKeys( iCount ) )
 		{
-			ConsolePrint( "Cannot write " KEYS_FILE ": the admin rights end with the next map.\n" );
+			ConsolePrint( "Cannot make or save the key in " KEYS_FILE ": the admin rights end with the next map.\n" );
 			return 1;
 		}
-		for ( i = 0; i < iCount; i++ )
-			fprintf( pFile, "%s %s\n", g_Keys[i].szAddress, g_Keys[i].szKey );
-		fclose( pFile );
+		sprintf( szCommand, "_admin_key %s %s", szPublic, szSignature );
+		ServerCmd( szCommand );
 	}
 	return 1;
 }

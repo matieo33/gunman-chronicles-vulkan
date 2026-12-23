@@ -136,10 +136,16 @@ int ShouldCollide( edict_t *pentTouched, edict_t *pentOther )
 //=========================================================
 #define MAX_LOADOUT_SETTINGS	6
 
+// On an item: a gift of an admin or a cheat. New players do not get these with the weapons of the team. It is gone when
+// the player touches the same item in the map.
+#define SF_COOP_GIFT		( 1 << 28 )
+BOOL g_fCoopGift;
+
 typedef struct
 {
 	char	szName[32];
 	int		iClip;
+	BOOL	fGift;			// see SF_COOP_GIFT
 	float	flSettings[MAX_LOADOUT_SETTINGS];	// customization, see ExchangeSettings
 } loadoutitem_t;
 
@@ -275,6 +281,7 @@ static void StoreLoadout( CBasePlayer *pPlayer, loadout_t *pLoadout )
 			strncpy( pStored->szName, STRING( pItem->pev->classname ), sizeof( pStored->szName ) - 1 );
 			CBasePlayerWeapon *pWeapon = (CBasePlayerWeapon *)pItem->GetWeaponPtr();
 			pStored->iClip = pWeapon ? pWeapon->m_iClip : -1;
+			pStored->fGift = ( pItem->pev->spawnflags & SF_COOP_GIFT ) != 0;
 			ExchangeSettings( pItem, pStored->flSettings, TRUE );
 		}
 	}
@@ -321,6 +328,8 @@ static void GiveLoadout( CBasePlayer *pPlayer, loadout_t *pLoadout )
 		CBasePlayerWeapon *pWeapon = (CBasePlayerWeapon *)pItem->GetWeaponPtr();
 		if ( pWeapon )
 			pWeapon->m_iClip = pStored->iClip;
+		if ( pStored->fGift )
+			pItem->pev->spawnflags |= SF_COOP_GIFT;
 		ExchangeSettings( pItem, pStored->flSettings, FALSE );
 		pItem->UpdateOwner();	// the sliders on the customization screen
 	}
@@ -401,7 +410,11 @@ static int WeaponsOfTeam( CBasePlayer *pNew, BOOL &fTeam )
 			continue;
 		fTeam = TRUE;
 		for ( int j = 0; j < ARRAYSIZE( g_rgpszStartWeapons ); j++ )
-			iWeapons |= FindPlayerItem( pPlayer, g_rgpszStartWeapons[j] ) ? 1 << j : 0;
+		{
+			CBasePlayerItem *pItem = FindPlayerItem( pPlayer, g_rgpszStartWeapons[j] );
+			if ( pItem && !( pItem->pev->spawnflags & SF_COOP_GIFT ) )
+				iWeapons |= 1 << j;
+		}
 	}
 	return iWeapons;
 }
@@ -518,7 +531,7 @@ static void DropWeapon( CBasePlayer *pPlayer, loadout_t *pLoadout )
 	CBasePlayerItem *pNew = (CBasePlayerItem *)pEntity;
 	if ( !pNew )
 		return;
-	pNew->pev->spawnflags |= SF_NORESPAWN | SF_COOP_DROPPED;
+	pNew->pev->spawnflags |= SF_NORESPAWN | SF_COOP_DROPPED | ( pDrop->pev->spawnflags & SF_COOP_GIFT );
 	pNew->pev->velocity = pPlayer->pev->velocity * 0.5 + Vector( 0, 0, 100 );
 
 	float flSettings[MAX_LOADOUT_SETTINGS] = { 0 };
@@ -562,6 +575,12 @@ BOOL CCoopRules::CanHavePlayerItem( CBasePlayer *pPlayer, CBasePlayerItem *pWeap
 {
 	if ( CoopIsWeaponBanned( STRING( pWeapon->pev->classname ) ) )
 		return FALSE;
+
+	// here and not in PlayerGotWeapon, which a player with full ammo does not get to
+	CBasePlayerItem *pOwn = ( g_fCoopGift || pPlayer->pev->deadflag != DEAD_NO ) ? NULL : FindPlayerItem( pPlayer, STRING( pWeapon->pev->classname ) );
+	if ( pOwn && pOwn != pWeapon && !( pWeapon->pev->spawnflags & SF_COOP_GIFT ) )
+		pOwn->pev->spawnflags &= ~SF_COOP_GIFT;
+
 	if ( ( pWeapon->pev->spawnflags & SF_COOP_DROPPED ) && pPlayer->HasPlayerItem( pWeapon ) )
 		return FALSE;
 	return CHalfLifeRules::CanHavePlayerItem( pPlayer, pWeapon );
@@ -570,6 +589,8 @@ BOOL CCoopRules::CanHavePlayerItem( CBasePlayer *pPlayer, CBasePlayerItem *pWeap
 void CCoopRules::PlayerGotWeapon( CBasePlayer *pPlayer, CBasePlayerItem *pWeapon )
 {
 	CHalfLifeRules::PlayerGotWeapon( pPlayer, pWeapon );
+	if ( g_fCoopGift )
+		pWeapon->pev->spawnflags |= SF_COOP_GIFT;
 	if ( !( pWeapon->pev->spawnflags & SF_COOP_DROPPED ) )
 		return;
 
@@ -578,7 +599,11 @@ void CCoopRules::PlayerGotWeapon( CBasePlayer *pPlayer, CBasePlayerItem *pWeapon
 
 	// the coolers are an item of their own, which the minigun does not bring along
 	if ( pWeapon->m_iId == WEAPON_MINIGUN && pWeapon->pev->body && !pPlayer->HasNamedPlayerItem( "cust_2MinigunCooled" ) )
+	{
+		g_fCoopGift = ( pWeapon->pev->spawnflags & SF_COOP_GIFT ) != 0;
 		pPlayer->GiveNamedItem( "cust_2MinigunCooled" );
+		g_fCoopGift = FALSE;
+	}
 }
 
 //=========================================================
@@ -1103,6 +1128,11 @@ void CoopItemsChanged( void )
 		loadout_t *pLoadout = LoadoutForPlayer( g_DeathLoadouts, pPlayer );
 		StoreLoadout( pLiving, pLoadout );
 		pLoadout->fArriving = FALSE;
+		for ( int j = pLoadout->iItems - 1; j >= 0; j-- )
+		{
+			if ( pLoadout->rgItems[j].fGift )
+				RemoveFromLoadout( pLoadout, pLoadout->rgItems[j].szName );
+		}
 	}
 }
 

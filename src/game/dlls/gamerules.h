@@ -406,6 +406,7 @@ void CoopCameraEnd( void );
 float CoopMonsterDamage( CBaseEntity *pMonster, entvars_t *pevAttacker, float flDamage );
 BOOL CoopIsProtected( CBaseEntity *pVictim, entvars_t *pevAttacker );
 BOOL CoopIsWeaponBanned( const char *pszName );
+extern BOOL g_fCoopGift;	// what GiveNamedItem gives now is a gift of an admin or a cheat, not from the campaign
 CBaseEntity *UTIL_ResponsiblePlayer( entvars_t *pevAttacker );
 
 // coop_lagcomp.cpp

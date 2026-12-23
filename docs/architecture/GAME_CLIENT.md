@@ -21,5 +21,5 @@ from `../pm_shared`.
   detached, not deleted, on purpose.
 - Co-op needs two values from the client: `gunman_build`, the hash that exposes differing builds, and `coop_id`, made once and saved in
   `config.cfg`, by which a rejoining player is recognised ([co-op](GAME_SERVER.md#co-op)).
-- `admin_key.cpp` stores the key of an admin level and answers the server's challenge ([levels](../development/SERVER_ADMINISTRATION.md#levels)).
+- `admin_key.cpp` makes and keeps the key pair of an admin level and signs the server's challenge ([levels](../development/SERVER_ADMINISTRATION.md#levels)).
 - `tf_defs.h`, class menus and similar come from the SDK's Team Fortress code.
