@@ -214,5 +214,27 @@ set COOPSTART=+map %COOPMAP%
 if /i "%COOPMAP%"=="continue" set COOPSTART=+coop_continue
 xash3d.exe -dedicated -rodir "$gameArg" -game rewolf -dev 1 -log server +servercfgfile coop.cfg +exec coop.cfg %COOPSTART%
 "@ | Set-Content "$RunDir\play_server.bat" -Encoding Oem
+# Shortcuts for the co-op page of the menu: host from the game itself, or join by address.
+@"
+@echo off
+cd /d "%~dp0"
+rem Host the co-op campaign and play. Another map: coop_host.bat rust2a. From the last checkpoint: coop_host.bat continue. Settings: rewolf\coop.cfg
+set COOPMAP=%~1
+if "%COOPMAP%"=="" set COOPMAP=city1a
+set COOPSTART=+map %COOPMAP%
+if /i "%COOPMAP%"=="continue" set COOPSTART=+coop_continue
+echo Hosting %COOPMAP%. The other players start coop_join.bat and type one of these addresses:
+ipconfig | findstr /c:"IPv4"
+call "%~dp0play_vulkan_raster.bat" -nointro +exec coop.cfg %COOPSTART%
+"@ | Set-Content "$RunDir\coop_host.bat" -Encoding Oem
+@"
+@echo off
+cd /d "%~dp0"
+rem Join a co-op game. Without an address (coop_join.bat 192.168.1.20) it asks for one.
+set COOPHOST=%~1
+if "%COOPHOST%"=="" set /p COOPHOST=Address of the host: 
+if "%COOPHOST%"=="" exit /b 1
+call "%~dp0play_vulkan_raster.bat" -nointro +connect %COOPHOST%
+"@ | Set-Content "$RunDir\coop_join.bat" -Encoding Oem
 Write-Host "Staged $RunDir  (game data: $GameDir read-only)"
 Get-ChildItem "$rw\dlls","$rw\cl_dlls" | ForEach-Object { Write-Host ("  {0}  {1:N0} bytes" -f $_.FullName, $_.Length) }

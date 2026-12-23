@@ -3,6 +3,10 @@
 Work before 2026-12-21 (Git history starts that day) is summarised at the end. The full
 reasoning for each of those fixes is in `docs/archive/PLAN.md` in Git history (commit `291ed8c`).
 
+## 2026-12-23: co-op shortcuts
+
+- `stage.ps1` also writes `coop_host.bat` and `coop_join.bat`. A separate run folder for co-op is no longer needed.
+
 ## 2026-12-23: co-op, turning trains
 
 - On a train that turns, the view of a player in multiplayer turns smoothly with it. Before, it jumped by up to 3.4 degrees with every server update.

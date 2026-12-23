@@ -32,7 +32,8 @@ After changing code, run `RUN_ME_rebuild_all.bat`, `_engine.bat` or `_game.bat`.
 Several features read files that neither this repository nor the retail game has, such as `subtitles.txt` and the tank models. Without them
 those features are missing ([list](docs/development/BUILDING.md#files-the-retail-game-does-not-have)).
 
-**Co-op**: in the game, Multiplayer > Co-op campaign; `run\play_server.bat` starts a dedicated server. Everyone needs the same build, and over the
+**Co-op**: in the game, Multiplayer > Co-op campaign; `run\coop_host.bat` and `run\coop_join.bat` do the same without the menu;
+`run\play_server.bat` starts a dedicated server. Everyone needs the same build, and over the
 internet the host opens UDP port 27015. More: [co-op](docs/architecture/GAME_SERVER.md#co-op).
 
 Details: [setup](docs/development/WINDOWS_SETUP.md), [building](docs/development/BUILDING.md), [testing](docs/development/TESTING.md).
