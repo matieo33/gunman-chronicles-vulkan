@@ -2294,7 +2294,7 @@
  	ivec2 res;
  	float ray_cone_width;
  	uint random_seed;
-@@ -214,6 +221,13 @@
+@@ -214,6 +221,14 @@
  	uint debug_flags;
  
  	uint renderer_flags;
@@ -2305,6 +2305,7 @@
 +	ivec2 out_res; // size of the picture on the screen, res is the size that is traced
 +	vec2 jitter; // offset of primary rays, in traced pixels
 +	float sharpness;
++	float bounce_strength; // of diffuse bounced light, in the temporal filter
  };
  
  #undef PAD
@@ -2373,7 +2374,7 @@
  	Matrix4x4_Invert_Full(proj_inv, *args->projection);
  	Matrix4x4_ToArrayFloatGL(proj_inv, (float*)ret.inv_proj);
  
-@@ -184,15 +195,21 @@
+@@ -184,15 +195,25 @@
  	Matrix4x4_ToArrayFloatGL(view_inv, (float*)ret.inv_view);
  
  	// previous frame matrices
@@ -2391,6 +2392,10 @@
 +	ret.ray_cone_width = atanf((2.0f*tanf(DEG2RAD(fov_angle_y) * 0.5f)) /
 +		// Upscaling restores detail of the final size, so textures need to have it
 +		(float)(CVAR_TO_BOOL(rt_upscale) ? args->dst->height : frame_height));
++
++	// Collecting frames blurs textures a bit, and removes the shimmer that sharper ones would have
++	if (CVAR_TO_BOOL(rt_upscale))
++		ret.ray_cone_width *= .6f;
  	ret.skybox_exposure = R_TexturesGetSkyboxInfo().exposure;
 +	ret.brightness = bound( 0.25f, rt_brightness->value, 16.f );
 +	ret.fill_light = bound( 0.f, rt_fill->value, 0.25f );
@@ -2398,7 +2403,7 @@
  
  	parseDebugDisplayValue();
  	if (g_rtx.debug.rt_debug_display_only_value) {
-@@ -209,10 +226,26 @@
+@@ -209,10 +230,31 @@
  #define SET_RENDERER_FLAG(cvar,flag) (CVAR_TO_BOOL(cvar) ? flag : 0)
  	ret.renderer_flags = SET_RENDERER_FLAG(rt_only_diffuse_gi, RENDERER_FLAG_ONLY_DIFFUSE_GI) |
  						  SET_RENDERER_FLAG(rt_separated_reflection, RENDERER_FLAG_SEPARATED_REFLECTION) |
@@ -2414,7 +2419,12 @@
 +
 +	ret.out_res[0] = args->dst->width;
 +	ret.out_res[1] = args->dst->height;
-+	ret.sharpness = bound( 0.f, rt_sharpness->value, 1.f );
++	// Full effect at half size, half of it when nothing is upscaled
++	ret.sharpness = bound( 0.f, rt_sharpness->value, 1.f ) * bound( .5f, 1.5f - (float)frame_height / args->dst->height, 1.f );
++
++	// The filter by spherical harmonics makes bounced light about this much brighter than it is.
++	// The temporal filter replaces it, and has to look the same, or else the Quality preset gets dark shade.
++	ret.bounce_strength = CVAR_TO_BOOL(rt_denoise_gi_by_sh) ? 1.9f : 1.f;
 +	if (ret.renderer_flags & RENDERER_FLAG_UPSCALE) {
 +		// More offsets are needed to fill the gaps when fewer pixels are traced
 +		const float ratio = (float)ret.out_res[1] / frame_height;
@@ -2426,7 +2436,7 @@
  
  	return ret;
  }
-@@ -239,6 +272,8 @@
+@@ -239,6 +281,8 @@
  		.frame_set_slot = args->frame_index,
  		.width = args->frame_width,
  		.height = args->frame_height,
@@ -2435,7 +2445,7 @@
  		.is_discontinuous = g_rtx.discontinuity,
  	});
  
-@@ -294,8 +329,8 @@
+@@ -294,8 +338,8 @@
  		need_resize = true;
  	}
  
@@ -2446,7 +2456,7 @@
  		XVK_CHECK(vkDeviceWaitIdle(vk_core.device));
  
  		if (reloadMeatpipe())
-@@ -303,6 +338,8 @@
+@@ -303,6 +347,8 @@
  
  		g_rtx.reload_pipeline = false;
  	}
@@ -2455,7 +2465,7 @@
  
  	if (need_resize) {
  		if (!R_VkMeatpipeAcquireResources(g_rtx.meatpipe, g_rtx.max_frame_width, g_rtx.max_frame_height)) {
-@@ -328,8 +365,18 @@
+@@ -328,8 +374,18 @@
  	reloadOrResizeIfNeeded(args);
  
  	// TODO dynamic scaling based on perf
@@ -2476,7 +2486,7 @@
  
  	// Do not draw when we have no swapchain
  	if (!args->dst->image)
-@@ -351,8 +398,8 @@
+@@ -351,8 +407,8 @@
  		const r_vkimage_blit_args blit_args = {
  			.src = {
  				.image = result,
@@ -2487,7 +2497,7 @@
  			},
  			.dst = {
  				.image = args->dst,
-@@ -414,9 +461,11 @@
+@@ -414,9 +470,11 @@
  		return false;
  	}
  

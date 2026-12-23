@@ -3,6 +3,16 @@
 Work before 2026-12-21 (Git history starts that day) is summarised at the end. The full
 reasoning for each of those fixes is in `docs/archive/PLAN.md` in Git history (commit `291ed8c`).
 
+## 2026-12-23: sharper and brighter ray tracing, menu backgrounds
+
+- Fixed: the filters of patch 25 made the picture blurry and removed small shadows.
+- Fixed: shade was too dark with the Quality preset, and where bounced light was reused.
+- Four views of the anti-aircraft site (`mayan1`) as menu backgrounds. Staging adds them to the lists that are already there.
+
+## 2026-12-23: frame rate limit with VSync
+
+- `fps_max` also works while VSync is on. Before, it was ignored then. `fps_max 0` leaves the limit to VSync.
+
 ## 2026-12-23: Vulkan ray tracing, light reuse and upscaling
 
 Settings and timings: [Vulkan renderer](../rendering/vk/OVERVIEW.md#ray-tracing).

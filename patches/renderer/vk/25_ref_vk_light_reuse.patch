@@ -260,7 +260,7 @@
 +#include "filter_spatial.glsl"
 --- /dev/null
 +++ b/ref/vk/shaders/filter_temporal.comp
-@@ -0,0 +1,204 @@
+@@ -0,0 +1,256 @@
 +#version 460
 +#extension GL_GOOGLE_include_directive : require
 +
@@ -311,6 +311,11 @@
 +// Statistics follow changes of light much faster than the light itself
 +const float kMaxFramesMoments = 6.;
 +
++vec4 cubic(float x) {
++	const float x2 = x * x, x3 = x2 * x;
++	return vec4(-.5 * x3 + x2 - .5 * x, 1.5 * x3 - 2.5 * x2 + 1., -1.5 * x3 + 2. * x2 + .5 * x, .5 * x3 - .5 * x2);
++}
++
 +float luminance(vec3 c) { return dot(c, vec3(.2126, .7152, .0722)); }
 +
 +void loadDirect(ivec2 p, out vec3 diffuse, out vec3 specular) {
@@ -345,11 +350,17 @@
 +}
 +
 +// Pull history to what recent frames have seen, so that light that was switched off does not linger
-+vec3 limitHistory(vec3 history, vec2 moments, float frames) {
-+	const float sigma = sqrt(max(0., moments.y - moments.x * moments.x));
++// Bounced light is mostly dark with a few bright samples. The recent frames of one pixel often have none of them, so moments
++// have to come from an area too, or else this makes the picture darker. An area alone would remove small shadows.
++vec2 historyRange(vec2 moments) {
++	const float range = sqrt(max(0., moments.y - moments.x * moments.x)) + moments.x * .25 + 1e-4;
++	return vec2(moments.x - range, moments.x + range);
++}
++
++vec3 limitHistory(vec3 history, vec2 own, vec2 area) {
++	const vec2 a = historyRange(own), b = historyRange(area);
 +	const float l = luminance(history);
-+	const float range = sigma * 1.5 + moments.x * .1 + 1e-4;
-+	const float limited = clamp(l, moments.x - range, moments.x + range);
++	const float limited = clamp(l, min(a.x, b.x), max(a.y, b.y));
 +	return l > 1e-6 ? history * (max(0., limited) / l) : history;
 +}
 +
@@ -380,7 +391,7 @@
 +	if ((ubo.ubo.renderer_flags & RENDERER_FLAG_DISABLE_GI) == 0) {
 +		vec3 idiffuse, ispecular;
 +		loadIndirect(pix, pos_t.xyz, geometry_normal, pos_t.w, idiffuse, ispecular);
-+		diffuse += idiffuse;
++		diffuse += idiffuse * ubo.ubo.bounce_strength;
 +		// Same as restoreSpecular() in denoiser.comp
 +		const vec3 base_color = SRGBtoLINEAR(imageLoad(base_color_a, pix).rgb);
 +		specular += ispecular * mix(vec3(.02), base_color, material.g);
@@ -394,6 +405,8 @@
 +	const vec3 prev_pos = imageLoad(geometry_prev_position, pix).xyz;
 +	vec2 prev_pix;
 +	float total = 0.;
++	int valid = 0;
++	vec3 lowest_d = vec3(1e30), highest_d = vec3(0.), lowest_s = vec3(1e30), highest_s = vec3(0.);
 +	if (reprojectToPrevious(prev_pos, res, prev_pix)) {
 +		prev_pix -= .5;
 +		const ivec2 base = ivec2(floor(prev_pix));
@@ -405,10 +418,18 @@
 +				continue;
 +			const vec2 b = mix(vec2(1.) - f, f, vec2(o));
 +			const float w = b.x * b.y;
-+			if (w < 1e-3 || !isSamePreviousSurface(p, prev_pos, geometry_normal, pos_t.w, .8))
++			if (!isSamePreviousSurface(p, prev_pos, geometry_normal, pos_t.w, .8))
 +				continue;
-+			history_diffuse += imageLoad(prev_history_diffuse, p) * w;
-+			history_specular += imageLoad(prev_history_specular, p) * w;
++			const vec4 d = imageLoad(prev_history_diffuse, p), s = imageLoad(prev_history_specular, p);
++			lowest_d = min(lowest_d, d.rgb);
++			highest_d = max(highest_d, d.rgb);
++			lowest_s = min(lowest_s, s.rgb);
++			highest_s = max(highest_s, s.rgb);
++			++valid;
++			if (w < 1e-3)
++				continue;
++			history_diffuse += d * w;
++			history_specular += s * w;
 +			history_moments += imageLoad(prev_history_moments, p) * w;
 +			total += w;
 +		}
@@ -419,6 +440,24 @@
 +		history_diffuse /= total;
 +		history_specular /= total;
 +		history_moments /= total;
++
++		// Bilinear sampling of what was sampled in the same way before gets blurrier with every frame in motion.
++		// Within a surface use a sharper filter.
++		if (valid == 4) {
++			const ivec2 base = ivec2(floor(prev_pix));
++			const vec2 f = prev_pix - vec2(base);
++			const vec4 wx = cubic(f.x), wy = cubic(f.y);
++			vec3 d = vec3(0.), s = vec3(0.);
++			for (int y = 0; y < 4; ++y)
++				for (int x = 0; x < 4; ++x) {
++					const ivec2 p = clamp(base + ivec2(x, y) - 1, ivec2(0), res - 1);
++					const float w = wx[x] * wy[y];
++					d += imageLoad(prev_history_diffuse, p).rgb * w;
++					s += imageLoad(prev_history_specular, p).rgb * w;
++				}
++			history_diffuse.rgb = clamp(d, lowest_d, highest_d);
++			history_specular.rgb = clamp(s, lowest_s, highest_s);
++		}
 +		frames = history_diffuse.a;
 +	}
 +	frames = min(frames + 1., kMaxFrames);
@@ -428,8 +467,21 @@
 +	moments = mix(history_moments, moments, 1. / min(frames, kMaxFramesMoments));
 +
 +	if (frames > kMaxFramesMoments) {
-+		history_diffuse.rgb = limitHistory(history_diffuse.rgb, moments.xy, frames);
-+		history_specular.rgb = limitHistory(history_specular.rgb, moments.zw, frames);
++		vec4 area = moments;
++		float n = 1.;
++		for (int x = -1; x <= 1; ++x)
++			for (int y = -1; y <= 1; ++y) {
++				const ivec2 p = ivec2(floor(prev_pix + .5)) + ivec2(x, y) * 3;
++				if ((x == 0 && y == 0) || any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, res)))
++					continue;
++				if (!isSamePreviousSurface(p, prev_pos, geometry_normal, pos_t.w, .8))
++					continue;
++				area += imageLoad(prev_history_moments, p);
++				n += 1.;
++			}
++		area /= n;
++		history_diffuse.rgb = limitHistory(history_diffuse.rgb, moments.xy, area.xy);
++		history_specular.rgb = limitHistory(history_specular.rgb, moments.zw, area.zw);
 +	}
 +
 +	// Reflections move differently than the surface that they are seen on
@@ -457,7 +509,7 @@
 +		variance = max(variance, max(vec2(0.), m.yw - m.xz * m.xz) + lum * lum * .1);
 +	}
 +	// Of the average, not of a single frame. Frames are not independent when light samples are reused.
-+	variance *= max(vec2(1. / frames, 1. / specular_frames), vec2(.12));
++	variance *= max(vec2(1. / frames, 1. / specular_frames), vec2(.04));
 +
 +	imageStore(out_history_diffuse, pix, vec4(result_diffuse, frames));
 +	imageStore(out_history_specular, pix, vec4(result_specular, 0.));
@@ -917,7 +969,7 @@
 +#endif
 --- /dev/null
 +++ b/ref/vk/shaders/restir_gi.glsl
-@@ -0,0 +1,119 @@
+@@ -0,0 +1,141 @@
 +#ifndef RESTIR_GI_GLSL_INCLUDED
 +#define RESTIR_GI_GLSL_INCLUDED
 +
@@ -931,6 +983,7 @@
 +};
 +
 +const float kGiMaxHistory = 12.;
++const float kGiEnoughHistory = 4.;
 +const int kGiNeighbours = 3;
 +const float kGiNeighbourRadius = 12.; // in pixels of this pass
 +const float kGiMaxWeight = 200.;
@@ -971,11 +1024,20 @@
 +	float total_count = 1.;
 +	bool is_neighbour = false;
 +
++	// What this pixel knows by itself, without neighbours
++	GiSample own = s;
++	float own_total = total, own_count = 1.;
++
 +	const vec3 prev_pos = imageLoad(geometry_prev_position, pix * scale).xyz;
 +	vec2 prev_pix;
 +	if (reprojectToPrevious(prev_pos, full_res, prev_pix)) {
 +		const ivec2 res = full_res / scale;
 +		for (int i = 0; i <= kGiNeighbours; ++i) {
++			// Light that neighbours see can be blocked here, and then it replaces light that is not. That makes corners
++			// and shade darker, so ask them only until there are enough frames.
++			if (i > 0 && own_count >= kGiEnoughHistory)
++				break;
++
 +			vec2 offset = vec2(0.);
 +			if (i > 0) {
 +				const float a = rand01() * 2. * kPi;
@@ -1007,6 +1069,9 @@
 +				continue;
 +
 +			total_count += count;
++			if (i == 0)
++				own_count = total_count;
++
 +			const float w = giTarget(r, P, N) * r_radiance.a * jacobian * count;
 +			if (!(w > 0.))
 +				continue;
@@ -1016,18 +1081,27 @@
 +				s = r;
 +				is_neighbour = i > 0;
 +			}
++
++			if (i == 0) {
++				own = s;
++				own_total = total;
++			}
 +		}
 +	}
 +
-+	const float target = giTarget(s, P, N);
++	float target = giTarget(s, P, N);
 +	float weight = target > 0. ? min(total / (total_count * target), kGiMaxWeight) : 0.;
 +
 +	// The sample was found from another place
 +	if (is_neighbour && weight > 0.) {
 +		const vec3 dir = s.pos - P;
 +		const float d = length(dir);
-+		if (shadowed(P, dir / d, d * .99))
-+			weight = 0.;
++		if (shadowed(P, dir / d, d * .99)) {
++			s = own;
++			total_count = own_count;
++			target = giTarget(s, P, N);
++			weight = target > 0. ? min(own_total / (own_count * target), kGiMaxWeight) : 0.;
++		}
 +	}
 +
 +	out_pos = vec4(s.pos, packNormalCount(s.normal, total_count));
@@ -1091,7 +1165,7 @@
 +}
 --- /dev/null
 +++ b/ref/vk/shaders/upscale.comp
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,138 @@
 +#version 460
 +#extension GL_GOOGLE_include_directive : require
 +
@@ -1120,6 +1194,13 @@
 +vec4 cubic(float x) {
 +	const float x2 = x * x, x3 = x2 * x;
 +	return vec4(-.5 * x3 + x2 - .5 * x, 1.5 * x3 - 2.5 * x2 + 1., -1.5 * x3 + 2. * x2 + .5 * x, .5 * x3 - .5 * x2);
++}
++
++// Approximation of a Lanczos filter. Its negative parts keep the picture sharp, where plain averaging would blur it.
++float lanczos2(float x2) {
++	x2 = min(x2, 4.);
++	const float a = .4 * x2 - 1., b = .25 * x2 - 1.;
++	return (25. / 16. * a * a - 9. / 16.) * b * b;
 +}
 +
 +vec4 loadHistory(vec2 pos) {
@@ -1156,6 +1237,7 @@
 +	const ivec2 nearest = clamp(ivec2(floor(center)), ivec2(0), res - 1);
 +
 +	vec3 color = vec3(0.), mean = vec3(0.), mean2 = vec3(0.);
++	vec3 lowest = vec3(1e30), highest = vec3(-1e30);
 +	float total = 0., confidence = 0., count = 0.;
 +	float closest_t = 1e30;
 +	ivec2 closest = nearest;
@@ -1171,11 +1253,13 @@
 +			c = toYCoCg(c);
 +
 +			const vec2 d = vec2(p) + .5 - center;
-+			const float w = exp(-2.3 * dot(d, d));
++			const float w = lanczos2(dot(d, d));
 +			color += c * w;
 +			total += w;
 +			confidence = max(confidence, exp(-1.2 * dot(d * scale, d * scale)));
 +
++			lowest = min(lowest, c);
++			highest = max(highest, c);
 +			mean += c;
 +			mean2 += c * c;
 +			count += 1.;
@@ -1188,7 +1272,7 @@
 +			}
 +		}
 +	}
-+	color /= total;
++	color = clamp(color / total, lowest, highest);
 +	mean /= count;
 +	const vec3 sigma = sqrt(max(vec3(0.), mean2 / count - mean * mean));
 +

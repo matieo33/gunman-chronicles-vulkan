@@ -37,9 +37,9 @@ at startup and greys out the menu page.
 | `rt_render_scale` | 1 | 0.25 to 1. Trace at this fraction of the screen width and height and upscale. Menu: Render scale |
 | `rt_restir` | 1 | Pick one light per pixel, reuse the choice from neighbours and earlier frames (ReSTIR), and trace a shadow ray only to that one. 0: a shadow ray to every light nearby |
 | `rt_restir_gi` | 1 | Reuse bounced light between pixels and frames |
-| `rt_temporal_filter` | 1 | Remove noise by collecting light over many frames. Replaces `rt_denoise_gi_by_sh` while on. Leave it on with `rt_restir`, which is grainy without it |
+| `rt_temporal_filter` | 1 | Remove noise by collecting light over many frames. Replaces `rt_denoise_gi_by_sh` while on; that cvar then makes bounced light 1.9 times stronger, to look like the filter it replaces. Leave it on with `rt_restir`, which is grainy without it |
 | `rt_upscale` | 1 | Smooth edges with earlier frames, and upscale when `rt_render_scale` is below 1. The same idea as FSR 2, but not AMD's code. 0: linear filter |
-| `rt_sharpness` | 0.4 | 0 to 1. Sharpening after `rt_upscale` |
+| `rt_sharpness` | 0.4 | 0 to 1. Sharpening after `rt_upscale`. Half as strong when `rt_render_scale` is 1 |
 | `rt_tonemap` | 1 | Compress bright parts instead of clipping them to white. Darker parts do not change |
 | `rt_gi_bounces` | 1 | 1 to 8 bounces of indirect light. The cost grows with each. No effect in the Performance preset |
 | `rt_fill` | 0.02 | Ambient light, so unlit rooms are not black |
@@ -88,8 +88,8 @@ with the table above:
 | Balanced, 1 | not measured, stopped at the 85 °C hotspot limit of the test | | |
 
 Compared with tracing every light, on `city2a` at 960x540, scale 0.5, with bounced light: 9.6-11.3 ms at 694 MHz instead of 19.7 ms at
-1124-1200 MHz. The picture differs by 4.8 of 255 (root mean square), where two pictures of the old method differ by 2.7. It is
-slightly darker, by 0.6 of 255.
+1124-1200 MHz. These readings are from before the filters were
+made sharper on the same day.
 
 To read these numbers in the game: `r_speeds 1`, then
 `r_speeds_mlist gpuscope`.
