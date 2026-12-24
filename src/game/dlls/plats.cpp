@@ -1406,6 +1406,11 @@ void CFuncTrackTrain :: Find( void )
 	pev->speed = m_startSpeed;
 
 	UpdateSound();
+
+	// city1b's lift is the train ride started on city1a, which arrives already moving. A carried train never
+	// runs Find(), so this only happens with "map city1b", which would otherwise leave the player parked.
+	if ( FStrEq( STRING( pev->globalname ), "intro_train" ) && FStrEq( STRING( gpGlobals->mapname ), "city1b" ) )
+		pev->speed = m_speed;
 }
 
 

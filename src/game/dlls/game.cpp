@@ -19,6 +19,7 @@
 
 
 cvar_t	displaysoundlist = {"displaysoundlist","0"};
+cvar_t	sv_pushfix = {"sv_pushfix","1", FCVAR_SERVER};	// 0 brings back the high frame rate block glitch
 cvar_t  mapcyclefile = {"mapcyclefile","mapcycle.txt"};
 cvar_t  servercfgfile = {"servercfgfile","server.cfg"};
 cvar_t  lservercfgfile = {"lservercfgfile","listenserver.cfg"};
@@ -402,6 +403,7 @@ void GameDLLInit( void )
 	g_footsteps = CVAR_GET_POINTER( "mp_footsteps" );
 
 	CVAR_REGISTER (&displaysoundlist);
+	CVAR_REGISTER (&sv_pushfix);
 	CVAR_REGISTER (&mapcyclefile);
 	CVAR_REGISTER (&servercfgfile);
 	CVAR_REGISTER (&lservercfgfile);

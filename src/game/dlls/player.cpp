@@ -5153,7 +5153,9 @@ void CToggleHud :: Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE 
 
 	if ( pPlayer )
 	{
-		if ( pPlayer->m_iHideHUD & HIDEHUD_HEALTH )
+		// city2a toggles "turn_hud_on" once, to end the train ride from city1a that hid the HUD. Without
+		// the ride (map city2a) the toggle would hide it instead, so this name only ever shows it.
+		if ( ( pPlayer->m_iHideHUD & HIDEHUD_HEALTH ) || FStrEq( STRING( pev->targetname ), "turn_hud_on" ) )
 			pPlayer->m_iHideHUD &= ~(HIDEHUD_WEAPONS | HIDEHUD_HEALTH);
 		else
 			pPlayer->m_iHideHUD |= HIDEHUD_WEAPONS | HIDEHUD_HEALTH;

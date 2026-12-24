@@ -649,7 +649,7 @@ CBaseEntity	*CTalkMonster::EnumFriends( CBaseEntity *pPrevious, int listNumber, 
 	TraceResult tr;
 	Vector vecCheck;
 
-	pszFriend = m_szFriends[ FriendNumber(listNumber) ];
+	pszFriend = FriendName( FriendNumber(listNumber) );
 	while (pFriend = UTIL_FindEntityByClassname( pFriend, pszFriend ))
 	{
 		if (pFriend == this || !pFriend->IsAlive())
@@ -821,7 +821,7 @@ CBaseEntity *CTalkMonster :: FindNearestFriend(BOOL fPlayer)
 		if (fPlayer)
 			pszFriend = "player";
 		else
-			pszFriend = m_szFriends[FriendNumber(i)];
+			pszFriend = FriendName( FriendNumber(i) );
 
 		if (!pszFriend)
 			continue;
