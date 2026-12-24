@@ -3,6 +3,10 @@
 Work before 2026-12-21 (Git history starts that day) is summarised from the archived
 [PLAN.md](../archive/PLAN.md), which has the full reasoning for each fix.
 
+## 2026-12-24: release v0.2.0
+
+- First release with ready-made builds. New since `v0.1.0`: the entry below.
+
 ## 2026-12-24: fixes from `remake`
 
 **Saves made with an earlier `gunman.dll` do not load.**
