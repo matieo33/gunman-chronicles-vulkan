@@ -161,7 +161,98 @@
  	Con_Printf( "Saving game to %s...\n", name );
  
  	int version = SAVEGAME_VERSION;
-@@ -2103,7 +2113,242 @@
+@@ -2003,6 +2013,55 @@
+ 
+ /*
+ =============
++LoadPlayerWithoutLandmark
++
++The new level has no way back to the old one (mayan3a to mayan4 in Gunman Chronicles), so there is no common point to
++place things by. Bring over the player and the weapons only, the game puts the player at the start of the level.
++=============
++*/
++static qboolean LoadPlayerWithoutLandmark( const char *pOldLevel )
++{
++	SAVE_HEADER	header;
++	SAVERESTOREDATA	*pSaveData = LoadSaveData( pOldLevel );
++	uint		flags = FENTTABLE_PLAYER;
++	string_t		startspot = svgame.globals->startspot;
++	int		index = -1;
++
++	if( !pSaveData )
++		return false;
++
++	ParseSaveTables( pSaveData, &header, false );
++	EntityPatchRead( pSaveData, pOldLevel );
++
++	pSaveData->time = sv.time;
++	pSaveData->fUseLandmark = false;
++	VectorClear( pSaveData->vecLandmarkOffset );
++
++	while(( index = EntryInTable( pSaveData, sv.name, index )) >= 0 )
++		SetBits( flags, BIT( index ));
++
++	for( int i = 0; i < pSaveData->tableCount; i++ )
++	{
++		ENTITYTABLE *pTable = &pSaveData->pTable[i];
++		const char *classname = SV_GetString( pTable->classname );
++
++		// the weapons and their settings
++		if( !FBitSet( pTable->flags, FENTTABLE_PLAYER ) && Q_strncmp( classname, "weapon_", 7 ) && Q_strncmp( classname, "cust_", 5 ))
++			ClearBits( pTable->flags, flags );
++	}
++
++	// or else the game looks for a player start with the name of the landmark
++	svgame.globals->startspot = 0;
++	if( CreateEntityTransitionList( pSaveData, flags ))
++		EntityPatchWrite( pSaveData, pOldLevel );
++	svgame.globals->startspot = startspot;
++	SaveFinish( pSaveData );
++
++	return true;
++}
++
++/*
++=============
+ LoadAdjacentEnts
+ 
+ loading edicts from adjacency levels
+@@ -2022,6 +2081,21 @@
+ 
+ 	// build the adjacent map list
+ 	svgame.dllFuncs.pfnParmsChangeLevel();
++
++	// Gunman Chronicles: mayan3a and demo7 leave to mayan4 through the same place, but mayan4 only knows demo7
++	if( !Q_stricmp( sv.name, "mayan4" ) && !Q_stricmp( pOldLevel, "mayan3a" ) && !Q_strcmp( pLandmarkName, "mayan3ato4" ))
++	{
++		for( i = 0; i < currentLevelData.connectionCount; i++ )
++		{
++			LEVELLIST *level = &currentLevelData.levelList[i];
++
++			if( Q_stricmp( level->mapName, "demo7" ) || Q_strcmp( level->landmarkName, "demotomaya" ))
++				continue;
++
++			Q_strncpy( level->mapName, pOldLevel, sizeof( level->mapName ));
++			Q_strncpy( level->landmarkName, pLandmarkName, sizeof( level->landmarkName ));
++		}
++	}
+ 
+ 	for( i = 0; i < currentLevelData.connectionCount; i++ )
+ 	{
+@@ -2088,6 +2162,12 @@
+ 		}
+ 	}
+ 
++	if( !foundprevious )
++	{
++		Con_Printf( S_WARN "%s has no connection to %s, starting at the player start\n", sv.name, pOldLevel );
++		foundprevious = LoadPlayerWithoutLandmark( pOldLevel );
++	}
++
+ 	svgame.globals->pSaveData = NULL;
+ 
+ 	if( !foundprevious )
+@@ -2103,7 +2183,242 @@
  */
  int SV_LoadGameState( char const *level )
  {
@@ -405,7 +496,7 @@
  }
  
  /*
-@@ -2182,6 +2427,7 @@
+@@ -2182,6 +2497,7 @@
  		if( !LoadGameState( level, true ))
  			SV_SpawnEntities( level );
  		LoadAdjacentEnts( oldlevel, startspot );
@@ -413,7 +504,7 @@
  
  		if( sv_newunit.value )
  			ClearSaveDir();
-@@ -2315,7 +2561,7 @@
+@@ -2315,7 +2631,7 @@
  #endif // XASH_DEDICATED
  
  	SaveBuildComment( comment, sizeof( comment ));

@@ -3,6 +3,12 @@
 Work before 2026-12-21 (Git history starts that day) is summarised at the end. The full
 reasoning for each of those fixes is in `docs/archive/PLAN.md` in Git history (commit `291ed8c`).
 
+## 2026-12-23: level changes without a way back
+
+- Fixed: walking from `mayan3a` to `mayan4` stopped the game with "Can't find connection". The player now
+  arrives at the matching place, as from `demo7`.
+- From `mayan1` to `mayan0b`, which have no place in common, the player arrives at the start of the level with the weapons.
+
 ## 2026-12-23: sharper and brighter ray tracing, menu backgrounds
 
 - Fixed: the filters of patch 25 made the picture blurry and removed small shadows.

@@ -16,7 +16,7 @@
 | Hidden video options | Overbright, texture filtering and VBO are OpenGL features and are hidden under Vulkan |
 | OpenGL limitations | Ray tracing scope and cost: [OpenGL renderer](../rendering/gl/OVERVIEW.md#limitations) |
 | First visit to a map is slower | The game builds its own node graph because the shipped 32-bit files cannot be read |
-| Co-op: `mayan1`/`mayan0b` and `mayan3a`/`mayan4` | No common landmark in the map data, so the team starts at the first player start and nothing is carried over but gear. These links are outside the normal route |
+| `mayan1`/`mayan0b`, and in co-op `mayan3a`/`mayan4` | No common landmark in the map data, so the players start at the first player start and nothing is carried over but gear. These links are outside the normal route |
 | `/Zc:forScope-` is deprecated | MSVC warns (D9035) that a future version will remove it. The game source depends on it |
 | `printf` format mismatches | `src/game/dlls/nodes.cpp` lines 1276, 1885, 1890, 1895, 2008 (C4477, C4474), all in debug output |
 | Pointer cast to `int` | `src/game/cl_dll/entity.cpp:653-654`. Only seeds a sine phase; harmless |
