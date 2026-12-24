@@ -68,7 +68,7 @@ More: [architecture](docs/architecture/OVERVIEW.md), [the two renderers](docs/re
 | Branch | What it is |
 |---|---|
 | [`remake`](https://github.com/matieo33/gunman-chronicles-vulkan/tree/remake) | Default branch: the Remake described here |
-| [`vulkan`](https://github.com/matieo33/gunman-chronicles-vulkan/tree/vulkan) | The base game for a plain install: Vulkan only, stock menu, cheats locked. [Releases](https://github.com/matieo33/gunman-chronicles-vulkan/releases) are made from it |
+| [`vulkan`](https://github.com/matieo33/gunman-chronicles-vulkan/tree/vulkan) | The base game for a plain install: Vulkan only, stock menu, cheats locked. [Releases](https://github.com/matieo33/gunman-chronicles-vulkan/releases) `v0.x.0`; those of the Remake are `v0.x.0-remake` |
 
 Workflow: [contributing](docs/development/CONTRIBUTING.md). AI agents: [AGENTS.md](AGENTS.md).
 

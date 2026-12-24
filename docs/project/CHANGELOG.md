@@ -3,6 +3,10 @@
 Work before 2026-12-21 (Git history starts that day) is summarised at the end. The full
 reasoning for each of those fixes is in `docs/archive/PLAN.md` in Git history (commit `291ed8c`).
 
+## 2026-12-24: release v0.2.0-remake
+
+- First release of the Remake with ready-made builds. It holds everything below.
+
 ## 2026-12-24: branches merged
 
 - `feature/coop` is merged into `remake`, and `feature/unified-renderers`, which it contained, is gone. Fixes that apply to the base game were copied

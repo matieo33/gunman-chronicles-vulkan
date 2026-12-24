@@ -22,7 +22,7 @@ A decision that is hard to reverse or that others will question gets a [decision
 
 On 2026-12-24 `feature/coop`, which contained `feature/unified-renderers`, was merged into `remake`. Branch from `remake`.
 
-Tags: `v0.1.0` is the first release, on `vulkan`. `baseline-original-layout` is the project before the restructuring of 2026-12-21.
+Tags: `v0.1.0` is the first release, on `vulkan`, source only. From `v0.2.0` on there are builds: `v0.2.0` is on `vulkan`, `v0.2.0-remake` on `remake`. `baseline-original-layout` is the project before the restructuring of 2026-12-21.
 
 ## Never commit
 
