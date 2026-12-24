@@ -1,0 +1,202 @@
+--- a/ref/vk/shaders/sky.frag
++++ b/ref/vk/shaders/sky.frag
+@@ -23,8 +23,14 @@
+ 	return normalize(world_far - world_near);
+ }
+ 
++// The cubemap is sampled as sRGB, which ray tracing wants. The raster frame holds gamma values, so go back.
++vec3 linearToSRGB(vec3 c) {
++	return mix(c * 12.92, 1.055 * pow(c, vec3(1. / 2.4)) - 0.055, step(vec3(0.0031308), c));
++}
++
+ void main() {
+ 	const vec2 uv = gl_FragCoord.xy / ubo.resolution;
+ 	const vec3 direction = getDirection(uv);
+ 	out_color = texture(skybox, direction);
++	out_color.rgb = linearToSRGB(out_color.rgb);
+ }
+--- a/ref/vk/vk_brush.c
++++ b/ref/vk/vk_brush.c
+@@ -609,7 +609,8 @@
+ 		// an opposite winding order.
+ 		// SURF_UNDERWATER seems to be the right flag: it does seem to signal that the surface is
+ 		// lookint "out" from the water, directed towards "air".
+-		if (surf->flags & SURF_UNDERWATER)
++		// Without ray tracing there is no such problem, and the back surface is what you see from under water
++		if ((surf->flags & SURF_UNDERWATER) && vk_core.rtx)
+ 			return BrushSurface_Hidden;
+ 		//}
+ 
+--- a/ref/vk/vk_lightmap.c
++++ b/ref/vk/vk_lightmap.c
+@@ -397,9 +397,12 @@
+ 
+ static void LM_UploadSurfaceRegions( const model_t *model, int atlas_count, qboolean all_surfaces, qboolean dynamic )
+ {
+-	for( int i = 0; i < model->nummodelsurfaces; ++i )
+-	{
+-		msurface_t *const surf = model->surfaces + model->firstmodelsurface + i;
++	// a full rebuild (gamma, brightness) covers the brush entities' surfaces too, they share the world's array
++	const int first = all_surfaces ? 0 : model->firstmodelsurface;
++	const int count = all_surfaces ? model->numsurfaces : model->nummodelsurfaces;
++	for( int i = 0; i < count; ++i )
++	{
++		msurface_t *const surf = model->surfaces + first + i;
+ 		const qboolean dlighted = dynamic && surf->dlightframe == g_dlight_frame;
+ 		if( FBitSet( surf->flags, SURF_DRAWTILED ) || !surf->samples )
+ 			continue;
+--- a/ref/vk/vk_studio_model.c
++++ b/ref/vk/vk_studio_model.c
+@@ -10,6 +10,7 @@
+ 
+ typedef struct {
+ 	const studiohdr_t *studio_header_key;
++	qboolean attached;
+ 	r_studio_model_info_t info;
+ } r_studio_model_info_entry_t;
+ 
+@@ -210,6 +211,7 @@
+ 
+ 	r_studio_model_info_entry_t *entry = &g_studio_cache.models[g_studio_cache.models_count++];
+ 	entry->studio_header_key = hdr;
++	entry->attached = false;
+ 
+ 	DEBUG("Studio model %p(%s) hdr=%p(%s), sequences=%d:", mod, mod->name, hdr, hdr->name, hdr->numseq);
+ 	for (int i = 0; i < hdr->numseq; ++i) {
+@@ -242,7 +244,7 @@
+ 
+ 	for (int i = 0; i < g_studio_cache.models_count; ++i) {
+ 		r_studio_model_info_entry_t *const entry = g_studio_cache.models + i;
+-		if (entry->studio_header_key == hdr) {
++		if (entry->studio_header_key == hdr && !entry->attached) {
+ 			return &entry->info;
+ 		}
+ 	}
+@@ -250,6 +252,35 @@
+ 	WARN("Studio model \"%s\" wasn't preloaded. How did that happen?", hdr->name);
+ 
+ 	return R_StudioModelPreload(model);
++}
++
++const r_studio_model_info_t *getStudioAttachedModelInfo(const studiohdr_t *hdr) {
++	qboolean preloaded = false;
++	for (int i = 0; i < g_studio_cache.models_count; ++i) {
++		r_studio_model_info_entry_t *const entry = g_studio_cache.models + i;
++		if (entry->studio_header_key != hdr)
++			continue;
++		if (entry->attached)
++			return &entry->info;
++		preloaded = true;
++	}
++
++	if (!preloaded || g_studio_cache.models_count >= MAX_STUDIO_MODELS)
++		return NULL;
++
++	r_studio_model_info_entry_t *const entry = &g_studio_cache.models[g_studio_cache.models_count++];
++	entry->studio_header_key = hdr;
++	entry->attached = true;
++
++	const int submodels_count = studioModelGetSubmodels(hdr, NULL);
++	r_studio_submodel_info_t *const submodels = Mem_Calloc(vk_core.pool, sizeof(*submodels) * submodels_count);
++	studioModelGetSubmodels(hdr, submodels);
++	for (int i = 0; i < submodels_count; ++i)
++		submodels[i].is_dynamic = true;
++
++	entry->info.submodels_count = submodels_count;
++	entry->info.submodels = submodels;
++	return &entry->info;
+ }
+ 
+ void VK_StudioModelInit(void) {
+--- a/ref/vk/vk_studio_model.h
++++ b/ref/vk/vk_studio_model.h
+@@ -51,8 +51,12 @@
+ 
+ const r_studio_model_info_t *getStudioModelInfo(model_t *model);
+ 
++// For a model drawn with the bones of another one, as a weapon in a player's hands. All its submodels are dynamic,
++// whatever its own animations say. NULL if the model was not preloaded.
++const r_studio_model_info_t *getStudioAttachedModelInfo(const studiohdr_t *hdr);
++
+ // Entity model cache/pool
+-typedef struct {
++typedef struct r_studio_entity_model_s {
+ 	const studiohdr_t *studio_header;
+ 	const r_studio_model_info_t *model_info;
+ 
+@@ -62,6 +66,9 @@
+ 
+ 	int bodyparts_count;
+ 	r_studio_submodel_render_t **bodyparts;
++
++	// The model that this entity carries, see getStudioAttachedModelInfo()
++	struct r_studio_entity_model_s *attached;
+ } r_studio_entity_model_t;
+ 
+ void VK_StudioModelInit(void);
+--- a/ref/vk/vulkan/VSwapchain.c
++++ b/ref/vk/vulkan/VSwapchain.c
+@@ -1,5 +1,7 @@
+ #include "VSwapchain.h"
+ #include "VImage.h"
++#include "vk_core.h"
++#include "vk_common.h"
+ #include "std/profiler.h"
+ 
+ #include "eiface.h" // ARRAYSIZE
+@@ -24,7 +26,27 @@
+ 	uint32_t width, height;
+ 
+ 	uint32_t recreate_requested;
++	qboolean vsync;
+ } g_swapchain = {0};
++
++static qboolean wantVsync( void ) {
++	const cvar_t *const cv = gEngine.pfnGetCvarPointer( "gl_vsync" );
++	return !cv || cv->value != 0.f;
++}
++
++// FIFO is the only mode every driver has; without vsync take one that does not wait for the screen
++static VkPresentModeKHR choosePresentMode( qboolean vsync ) {
++	if( vsync )
++		return VK_PRESENT_MODE_FIFO_KHR;
++
++	const VkPresentModeKHR wanted[] = { VK_PRESENT_MODE_IMMEDIATE_KHR, VK_PRESENT_MODE_MAILBOX_KHR };
++	for( int w = 0; w < ARRAYSIZE( wanted ); ++w )
++		for( uint32_t i = 0; i < vk_core.surface.num_present_modes; ++i )
++			if( vk_core.surface.present_modes[i] == wanted[w] )
++				return wanted[w];
++
++	return VK_PRESENT_MODE_FIFO_KHR;
++}
+ 
+ // TODO move to common
+ static uint32_t clamp_u32(uint32_t v, uint32_t min, uint32_t max) {
+@@ -91,6 +113,7 @@
+ 
+ 	g_swapchain.width = new_width;
+ 	g_swapchain.height = new_height;
++	g_swapchain.vsync = wantVsync();
+ 
+ 	{
+ 		VkSwapchainCreateInfoKHR create_info = {
+@@ -106,9 +129,7 @@
+ 			.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
+ 			.preTransform = surface_caps.currentTransform,
+ 			.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
+-			.presentMode = VK_PRESENT_MODE_FIFO_KHR, // TODO caps, MAILBOX is better
+-			//.presentMode = VK_PRESENT_MODE_MAILBOX_KHR, // TODO caps, MAILBOX is better
+-			//.presentMode = VK_PRESENT_MODE_IMMEDIATE_KHR, // TODO caps, MAILBOX is better
++			.presentMode = choosePresentMode( g_swapchain.vsync ),
+ 			.clipped = VK_TRUE,
+ 			.oldSwapchain = g_swapchain.swapchain,
+ 			.minImageCount = surface_caps.minImageCount + 1,
+@@ -217,7 +238,7 @@
+ 
+ 	for (;;) {
+ 		// Check that swapchain has the same size
+-		if (!recreateSwapchainIfNeeded(!!g_swapchain.recreate_requested)) {
++		if (!recreateSwapchainIfNeeded(!!g_swapchain.recreate_requested || g_swapchain.vsync != wantVsync())) {
+ 			goto finalize;
+ 		}
+ 

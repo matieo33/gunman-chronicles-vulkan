@@ -7,7 +7,7 @@
 | Rebuilding can invalidate saves | Saves store functions as an offset from `GameDLLInit` in `gunman.dll`. Any change that moves code in the server DLL breaks older saves. Client and engine rebuilds are safe. See [64-bit porting](../porting/64BIT_PORTING.md#save-files) |
 | Ray tracing is black | The renderer takes its lights from per-map `.rad` files, which Gunman does not have. Play with `play_vulkan_raster.bat` |
 | `vk/patch: Too many map target entities` | Logged 167 times in one run. A `ref_vk` limit; not investigated |
-| Renderer gaps | Custom skyboxes, gamma, screen rotation and others only log `NOT_IMPLEMENTED`. See [rendering status](../rendering/OVERVIEW.md) |
+| Renderer gaps | Screen rotation, video textures and others only log `NOT_IMPLEMENTED`. See [rendering status](../rendering/OVERVIEW.md) |
 | Hidden video options | Overbright, detail textures, texture filtering, water ripples and VBO are OpenGL features and are hidden in the menu |
 | First visit to a map is slower | The game builds its own node graph because the shipped 32-bit files cannot be read |
 | `/Zc:forScope-` is deprecated | MSVC warns (D9035) that a future version will remove it. The game source depends on it |
@@ -20,6 +20,7 @@
 - A full playthrough. Known play tests cover a handful of maps.
 - Ray tracing after the ring allocator fix in patch 06.
 - The raster flashlight and the other round 9-12 fixes were built; no result of a play test is recorded.
+- The fixes brought over from `remake` on 2026-12-24. They were built and passed `test.ps1`, but were not tried in the game on this branch.
 - Multiplayer. Linux. Other GPUs.
 
 ## Not bugs

@@ -3,6 +3,22 @@
 Work before 2026-12-21 (Git history starts that day) is summarised from the archived
 [PLAN.md](../archive/PLAN.md), which has the full reasoning for each fix.
 
+## 2026-12-24: fixes from `remake`
+
+**Saves made with an earlier `gunman.dll` do not load.**
+
+- Fixed: crash when a scientist looked for friends, crash at startup at 3840x2160, and the game stopping on the way from `mayan3a` to `mayan4`.
+- Pushable blocks move the same at any frame rate and pulling them cannot launch the player (`sv_pushfix`, default 1).
+- Long sounds such as dialogue no longer stop for good when the player is out of earshot for a moment.
+- Vulkan: the sky was too dark, the built-in textures had wrong colours, and the water surface was not drawn when seen from below. Custom skies,
+  the gamma setting and the VSync switch work. The weapons of other players are drawn.
+- `fps_max` also works while VSync is on.
+- The window can be dragged between monitors with different scaling.
+- `map city2a` starts with a HUD and `map city1b` with a moving train.
+- Multiplayer: two players who join in the same second no longer get the same random numbers; a long unknown command cannot overflow a buffer.
+- The "Update" button is gone from the Configuration menu.
+- `build.ps1 -Target game` works after the project folder was moved.
+
 ## 2026-12-22: branches renamed
 
 - `release` is now `vulkan` (the base game) and `main` is now `remake` (custom features, still the default). Older entries use the old names.

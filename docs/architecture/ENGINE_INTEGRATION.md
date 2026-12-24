@@ -27,10 +27,18 @@ file (`dlls/hl.def`). Shared struct layouts are checked by `scripts/check_abi.py
 | Patch | Contents |
 |---|---|
 | `engine/03_video_sound_fixes` | Video mode and window state, HUD layout after resizing, saved renderer name, sound de-duplication (`s_dedupe_ms`) |
-| `engine/05_ref_vk_fixes` | Renderer: loading screens, late-loaded models, view model depth range, raster flashlight, light pool, sky names, studio events |
+| `engine/05_ref_vk_fixes` | Renderer: loading screens, late-loaded models, view model depth range, raster flashlight, light pool, sky names, studio events, custom skies, built-in textures, gamma |
 | `engine/06_engine_64bit_fixes` | Function names in saves, staging ring size and diagnostics, ring allocator fix |
+| `engine/11_ref_vk_more_fixes` | Renderer: sky brightness, water seen from below, VSync switch, gamma in lightmaps, weapons of other players |
+| `engine/14_unheard_sounds_continue` | `s_mix.c`: a sound out of earshot runs on silently instead of being dropped |
+| `engine/17_level_change_without_way_back` | `mayan3a` leads to the same place in `mayan4` as `demo7`; any other level without a way back to the last one starts at the player start instead of stopping the game |
+| `engine/20_window_monitors` | Per-monitor DPI awareness version 2, so that a window can be dragged between monitors of different scaling |
+| `engine/22_server_security` | `COM_SecureRandom` for seeds and challenges |
+| `engine/26_fps_limit_vsync` | With `engine/03`: `fps_max` also applies while VSync is on (`Host_MaxFPS`) |
 | `ui/04_mainui_video_options` | Hides OpenGL-only video options |
 | `ui/07_freevgui_fixes` | freevgui load crash, image loading, seek results |
+| `ui/12_mainui_no_update` | No "Update" button in the Configuration menu |
+| `ui/13_mainui_4k_font` | Font texture page grows to fit large fonts; 4K crashed without it |
 | `ui/08_mainui_no_background_map` | The menu never loads a map behind itself, even if the game folder lists one |
 | `engine/09_no_cheats` | `sv_cheats` is read-only and stays 0, also in developer mode |
 

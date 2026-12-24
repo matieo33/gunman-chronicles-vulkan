@@ -1,7 +1,7 @@
 # Rendering overview
 
 The renderer is `ref_vk`, a Vulkan 1.3 renderer for Xash3D written by w23 and contributors. This project uses it at a pinned commit
-and changes it with patch 05 and parts of patch 06. There is no separate project renderer.
+and changes it with patches 05 and 11 and parts of patch 06. There is no separate project renderer.
 
 All source paths in `docs/rendering/` are relative to `external/xash3d-fwgs/ref/vk/`. The descriptions were made by reading the code
 at commit `c3c8dad5` on 2026-12-21.
@@ -16,9 +16,10 @@ at commit `c3c8dad5` on 2026-12-21.
 | Loading screens that keep the last frame | Implemented by patch 05 | |
 | Hardware ray tracing | Experimental | Needs KHR ray tracing extensions. Black maps in Gunman: no `.rad` light files |
 | Ray traced denoising, reflections, spatial reconstruction | Experimental | Upstream, controlled by `rt_*` cvars |
-| Gamma, screen rotation and scale, custom skybox calls, `GL_UpdateTexture` | Not implemented | Functions exist and only log |
+| Gamma, custom skyboxes, VSync switch | Implemented by patches 05 and 11 | Not play tested on this branch |
+| Screen rotation and scale, `GL_UpdateTexture` | Not implemented | Functions exist and only log |
 | Choosing a GPU (`vk_device_target_id`) | Not implemented | The cvar exists, the selection code is disabled |
-| VSync off, HDR output | Not implemented | Present mode and image format are fixed |
+| HDR output | Not implemented | The image format is fixed |
 | Post-processing: bloom, FXAA, colour grading, SSAO | Planned | See the [roadmap](../project/ROADMAP.md) |
 
 47 places call `PRINT_NOT_IMPLEMENTED`, 38 of them in `vk_rmain.c`.

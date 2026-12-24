@@ -1,0 +1,82 @@
+--- a/engine/common/host.c
++++ b/engine/common/host.c
+@@ -492,6 +492,33 @@
+ 
+ /*
+ ===================
++Host_MaxFPS
++
++fps_max, also while vsync is on. 0 if there is no limit
++===================
++*/
++static double Host_MaxFPS( void )
++{
++	double fps = host_maxfps.value;
++
++	if( !gl_vsync.value )
++		return fps;
++
++	// some drivers ignore vsync, so never let the game run completely unlimited
++	if( fps <= 0.0 )
++		return MAX_FPS_HARD;
++
++	// a limit right at the refresh rate would now and then miss a refresh. Leave the pace to vsync then
++	const double refresh = Platform_GetRefreshRate();
++
++	if( fps > refresh * 0.97 && fps < refresh * 1.1 )
++		return refresh * 1.1;
++
++	return fps;
++}
++
++/*
++===================
+ Host_CalcFPS
+ 
+ compute actual FPS for various modes
+@@ -512,9 +539,7 @@
+ 	}
+ 	else if( Host_IsSinglePlayerGame( ))
+ 	{
+-		// vsync is expected to limit the framerate, but some drivers
+-		// ignore it, so never let the game run completely unlimited
+-		fps = gl_vsync.value ? MAX_FPS_HARD : host_maxfps.value;
++		fps = Host_MaxFPS();
+ 	}
+ 	else if( !SV_Active() && COM_IsGoldSrcProtocol( CL_Protocol( )) && cls.state != ca_disconnected && cls.state < ca_validate )
+ 	{
+@@ -524,16 +549,11 @@
+ 	{
+ 		const double max_fps = fps_override.value ? MAX_FPS_HARD : MAX_FPS_SOFT;
+ 
+-		if( gl_vsync.value )
++		fps = Host_MaxFPS();
++		if( fps == 0.0 )
+ 			fps = max_fps;
+-		else
+-		{
+-			fps = host_maxfps.value;
+-			if( fps == 0.0 )
+-				fps = max_fps;
+-
+-			fps = bound( MIN_FPS, fps, max_fps );
+-		}
++
++		fps = bound( MIN_FPS, fps, max_fps );
+ 	}
+ #endif
+ 
+--- a/engine/platform/platform.h
++++ b/engine/platform/platform.h
+@@ -514,6 +514,11 @@
+ void Platform_Minimize_f( void );
+ ref_window_type_t R_GetWindowHandle( void **handle, ref_window_type_t type );
+ void VID_Info_f( void );
++#if XASH_SDL == 2
++int Platform_GetRefreshRate( void );
++#else
++static inline int Platform_GetRefreshRate( void ) { return 0; } // unknown
++#endif
+ 
+ //
+ // in_evdev.c

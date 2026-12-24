@@ -1,0 +1,66 @@
+--- a/engine/common/common.c
++++ b/engine/common/common.c
+@@ -14,6 +14,9 @@
+ */
+ 
+ #if defined( ALLOCA_H )
++#ifdef _WIN32
++#define _CRT_RAND_S // rand_s
++#endif
+ #include ALLOCA_H
+ #endif
+ #include "common.h"
+@@ -43,6 +46,34 @@
+ };
+ 
+ static int idum = 0;
++
++/*
++================
++COM_SecureRandom
++
++31 bits from the system. For everything that another computer must not guess: COM_RandomLong repeats
++itself in two games that start in the same second, and its next numbers follow from the last ones.
++================
++*/
++int COM_SecureRandom( void )
++{
++	unsigned int value = 0;
++#if XASH_WIN32
++	if( rand_s( &value ))
++		value = 0;
++#else
++	FILE *f = fopen( "/dev/urandom", "rb" );
++	if( f )
++	{
++		if( fread( &value, sizeof( value ), 1, f ) != 1 )
++			value = 0;
++		fclose( f );
++	}
++#endif
++	if( !value )
++		value = (unsigned int)time( NULL ) ^ (unsigned int)( Platform_DoubleTime() * 1000000.0 );
++	return value & 0x7FFFFFFF;
++}
+ 
+ #define MAX_RANDOM_RANGE	0x7FFFFFFFUL
+ #define IA		16807
+@@ -98,7 +129,7 @@
+ void GAME_EXPORT COM_SetRandomSeed( int lSeed )
+ {
+ 	if( lSeed ) idum = lSeed;
+-	else idum = -time( NULL );
++	else idum = -( COM_SecureRandom() | 1 );
+ 
+ 	if( 1000 < idum )
+ 		idum = -idum;
+--- a/engine/common/common.h
++++ b/engine/common/common.h
+@@ -840,6 +840,7 @@
+ int Cmd_CheckMapsList( int fRefresh );
+ void COM_SetRandomSeed( int lSeed );
+ int COM_RandomLong( int lMin, int lMax );
++int COM_SecureRandom( void );
+ float COM_RandomFloat( float fMin, float fMax );
+ qboolean LZSS_IsCompressed( const byte *source, size_t input_len );
+ uint LZSS_GetActualSize( const byte *source, size_t input_len );

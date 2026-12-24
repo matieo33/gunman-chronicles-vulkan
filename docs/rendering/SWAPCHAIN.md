@@ -5,7 +5,7 @@
 | Property | Value |
 |---|---|
 | Format | `B8G8R8A8_UNORM`, fixed. sRGB is not used because the image needs storage usage |
-| Present mode | FIFO, so VSync is always on |
+| Present mode | FIFO with VSync; without it (`gl_vsync 0`) immediate or mailbox if the driver has them |
 | Image count | Surface minimum + 1 |
 | Depth | One image shared by all frames; `D32_SFLOAT` is the first choice |
 | Usage | Colour attachment and transfer source; with ray tracing also transfer destination and storage |

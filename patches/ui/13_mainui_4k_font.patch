@@ -1,0 +1,16 @@
+--- a/3rdparty/mainui/font/BaseFontBackend.cpp
++++ b/3rdparty/mainui/font/BaseFontBackend.cpp
+@@ -95,7 +95,12 @@
+ 		return;
+ 	}
+ 
+-	CBMP bmp( MAX_PAGE_SIZE, MAX_PAGE_SIZE );
++	// A glyph must fit the first page. Large fonts (the title font at 4K) are taller than the default one.
++	int pageSize = MAX_PAGE_SIZE;
++	while( pageSize < height + 2 || pageSize < maxWidth )
++		pageSize *= 2;
++
++	CBMP bmp( pageSize, pageSize );
+ 	byte *rgbdata = bmp.GetTextureData();
+ 	bmp_t *hdr = bmp.GetBitmapHdr();
+ 

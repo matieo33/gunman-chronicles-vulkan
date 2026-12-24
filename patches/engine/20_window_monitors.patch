@@ -1,0 +1,13 @@
+--- a/engine/platform/sdl2/sys_sdl2.c
++++ b/engine/platform/sdl2/sys_sdl2.c
+@@ -109,7 +109,9 @@
+ 		SDL_LogSetAllPriority( SDL_LOG_PRIORITY_ERROR );
+ 
+ #if XASH_WIN32
+-	SDL_SetHint( SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitor" );
++	// v2, not "permonitor": with v1 SDL takes the position Windows suggests for a rescaled window but keeps the old
++	// size, so a window dragged to a monitor with another scaling is thrown back over the border again and again
++	SDL_SetHint( SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2" );
+ 	// TODO: disabled for now
+ 	// try to test it better when we'll come back to highdpi support issue
+ 	// SDL_SetHint( SDL_HINT_WINDOWS_DPI_SCALING, "1" );
