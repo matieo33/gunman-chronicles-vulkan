@@ -190,11 +190,12 @@ texture_remaster\venv\Scripts\python -m pip install spandrel onnx onnxscript
 
 ### Models on disk
 
-In `texture_remaster/models`, with `SHA256SUMS`. Every model with a published hash matched it; Texel publishes none.
+The three models in the recipe (GTAV RGT-S, TextureDAT2, Texel-4) are in `texture_remaster/models`. The rejected ones, `venv/`, `working/` and
+`gametest/` were deleted on 2026-12-24; to repeat the tests, install the packages again, download the models from the table and compare them with `SHA256SUMS`. Every model with a published hash matched it; Texel publishes none.
 
 | File | Source | Licence | State |
 |---|---|---|---|
-| Texel-4, Texel-4.2 (ONNX) | [Hugging Face](https://huggingface.co/TheRizzlers) | Non-commercial; CC0 | Tested |
+| Texel-4, Texel-4.2 (ONNX; 4.2 rejected) | [Hugging Face](https://huggingface.co/TheRizzlers) | Non-commercial; CC0 | Tested |
 | [GTAV RGT-S Dither](https://openmodeldb.info/models/4x-Textures-GTAV-rgt-s-dither), [TextureDAT2](https://openmodeldb.info/models/4x-TextureDAT2-otf) (ONNX) | [Phhofm releases](https://github.com/Phhofm/models/releases) | CC-BY-4.0 | Tested |
 | [FSDedither](https://openmodeldb.info/models/4x-FSDedither), [FSDedither Riven](https://openmodeldb.info/models/4x-FSDedither-Riven) | OpenModelDB links | GPL-3.0 | Converted to ONNX, rejected |
 | [Manga109Attempt](https://openmodeldb.info/models/4x-Manga109Attempt) | OpenModelDB link | CC-BY-4.0 | Converted to ONNX, rejected |

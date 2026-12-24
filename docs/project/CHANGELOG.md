@@ -3,6 +3,12 @@
 Work before 2026-12-21 (Git history starts that day) is summarised at the end. The full
 reasoning for each of those fixes is in `docs/archive/PLAN.md` in Git history (commit `291ed8c`).
 
+## 2026-12-24: branches merged
+
+- `feature/coop` is merged into `remake`, and `feature/unified-renderers`, which it contained, is gone. Fixes that apply to the base game were copied
+  to `vulkan`.
+- The rejected upscaling models and the working files of the texture tests are no longer on the owner's disk ([how to get them back](../research/TEXTURE_REMASTER.md#models-on-disk)).
+
 ## 2026-12-23: level changes without a way back
 
 - Fixed: walking from `mayan3a` to `mayan4` stopped the game with "Can't find connection". The player now
