@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/3rdparty/mainui/menus/PathTracing.cpp
-@@ -0,0 +1,410 @@
+@@ -0,0 +1,416 @@
 +/*
 +Path tracing pages: settings of ref_rt (Xash-RT Improved), which has nothing in common with ref_vk's ray tracing page
 +*/
@@ -39,6 +39,8 @@
 +{
 +	{ PT_CHOICE, "rt_upscale_method", "Upscaler", "Draws fewer pixels and rebuilds the full picture. Automatic takes the best one for this card.", 0, 0, 0,
 +		{ "Automatic", "Off", "AMD FSR", "NVIDIA DLSS" }, { -1, 0, 1, 2 }},
++	{ PT_CHOICE, "rt_upscale_fsr", "FSR version", "FSR 3.1 is several milliseconds faster per frame, but edges flicker more in motion.", 0, 0, 0,
++		{ "Newest", "3.1 (faster)" }, { 0, 3 }},
 +	{ PT_CHOICE, "rt_upscale_quality", "Upscaler quality", "Native draws every pixel and only smooths edges. Performance draws a quarter of them.", 0, 0, 0,
 +		{ "Native", "Quality", "Balanced", "Performance", "Ultra performance" }, { 1, 2, 3, 4, 5 }},
 +	{ PT_SLIDER, "rt_renderscale", "Render scale", "Share of the resolution that is drawn, in percent. Only without an upscaler.", 20, 100, 5 },
@@ -50,6 +52,7 @@
 +		{ "ReBLUR", "RELAX" }, { 0, 1 }},
 +	{ PT_SLIDER, "rt_shadowrays", "Shadowed bounces", "How many bounces of the light get their own shadows.", 1, 4, 1 },
 +	{ PT_CHECK, "rt_indir2bounces", "Second light bounce", "Light bounces twice: brighter, softer rooms." },
++	{ PT_CHECK, "rt_indir_half", "Shared bounced light", "Neighbouring pixels share their bounced light. Faster, a little more noise in motion." },
 +	{ PT_SLIDER, "rt_reflrefr_depth", "Reflection depth", "How many mirrors, panes and water surfaces a ray passes.", 1, 10, 1 },
 +	{ PT_CHOICE, "rt_volume_type", "Light in the air", "Beams and haze. Simple is a plain distance haze.", 0, 0, 0,
 +		{ "Off", "Full", "Simple" }, { 0, 1, 2 }},
@@ -87,14 +90,14 @@
 +	{ PT_CHECK, "rt_ef_nv", "Night vision", "Green night vision picture with a wide light of its own." },
 +};
 +
-+// upscaler quality, shadowed bounces, second bounce, reflection depth, light in the air
-+static const char *const ptPresetCvars[] = { "rt_upscale_quality", "rt_shadowrays", "rt_indir2bounces", "rt_reflrefr_depth", "rt_volume_type" };
-+static const float ptPresets[4][5] =
++static const char *const ptPresetCvars[] = { "rt_upscale_quality", "rt_shadowrays", "rt_indir2bounces", "rt_reflrefr_depth", "rt_volume_type",
++	"rt_upscale_fsr", "rt_indir_half", "rt_indir2rays", "rt_lightgrid_half" };
++static const float ptPresets[4][9] =
 +{
-+	{ 4, 1, 0, 2, 2 },	// Performance
-+	{ 3, 2, 1, 6, 1 },	// Balanced, the renderer's defaults
-+	{ 2, 2, 1, 6, 1 },	// Quality
-+	{ 1, 4, 1, 10, 1 },	// Best
++	{ 4, 1, 0, 2, 2, 3, 1, 1, 1 },	// Performance
++	{ 3, 2, 1, 6, 1, 0, 1, 1, 1 },	// Balanced, the renderer's defaults
++	{ 2, 2, 1, 6, 1, 0, 1, 1, 1 },	// Quality
++	{ 1, 4, 1, 10, 1, 0, 0, 2, 0 },	// Best
 +};
 +
 +class CMenuPathTracing : public CMenuFramework
@@ -213,7 +216,7 @@
 +	{
 +		bool same = true;
 +
-+		for( int i = 0; i < 5; i++ )
++		for( int i = 0; i < 9; i++ )
 +			same = same && EngFuncs::GetCvarFloat( ptPresetCvars[i] ) == ptPresets[p][i];
 +		if( same ) return p;
 +	}
@@ -228,7 +231,7 @@
 +
 +	if( p < 4 )
 +	{
-+		for( int i = 0; i < 5; i++ )
++		for( int i = 0; i < 9; i++ )
 +			EngFuncs::CvarSetValue( ptPresetCvars[i], ptPresets[p][i] );
 +	}
 +	Refresh();
@@ -238,6 +241,8 @@
 +{
 +	for( int i = 0; i < numItems; i++ )
 +		EngFuncs::ClientCmdF( true, "reset %s\n", items[i].cvar );
++	for( int i = 0; hasPresets && i < 9; i++ ) // some of them have no control of their own
++		EngFuncs::ClientCmdF( true, "reset %s\n", ptPresetCvars[i] );
 +	EngFuncs::ClientCmd( true, "reset rt_tnmp_saturation_g; reset rt_tnmp_saturation_b\n" );
 +	Refresh();
 +}
@@ -292,6 +297,7 @@
 +
 +	Enable( "rt_upscale_method", fsr || dlss );
 +	Enable( "rt_upscale_quality", upscaling );
++	Enable( "rt_upscale_fsr", upscaling && fsr && EngFuncs::GetCvarFloat( "rt_upscale_method" ) != 2.0f );
 +	Enable( "rt_renderscale", !upscaling );
 +	Enable( "rt_framegen", EngFuncs::GetCvarFloat( "_rt_framegen_available" ) || EngFuncs::GetCvarFloat( "_rt_dlss_framegen_available" ));
 +	Enable( "rt_volume_illumgrid", EngFuncs::GetCvarFloat( "rt_volume_type" ) == 1.0f );

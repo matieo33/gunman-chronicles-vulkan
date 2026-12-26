@@ -482,7 +482,7 @@
  
  	int			curBrushSurface;
  	qboolean	curBrushSurfaceIsSky;
-@@ -922,21 +924,20 @@
+@@ -922,29 +924,32 @@
  	void RT_ParseStaticLightEntities( void );
  void RT_UploadAllLights( void );
  void RT_TryAddParticleLight( const cl_entity_t* e );
@@ -508,7 +508,19 @@
  		rt_renderscale,
  		rt_upscale_method,
  		rt_upscale_quality,
-@@ -952,7 +953,10 @@
+ 		rt_sharpen,
+ 
++        rt_upscale_fsr,
+         rt_denoiser,
+         rt_shadowrays,
+ 		rt_indir2bounces,
++		rt_indir2rays,
++		rt_indir_half,
++		rt_lightgrid_half,
+ 		
+ 		rt_normalmap_stren,
+ 	rt_normalmap_stren_water,
+@@ -952,7 +957,10 @@
  	rt_emis_maxscrcolor,
  	rt_emis_additive_dflt,
  	rt_emis_additive_brush,
@@ -519,7 +531,7 @@
  
  		
  	    rt_tnmp_ev100_min,
-@@ -965,7 +969,8 @@
+@@ -965,7 +973,8 @@
  	    rt_tnmp_crosstalk_b,
  		
  		rt_sky,
@@ -529,7 +541,7 @@
  
  		rt_sun,
  		rt_sun_diameter,
-@@ -976,16 +981,12 @@
+@@ -976,16 +985,12 @@
  		rt_flsh_angle,
  		rt_flsh_r,
  		rt_flsh_u,
@@ -547,7 +559,7 @@
  	rt_light_radius,
  		
  	rt_reflrefr_depth,
-@@ -1003,8 +1004,6 @@
+@@ -1003,8 +1008,6 @@
  		rt_norms_studio,
  		rt_norms_brush,
  
@@ -556,7 +568,7 @@
  		rt_texture_nearest,
  		rt_particles_notex,
  
-@@ -1039,23 +1038,16 @@
+@@ -1039,23 +1042,16 @@
  		rt_nv_noise,
  		rt_nv_vignette,
  		
@@ -583,7 +595,7 @@
  		_rt_dlss_framegen_max,
 --- a/ref/rt/gl_opengl.c
 +++ b/ref/rt/gl_opengl.c
-@@ -1328,11 +1328,10 @@
+@@ -1328,16 +1328,19 @@
  
  
  
@@ -596,8 +608,17 @@
 +	CVAR_DEF_T( rt_upscale_quality,			"3",	"0 - off, 1 - native aa, 2 - quality, 3 - balanced, 4 - perf, 5 - ultra perf" )
  	CVAR_DEF_T( rt_sharpen,					"0",	"image sharpening" )
  
++	CVAR_DEF_T( rt_upscale_fsr,				"0",	"version of FSR: 0 - newest of the driver, 3 - FSR 3.1, faster" )
  	CVAR_DEF_T( rt_denoiser,				"0",	"0 - ReBLUR, 1 - RELAX" )
-@@ -1345,39 +1344,39 @@
+     CVAR_DEF_T( rt_shadowrays,				"2",	"max depth of shadow ray casts" )
+ 	CVAR_DEF_T( rt_indir2bounces,			"1",	"2 bounces for indirect" )
++	CVAR_DEF_T( rt_indir2rays,				"1",	"rays for the second bounce, 1 or 2" )
++	CVAR_DEF_T( rt_indir_half,				"1",	"trace indirect light for every second pixel, the others share it" )
++	CVAR_DEF_T( rt_lightgrid_half,			"1",	"refresh half of the light grid each frame" )
+ 
+ 	CVAR_DEF_T( rt_normalmap_stren,			"1",	"" )
+ 	CVAR_DEF_T( rt_normalmap_stren_water,	"1",	"normal map influence for water" )
+@@ -1345,39 +1348,39 @@
  	CVAR_DEF_T( rt_emis_maxscrcolor,		"16",	"burn on-screen emissive colors" )
  	CVAR_DEF_T( rt_emis_additive_dflt,		"0.01",	"" )
  	CVAR_DEF_T( rt_emis_additive_brush,		"1.0",	"" )
@@ -649,7 +670,7 @@
  	CVAR_DEF_T( rt_light_radius,			"0.02",	"default radius for original lights (in meters)")
  
      CVAR_DEF_T( rt_reflrefr_depth,			"6",	"max depth of reflect/refract") 
-@@ -1394,9 +1393,8 @@
+@@ -1394,9 +1397,8 @@
  	CVAR_DEF_T( rt_norms_studio,			"1",	"use original normals for studio models" )
  	CVAR_DEF_T( rt_norms_brush,				"1",	"use original normals for brushes" )
  
@@ -661,7 +682,7 @@
  	CVAR_DEF_T( rt_particles_notex,			"0",	"don't use texture for particles" )
  
  	CVAR_DEF_T( rt_volume_type,				"1",	"0 - none, 1 - volumetric, 2 - distance based" )
-@@ -1424,28 +1422,23 @@
+@@ -1424,28 +1426,23 @@
      CVAR_DEF_T( rt_ef_chraber,				"0.1",	"chromatic aberration intensity" )
      CVAR_DEF_T( rt_ef_vintage,				"0",	"[0, 4] vintage effects, disabled if rt_renderscale>0" )
      CVAR_DEF_T( rt_ef_water,				"1",	"warp screen while under water" )
@@ -693,7 +714,7 @@
      CVAR_DEF_T( _rt_framegen_available,		"0",	"internal variable; for menu" )
      CVAR_DEF_T( _rt_dlss_framegen_available,	"0",	"internal variable; for menu" )
      CVAR_DEF_T( _rt_dlss_framegen_max,		"0",	"internal variable; for menu" )
-@@ -1510,6 +1503,9 @@
+@@ -1510,6 +1507,9 @@
  }
  
  #if XASH_RAYTRACING
@@ -703,7 +724,7 @@
  static void PrintMessage( const char *pMessage, RgMessageSeverityFlags severity, void *pUserData )
  {
  	if( severity & RG_MESSAGE_SEVERITY_VERBOSE )
-@@ -1519,10 +1515,52 @@
+@@ -1519,10 +1519,52 @@
  
  	if( severity & RG_MESSAGE_SEVERITY_ERROR )
  	{
@@ -757,7 +778,7 @@
  }
  #endif
  
-@@ -1538,49 +1576,45 @@
+@@ -1538,49 +1580,45 @@
  
  	GL_InitCommands();
  	GL_InitRandomTable();
@@ -822,7 +843,7 @@
  #endif
  
  			.pOverrideFolderPath = "rt/",
-@@ -1627,8 +1661,17 @@
+@@ -1627,8 +1665,17 @@
  		RgResult r = rgCreateInstance( &info, &rg_instance );
  		if( r != RG_RESULT_SUCCESS )
  		{
@@ -841,7 +862,7 @@
  
  		gEngfuncs.Cvar_SetValue(
  			"_rt_fsr3_available",
-@@ -1741,14 +1784,17 @@
+@@ -1741,14 +1788,17 @@
  #endif
  
  	// shut down OS specific OpenGL stuff like contexts, etc.
@@ -866,7 +887,7 @@
  }
  
  /*
-@@ -2003,6 +2049,12 @@
+@@ -2003,6 +2053,12 @@
  }
  
  #if XASH_RAYTRACING
@@ -879,7 +900,7 @@
  #define EMPTY_LINKAGE extern
  #define EMPTY_FUNCTION( name ) APIENTRY p##name
  
-@@ -2958,8 +3010,10 @@
+@@ -2958,8 +3014,10 @@
  			.pTextureName = rt_texture_2d ? rt_state.curTexture2DName : NULL,
  			.textureFrame = 0,
  			.color        = rgUtilPackColorByte4D( 255, 255, 255, 255 ),
@@ -892,7 +913,7 @@
                                  : ( rt_raster_blend && rt_raster_additive
                                      ? RT_CVAR_TO_FLOAT( rt_emis_additive_dflt )
                                      : 0.0f ),
-@@ -2970,15 +3024,14 @@
+@@ -2970,15 +3028,14 @@
  	}
  	else if( curtype == RT_BATCH_TYPE_STUDIO )
  	{
@@ -912,7 +933,7 @@
  
  		uint8_t alpha = ( uint8_t )bound( 0.0f, 255.0f * tr.blend, 255.0f );
  
-@@ -3014,15 +3067,16 @@
+@@ -3014,15 +3071,16 @@
  														 rt_state.curStudioWeaponModel,
  														 rt_state.curStudioGlend ),
  			.flags =
@@ -933,7 +954,7 @@
  			.pEditorInfo  = NULL,
  		};
  
-@@ -3142,9 +3196,9 @@
+@@ -3142,9 +3200,9 @@
  					.pTextureName = rt_state.curTexture2DName,
  					.pPixels      = pixels,
  					.size         = { width, height },
@@ -945,7 +966,7 @@
  										? RG_SAMPLER_FILTER_LINEAR
  										: RG_SAMPLER_FILTER_AUTO,
  					.addressModeU = rt_state.curTextureClamped ? RG_SAMPLER_ADDRESS_MODE_CLAMP
-@@ -3217,6 +3271,17 @@
+@@ -3217,6 +3275,17 @@
  
  static GLenum    rt_matrix_mode = 0;
  static matrix4x4 rt_matrix_proj = { 0 };
@@ -963,7 +984,7 @@
  
  void pglMatrixMode( GLenum mode )
  {
-@@ -3242,10 +3307,13 @@
+@@ -3242,10 +3311,13 @@
  {
  	if( rt_matrix_mode == GL_PROJECTION )
  	{
@@ -1562,7 +1583,15 @@
      }
  
      if( quality <= 0 )
-@@ -1743,7 +1461,6 @@
+@@ -1675,6 +1393,7 @@
+     }
+ 
+     pDst->sharpenTechnique = GetSharpenTechniqueFromCvar();
++    pDst->fsrMajorVersion  = RT_CVAR_TO_UINT32( rt_upscale_fsr );
+ 
+     if( effective_method > 0 )
+     {
+@@ -1743,7 +1462,6 @@
  #if XASH_WIN32
  	R_NudgePresent();
  #endif
@@ -1570,7 +1599,7 @@
  
  #if XASH_RAYTRACING
  	{
-@@ -1772,7 +1489,7 @@
+@@ -1772,7 +1490,7 @@
  			? rgUtilGetDlssgMaxGeneratedFrames( rg_instance )
  			: ( rgUtilIsFrameGenerationAvailable( rg_instance ) ? 1u : 0u );
  
@@ -1579,7 +1608,17 @@
  		{
  			if( fg_req > max_fg_frames )
  			{
-@@ -1903,7 +1620,7 @@
+@@ -1816,6 +1534,9 @@
+                                 ? RG_DENOISER_MODE_RELAX
+                                 : RG_DENOISER_MODE_REBLUR,
+ 			.directionalLightIntensityMult = RT_CVAR_TO_FLOAT( rt_sun_scale ),
++			.secondBounceRayCount = RT_CVAR_TO_INT32( rt_indir2rays ) == 1 ? 1 : 2,
++			.indirectHalfRate     = RT_CVAR_TO_BOOL( rt_indir_half ),
++			.lightGridHalfRate    = RT_CVAR_TO_BOOL( rt_lightgrid_half ),
+ 		};
+ 
+ 		RgDrawFrameTonemappingParams tnmp_params = {
+@@ -1903,7 +1624,7 @@
  			.pNext                       = &refl_refr_params,
  			.skyType                     = ( ENGINE_GET_PARM( PARM_CONNSTATE ) == ca_active && RI.isSkyVisible ) ? RG_SKY_TYPE_RASTERIZED_GEOMETRY : RG_SKY_TYPE_COLOR,
  			.skyColorDefault             = { 0, 0, 0 },
@@ -1588,7 +1627,7 @@
  			.skyColorSaturation          = RT_CVAR_TO_FLOAT( rt_sky_saturation ),
  			.skyViewerPosition           = RT_VEC3( RI.rvp.vieworigin ),
  			.pSkyCubemapTextureName      = NULL,
-@@ -1982,17 +1699,11 @@
+@@ -1982,17 +1703,11 @@
  			.xMultiplier           = 0.5f,
  		};
  
@@ -1607,7 +1646,7 @@
  			.pWaves               = ENGINE_GET_PARM( PARM_CONNSTATE ) == ca_active ? &waves_effect : NULL,
  			.pCRT                 = &crt_effect,
  			.pNightVision         = &nv_effect,
-@@ -2007,7 +1718,7 @@
+@@ -2007,7 +1722,7 @@
  								RG_DRAW_FRAME_RAY_CULL_WORLD_1_BIT | RG_DRAW_FRAME_RAY_CULL_SKY_BIT,
  			.presentPrevFrame = skipframe,
  			.currentTime      = gEngfuncs.pfnTime(),
@@ -1616,7 +1655,7 @@
  			.pParams          = &posteffect_params,
  		};
  
-@@ -2015,8 +1726,7 @@
+@@ -2015,8 +1730,7 @@
  		matrix4x4* v = ( matrix4x4* )&info.view;
  		Matrix4x4_Transpose( *v, RI.worldviewMatrix );
  

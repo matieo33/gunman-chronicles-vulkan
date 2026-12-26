@@ -15,7 +15,7 @@ patched, and the game's own DLLs built from decompiled source. Windows x64, C/C+
 | Both renderers: differences, where code goes | [guide](docs/rendering/OVERVIEW.md) |
 | OpenGL renderer | `external/xash3d-fwgs/ref/gl` · `patches/renderer/gl` · [guide](docs/rendering/gl/OVERVIEW.md) |
 | Vulkan renderer | `external/xash3d-fwgs/ref/vk` · `patches/renderer/vk` · [guide](docs/rendering/vk/OVERVIEW.md) |
-| Path tracing renderer | `external/xash3d-fwgs/ref/rt` · `patches/renderer/rt` · [guide](docs/rendering/rt/OVERVIEW.md) |
+| Path tracing renderer | `external/xash3d-fwgs/ref/rt` · `patches/renderer/rt` · its library `external/RayTracedGL1` · `patches/rtgl1` · [guide](docs/rendering/rt/OVERVIEW.md) |
 | Engine, console, subtitles | `external/xash3d-fwgs/engine` · [guide](docs/architecture/ENGINE_INTEGRATION.md) |
 | Main menu | `external/xash3d-fwgs/3rdparty/mainui` · [guide](docs/architecture/UI_INTEGRATION.md) |
 | Original game files, code before the 64-bit fixes | `reference/` (read-only, local) · [guide](reference/README.md) |
@@ -37,7 +37,8 @@ patched, and the game's own DLLs built from decompiled source. Windows x64, C/C+
    `stage.ps1 -RunDir <folder>`. The `RUN_ME_rebuild_*` files stage into `run/`.
 2. **Tell the user when a change to `src/game/dlls`, `pm_shared` or a shared header will break saves.** Almost all do
    ([why](docs/porting/64BIT_PORTING.md#save-files)).
-3. **Engine edits are lost unless they are in a patch.** After editing `external/xash3d-fwgs`, run `patches.py refresh` and commit the patch.
+3. **Engine edits are lost unless they are in a patch.** After editing `external/xash3d-fwgs`, run `patches.py refresh` and commit the patch. The same goes for
+   `external/RayTracedGL1` (`patches.py refresh external\RayTracedGL1`).
    Do not edit patch files by hand. Do not use `apply --force` on edits you did not make.
 4. **Do not change the layout of structs** in `src/game/engine`, `src/game/common` or `src/game/pm_shared` headers. The engine has its own copy.
 5. **Never put a pointer in `int` or `long`.** Both are 32-bit here.

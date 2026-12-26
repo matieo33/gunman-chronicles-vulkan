@@ -9,7 +9,7 @@ It has nothing to do with the ray tracing of `ref_vk`, which is another program 
 | Module | `ref_rt.dll`, `RayTracedGL1.dll`, the AMD and NVIDIA libraries beside it, and the folder `rt/` (shaders, noise, waves, materials) |
 | Source | `ref/rt` in the engine folder: `ref/gl` of [boofiboi/xash-rt](https://github.com/boofiboi/xash-rt) v1.3.0, copied there by `scripts/patches.py` |
 | Project changes | [patches/renderer/rt](../../../patches/renderer/rt) |
-| Library | `external/RayTracedGL1`, used unchanged, built by `scripts/build_rtgl1.ps1` into `build/rtgl1/dist` |
+| Library | `external/RayTracedGL1` with [patches/rtgl1](../../../patches/rtgl1), built by `scripts/build_rtgl1.ps1` into `build/rtgl1/dist` |
 | Gunman data | `src/compat/rt/data/textures.json`, written by `scripts/rt_materials.py`; the waves by `scripts/rt_water_normal.py` |
 | Settings | `rt.cfg`; menu: Video, pages Path tracing, Lighting and Picture |
 | Launcher | `play_pathtracing.bat`, or Video modes in the menu |
@@ -26,7 +26,7 @@ It used 2.1 GB of video memory at 1920x1080 (Balanced, RX 6650 XT, 2026-12-26).
 |---|---|
 | Path tracing: direct light, shadows, one or two bounces, reflections, refraction | Yes |
 | Noise filters ReBLUR and RELAX (NVIDIA NRD) | Yes, on any card |
-| Upscaling: AMD FSR 4 (the driver falls back to 3.1 or 2.3) | Yes |
+| Upscaling: AMD FSR 4 (the driver falls back to 3.1 or 2.3), or FSR 3.1 by choice | Yes |
 | Frame generation: AMD FSR, 2x | Yes. The graphics device is set up for it at start, so turning it on asks for a restart |
 | Upscaling: NVIDIA DLSS | Built in, needs a GeForce RTX card. **Not tested**: the development PC has an AMD card |
 | Frame generation: NVIDIA DLSS, up to 4x | Not available: it needs NVIDIA's `sl.interposer.dll`, which this project does not fetch |
@@ -67,20 +67,28 @@ The menu greys out what the card cannot do. It reads this from the renderer (`_r
 
 ## Where the time goes
 
-Milliseconds on the graphics card, 1920x1080, Balanced, `mayan1`, RX 6650 XT, 2026-12-26. Measured at 20 fps with timestamps in a temporary copy of the library.
+Milliseconds on the graphics card, 1920x1080, Balanced, RX 6650 XT, 2026-12-26. Measured at 20 fps with timestamps in a temporary copy of the library.
+"Before" has the four options below off. The card changes its clock at this load, so whole frames vary by about 1 ms between runs.
 
-| Part | ms |
-|---|---|
-| Indirect light (`rt_indir2bounces 0` saves 1.9) | 8.0 |
-| FSR 4.1.2, which the driver chooses (FSR 3.1.6, tried for comparison: about 1) | 6.6 |
-| Direct light, with the first choice of lights | 4.4 |
-| Primary, reflection and refraction rays | 3.3 |
-| Light grid, computed anew every frame | 2.4 |
-| Noise filter | 1.7 |
-| Acceleration structures | 1.2 |
-| Whole frame, with the rest | 29.6 |
+| Part (`rust2a`) | Before | The defaults and FSR 3.1 |
+|---|---|---|
+| Indirect light | 10.8 | 4.7 |
+| Upscaler and small passes: FSR 4.1.2, or 3.1.6 | 5.8 | 0.9 |
+| Direct light, with the first choice of lights | 5.5 | 5.5 |
+| Primary, reflection and refraction rays | 3.9 | 3.9 |
+| Light grid | 2.6 | 1.3 |
+| Whole frame, with the rest | 33.4 | 20.9 |
 
-The processor needed about 6.5 ms for the same frame. `rt_shadowrays` and `rt_denoiser` make almost no difference.
+| Option | Default | Saves (`mayan1`, FSR on `rust2a`) | Effect on the picture |
+|---|---|---|---|
+| `rt_upscale_fsr 3`: FSR 3.1 instead of the newest | 0 | 4 to 5 ms | Jagged edges for a few frames after the view changes; the same when still |
+| `rt_indir_half 1`: indirect rays for half the pixels, in a checkerboard that changes sides each frame; the rest start from a neighbour's sample. Glossy surfaces are traced in full | 1 | 2.1 ms | About a tenth more noise in the first two frames after a cut, then none that could be measured |
+| `rt_indir2rays 1`: one ray for the second bounce instead of two | 1 | 1.4 ms | None that could be measured |
+| `rt_lightgrid_half 1`: half the cells of the light grid get new samples each frame | 1 | 1.3 ms | None that could be measured |
+
+The pictures were compared at 960x540 in four places: 2, 8 and 60 frames after dropping all history, against the full version, with the difference between two
+runs of the full version as the yardstick. `rt_indir2bounces 0` saves about 2 ms more, but rooms get darker. `rt_shadowrays` and `rt_denoiser` make almost no difference.
+The processor needed about 6.5 ms for a frame.
 
 ## Limits
 

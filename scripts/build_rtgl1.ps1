@@ -7,9 +7,12 @@ Enter-VisualStudio
 if (-not $env:VULKAN_SDK) { throw "VULKAN_SDK is not set (install the LunarG Vulkan SDK and open a new shell)" }
 if (-not (Test-Path "$RtglDir\Source\External\NRD\CMakeLists.txt")) { throw "RayTracedGL1 not found in $RtglDir (run scripts\fetch_deps.ps1)" }
 
+Invoke-Checked "Applying patches" { python -I "$PSScriptRoot\patches.py" apply $RtglDir }
+
 $out = Join-Path $BuildDir "rtgl1"
 $bin = Join-Path $out $Type
 $dist = Join-Path $out "dist"
+Remove-Item "$dist\source.txt" -ErrorAction SilentlyContinue   # written again when everything below has worked
 New-Item -ItemType Directory -Force $bin, "$dist\bin", "$dist\rt\shaders" | Out-Null
 
 $ErrorActionPreference = "Continue"   # Windows PowerShell turns redirected stderr lines into errors
@@ -30,4 +33,5 @@ Copy-Item ($need | ForEach-Object { Join-Path $bin $_ }) "$dist\bin" -Force -Err
 Copy-Item "$bin\RayTracedGL1.lib" $dist -Force -ErrorAction Stop
 Copy-Item "$RtglDir\Tools\BlueNoise_LDR_RGBA_128.ktx2" "$dist\rt" -Force -ErrorAction Stop
 Invoke-Checked "Making the water waves" { python -I "$PSScriptRoot\rt_water_normal.py" "$dist\rt\WaterNormal_n.ktx2" }
+Set-Content "$dist\source.txt" (Get-RtglStamp) -Encoding Ascii
 Write-Host "RayTracedGL1: $($need.Count) libraries in $dist\bin (DLSS: $dlss)"

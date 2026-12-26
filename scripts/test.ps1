@@ -9,6 +9,7 @@ function Step([string]$Name, [scriptblock]$Command) {
   catch { Write-Host $_ -ForegroundColor Red; $results[$Name] = "FAILED" }
 }
 Step "Engine matches patches" { python -I "$PSScriptRoot\patches.py" check $EngineDir }
+Step "Library matches patches" { python -I "$PSScriptRoot\patches.py" check $RtglDir }
 Step "Documentation links"    { python -I "$PSScriptRoot\check_docs.py" }
 Step "Engine/game ABI"        { python -I "$PSScriptRoot\check_abi.py" $EngineDir }
 Step "Game DLLs load"         { ctest --test-dir "$BuildDir\x64" -C Release --output-on-failure --no-tests=error }

@@ -44,8 +44,8 @@ On the development PC a clean engine build takes about 50 seconds and the game D
 
 ### Path tracing library
 
-`build_engine.ps1` calls `build_rtgl1.ps1` when `build\rtgl1\dist` is missing. It compiles RayTracedGL1 and 50 shaders once, which takes several minutes, and
-downloads NVIDIA NRI while configuring. Delete `build\rtgl1` to build it again after changing its pin in `config.ps1`. Licences: [dependencies](../project/DEPENDENCIES.md#fetched-dependencies).
+`build_engine.ps1` calls `build_rtgl1.ps1` when `build\rtgl1\dist` is missing or was made from another commit or other patches (`source.txt` there). It applies `patches/rtgl1`, compiles RayTracedGL1 and 50 shaders once, which takes several minutes, and
+downloads NVIDIA NRI while configuring. After editing `external/RayTracedGL1`, run `build_rtgl1.ps1` yourself. Licences: [dependencies](../project/DEPENDENCIES.md#fetched-dependencies).
 
 ## CMake directly
 

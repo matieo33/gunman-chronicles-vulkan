@@ -13,7 +13,8 @@ Invoke-Checked "Applying patches" { python -I "$PSScriptRoot\patches.py" apply $
 if (-not (Test-Path "$FfmpegDir\lib\avformat.lib")) { throw "FFmpeg not found in $FfmpegDir (run scripts\fetch_deps.ps1)" }
 
 $rtgl = Join-Path $BuildDir "rtgl1\dist"
-if (-not (Test-Path "$rtgl\RayTracedGL1.lib") -or -not (Test-Path "$rtgl\bin\RayTracedGL1.dll")) { & "$PSScriptRoot\build_rtgl1.ps1" }
+$built = if (Test-Path "$rtgl\source.txt") { Get-Content "$rtgl\source.txt" } else { "" }
+if ($built -ne (Get-RtglStamp)) { & "$PSScriptRoot\build_rtgl1.ps1" }
 
 $out = Join-Path $BuildDir "engine"
 $ErrorActionPreference = "Continue"   # Windows PowerShell turns redirected stderr lines into errors

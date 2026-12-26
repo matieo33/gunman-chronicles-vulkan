@@ -84,3 +84,4 @@ if ($WithDlss) {
 Write-Host "RayTracedGL1 at $RtglCommit"
 
 Invoke-Checked "Applying patches" { python -I "$PSScriptRoot\patches.py" apply $EngineDir }
+Invoke-Checked "Applying patches to RayTracedGL1" { python -I "$PSScriptRoot\patches.py" apply $RtglDir }

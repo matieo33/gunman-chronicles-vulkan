@@ -17,6 +17,12 @@ function Invoke-Checked([string]$What, [scriptblock]$Command) {
   if ($LASTEXITCODE -ne 0) { throw "$What failed (exit code $LASTEXITCODE)" }
 }
 
+# Identifies the source of the path tracing library: its commit and our patches. build_rtgl1.ps1 leaves it beside the result.
+function Get-RtglStamp {
+  $patches = Get-ChildItem "$PSScriptRoot\..\patches\rtgl1\*.patch" | Sort-Object Name | ForEach-Object { (Get-FileHash $_.FullName -Algorithm SHA256).Hash }
+  (@($RtglCommit) + $patches) -join " "
+}
+
 function Find-VisualStudio {
   $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
   if (-not (Test-Path $vswhere)) { return $null }

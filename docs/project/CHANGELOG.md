@@ -11,6 +11,9 @@ reasoning for each of those fixes is in `docs/archive/PLAN.md` in Git history (c
 - A renderer that cannot start now says why, and the game goes on with the one used before.
 - Water, lava, lamps and glass of Gunman's maps have materials for it (`src/compat/rt`). The glowing textures were found again from the lightmaps of the maps.
 - Its lamps and sun have the colours of the map, holograms are see-through, and muzzle flashes and beams are as bright as under OpenGL.
+- Faster: bounced light is traced for half the pixels and shared with their neighbours, its second bounce uses one ray, and the light grid is refreshed in
+  halves. On the test card a frame takes 5 to 7 ms less, with no difference that could be seen. "FSR version" 3.1 in the menu saves another 4 to 5 ms, with rougher
+  edges in motion; the Performance preset uses it. [Measurements](../rendering/rt/OVERVIEW.md#where-the-time-goes).
 - Fixed: flames made of a model, such as the engines of the ships in `city1a`, were solid black.
 - Fixed: Vulkan stopped with `assert slot->refcount == 0` on quit after a film in the menu. The renderer had no texture for films and used the slot for "no texture".
 - The build needs about 1.5 GB more in `external/` and `build/`; the library is built once. [How](../development/BUILDING.md#path-tracing-library).

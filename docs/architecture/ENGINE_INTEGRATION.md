@@ -68,6 +68,9 @@ The checkout in `external/xash3d-fwgs` is not versioned by this repository. **Th
    owns it. For files no patch owns yet, add `--new patches/engine/19_short_name.patch`.
 3. Check and commit: `python -I scripts/patches.py check external/xash3d-fwgs`, then commit the patch files.
 
+The path tracing library works the same way with `external/RayTracedGL1` as the folder; its patches are in `patches/rtgl1`. `01_faster_lighting` adds the
+[speed options](../rendering/rt/OVERVIEW.md#where-the-time-goes) and the choice of the FSR version.
+
 Rules the tool enforces: a file belongs to one patch only, and applying never overwrites an edit made by hand. If a build stops
 with "edited by hand since the last apply", do step 2, or discard the edit with `apply --force`.
 

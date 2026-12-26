@@ -1,0 +1,409 @@
+--- a/Include/RTGL1/RTGL1.h
++++ b/Include/RTGL1/RTGL1.h
+@@ -737,6 +737,16 @@
+     const float*    pLightstyleValues;
+     RgDenoiserMode  denoiserMode;
+     float           directionalLightIntensityMult;
++    // Rays for the second bounce, if enableSecondBounceForIndirect. 1 or 2.
++    // Default: 2
++    uint32_t        secondBounceRayCount;
++    // Trace indirect rays for every second pixel, the other half takes the samples of its neighbors.
++    // Glossy surfaces are always traced in full.
++    // Default: false
++    RgBool32        indirectHalfRate;
++    // Resample every second cell of the light grid, the other half is kept from the previous frame.
++    // Default: false
++    RgBool32        lightGridHalfRate;
+ } RgDrawFrameIlluminationParams;
+ 
+ typedef struct RgDrawFrameVolumetricParams
+@@ -971,6 +981,8 @@
+     RgBool32                    resetUpscalerHistory;
+     RgBool32                    enableFrameGeneration;
+     uint32_t                    frameGenerationNumGeneratedFrames;
++    // Major version of FSR upscaling. 0 is the newest one that the driver has, also if the wanted one is not there.
++    uint32_t                    fsrMajorVersion;
+ } RgDrawFrameRenderResolutionParams;
+ 
+ typedef struct RgDrawFrameLightmapParams
+--- a/Source/DrawFrameInfo.h
++++ b/Source/DrawFrameInfo.h
+@@ -46,6 +46,7 @@
+             .resetUpscalerHistory              = false,
+             .enableFrameGeneration             = false,
+             .frameGenerationNumGeneratedFrames = 1,
++            .fsrMajorVersion                   = 0,
+         };
+     };
+ 
+@@ -69,6 +70,9 @@
+             .pLightstyleValues                           = nullptr,
+             .denoiserMode                                = RG_DENOISER_MODE_REBLUR,
+             .directionalLightIntensityMult               = 1.0f,
++            .secondBounceRayCount                        = 2,
++            .indirectHalfRate                            = false,
++            .lightGridHalfRate                           = false,
+         };
+     };
+ 
+--- a/Source/Generated/GenerateShaderCommon.py
++++ b/Source/Generated/GenerateShaderCommon.py
+@@ -604,8 +604,8 @@
+ 
+     (TYPE_UINT32,       1,      "changedLightCountCur",             1),
+     (TYPE_UINT32,       1,      "changedLightCountPrev",            1),
+-    (TYPE_UINT32,       1,      "_changedLightsPad0",               1),
+-    (TYPE_UINT32,       1,      "_changedLightsPad1",               1),
++    (TYPE_UINT32,       1,      "indirectHalfRate",                 1),
++    (TYPE_UINT32,       1,      "lightGridHalfRate",                1),
+     (TYPE_UINT32,       4,      "changedLightIndicesCur",           CONST["MAX_CHANGED_LIGHTS_COUNT"] // 4),
+     (TYPE_UINT32,       4,      "changedLightIndicesPrev",          CONST["MAX_CHANGED_LIGHTS_COUNT"] // 4),
+ 
+--- a/Source/Generated/ShaderCommonC.h
++++ b/Source/Generated/ShaderCommonC.h
+@@ -290,8 +290,8 @@
+     float volumeLightMult;
+     uint32_t changedLightCountCur;
+     uint32_t changedLightCountPrev;
+-    uint32_t _changedLightsPad0;
+-    uint32_t _changedLightsPad1;
++    uint32_t indirectHalfRate;
++    uint32_t lightGridHalfRate;
+     uint32_t changedLightIndicesCur[32];
+     uint32_t changedLightIndicesPrev[32];
+     int32_t instanceGeomInfoOffset[48];
+--- a/Source/Generated/ShaderCommonGLSL.h
++++ b/Source/Generated/ShaderCommonGLSL.h
+@@ -285,8 +285,8 @@
+     float volumeLightMult;
+     uint changedLightCountCur;
+     uint changedLightCountPrev;
+-    uint _changedLightsPad0;
+-    uint _changedLightsPad1;
++    uint indirectHalfRate;
++    uint lightGridHalfRate;
+     uvec4 changedLightIndicesCur[8];
+     uvec4 changedLightIndicesPrev[8];
+     ivec4 instanceGeomInfoOffset[12];
+--- a/Source/PathTracer.cpp
++++ b/Source/PathTracer.cpp
+@@ -202,7 +202,7 @@
+     TraceRays( params.cmd, SBT_INDEX_RAYGEN_DIRECT, params.width, params.height );
+ }
+ 
+-void PathTracer::TraceIndirectllumination( const TraceParams& params )
++void PathTracer::TraceIndirectllumination( const TraceParams& params, bool halfRate )
+ {
+     using FI = FramebufferImageIndex;
+     {
+@@ -214,7 +214,11 @@
+         params.framebuffers->BarrierMultiple( params.cmd, params.frameIndex, fs );
+ 
+ 
+-        TraceRays( params.cmd, SBT_INDEX_RAYGEN_INDIRECT_INIT, params.width, params.height );
++        // half rate: one invocation for a pair of pixels
++        TraceRays( params.cmd,
++                   SBT_INDEX_RAYGEN_INDIRECT_INIT,
++                   halfRate ? ( params.width + 1 ) / 2 : params.width,
++                   params.height );
+     }
+     {
+         CmdLabel label( params.cmd, "Indirect illumination - Final" );
+--- a/Source/PathTracer.h
++++ b/Source/PathTracer.h
+@@ -77,7 +77,7 @@
+     void        TraceReflectionRefractionRays( const TraceParams& params );
+     void        CalculateInitialReservoirs( const TraceParams& params );
+     void        TraceDirectllumination( const TraceParams& params );
+-    void        TraceIndirectllumination( const TraceParams& params );
++    void        TraceIndirectllumination( const TraceParams& params, bool halfRate );
+     void        TraceVolumetric( const TraceParams& params );
+ 
+ private:
+--- a/Source/RenderResolutionHelper.h
++++ b/Source/RenderResolutionHelper.h
+@@ -53,6 +53,7 @@
+         upscaledHeight = windowHeight;
+ 
+         upscaleTechnique = params.upscaleTechnique;
++        fsrMajorVersion  = params.fsrMajorVersion;
+         sharpenTechnique = params.sharpenTechnique;
+         resolutionMode   = params.resolutionMode;
+ 
+@@ -191,6 +192,7 @@
+     }
+     bool  IsUpscaleEnabled() const { return IsAmdFsrEnabled() || IsNvDlssEnabled(); }
+     RgRenderUpscaleTechnique GetUpscaleTechnique() const { return upscaleTechnique; }
++    uint32_t                 GetFsrMajorVersion() const { return fsrMajorVersion; }
+ 
+     float GetAmdFsrSharpness() const { return 1.0f; } // 0.0 - max, 1.0 - min
+ 
+@@ -230,6 +232,7 @@
+     uint32_t                 upscaledHeight = 0;
+ 
+     RgRenderUpscaleTechnique upscaleTechnique = RG_RENDER_UPSCALE_TECHNIQUE_LINEAR;
++    uint32_t                 fsrMajorVersion  = 0;
+     RgRenderSharpenTechnique sharpenTechnique = RG_RENDER_SHARPEN_TECHNIQUE_NONE;
+     RgRenderResolutionMode   resolutionMode   = RG_RENDER_RESOLUTION_MODE_CUSTOM;
+ };
+--- a/Source/Shaders/CmLightGridBuild.comp
++++ b/Source/Shaders/CmLightGridBuild.comp
+@@ -47,6 +47,23 @@
+ {
+     const int arrayIndex = int(gl_GlobalInvocationID.x);
+     const ivec3 cellIndex = arrayIndexToCell(arrayIndex);
++
++    // half rate: cells take turns in a 3D checkerboard, the others keep the previous frame's sample
++    if (globalUniform.lightGridHalfRate != 0 && 
++        ((uint(cellIndex.x + cellIndex.y + cellIndex.z) + globalUniform.frameId) & 1u) != 0)
++    {
++        Reservoir kept = loadLightSample_Prev(arrayIndex);
++        const uint selected_curFrame = 
++            kept.selected != LIGHT_INDEX_NONE ? lightSources_Index_PrevToCur[kept.selected] : UINT32_MAX;
++
++        // a light that is gone needs a new sample
++        if (selected_curFrame != UINT32_MAX && selected_curFrame != LIGHT_INDEX_NONE)
++        {
++            kept.selected = selected_curFrame;
++            storeLightSample(kept, arrayIndex);
++            return;
++        }
++    }
+ 
+     const vec3 cellCenter = getCellWorldCenter(cellIndex);
+     const float cellRadius = getCellRadius();
+--- a/Source/Shaders/RtRaygenIndirect.inl
++++ b/Source/Shaders/RtRaygenIndirect.inl
+@@ -152,14 +152,19 @@
+                                                         bounceDir_Second0,
+                                                         oneOverPdf_Second0);
+ 
+-        float oneOverPdf_Second1;
+-        const vec3 bounceDir_Second1 = getDiffuseBounce(seed, 3, hitSurf.normal, oneOverPdf_Second1);
+-        vec3 secondBounce1 = processSecondDiffuseBounce(seed, 
+-                                                        hitSurf,
+-                                                        bounceDir_Second1,
+-                                                        oneOverPdf_Second1);
+-
+-        diffuse += (secondBounce0 + secondBounce1) * 0.5;
++        if (globalUniform.indirSecondBounce > 1)
++        {
++            float oneOverPdf_Second1;
++            const vec3 bounceDir_Second1 = getDiffuseBounce(seed, 3, hitSurf.normal, oneOverPdf_Second1);
++            vec3 secondBounce1 = processSecondDiffuseBounce(seed, 
++                                                            hitSurf,
++                                                            bounceDir_Second1,
++                                                            oneOverPdf_Second1);
++
++            secondBounce0 = (secondBounce0 + secondBounce1) * 0.5;
++        }
++
++        diffuse += secondBounce0;
+     }
+ 
+     SampleIndirect s;
+@@ -223,10 +228,25 @@
+ 
+ 
+ 
++// Half rate: rays are traced for a checkerboard of pixels that changes sides every frame,
++// so all 4 neighbors of a skipped pixel are traced. The others reuse samples in the final pass.
++bool isIndirectPixTraced(const ivec2 pix)
++{
++    return globalUniform.indirectHalfRate == 0 || 
++           ((uint(pix.x + pix.y) + globalUniform.frameId) & 1u) == 0;
++}
++
++// A sample of another pixel is of no use for a sharp reflection
++bool isTooGlossyForHalfRate(const float roughness)
++{
++    return getDiffuseWeight(roughness) < 0.5;
++}
++
++
++
+ #ifdef RT_RAYGEN_INDIRECT_INIT
+-void main()
+-{
+-    const ivec2 pix = ivec2(gl_LaunchIDEXT.xy);
++void traceInitialSample(const ivec2 pix)
++{
+     const uint seed = getRandomSeed(pix, globalUniform.frameId);
+     uint salt = RANDOM_SALT_RESAMPLE_INDIRECT_BASE;
+ 
+@@ -243,6 +263,31 @@
+     SampleIndirect initial = processIndirect( seed, surf, oneOverSourcePdf );
+ 
+     restirIndirect_StoreInitialSample( pix, initial, oneOverSourcePdf );
++}
++
++void main()
++{
++    if (globalUniform.indirectHalfRate == 0)
++    {
++        traceInitialSample(ivec2(gl_LaunchIDEXT.xy));
++        return;
++    }
++
++    // one of two horizontal neighbors is always traced
++    ivec2 pix = ivec2(gl_LaunchIDEXT.x * 2, gl_LaunchIDEXT.y);
++    pix.x += isIndirectPixTraced(pix) ? 0 : 1;
++    const ivec2 other = ivec2(pix.x ^ 1, pix.y);
++
++    if (pix.x < int(globalUniform.renderWidth))
++    {
++        traceInitialSample(pix);
++    }
++    if (other.x < int(globalUniform.renderWidth) && 
++        !isSkyPix(other) && 
++        isTooGlossyForHalfRate(texelFetch(framebufMetallicRoughness_Sampler, other, 0).g))
++    {
++        traceInitialSample(other);
++    }
+ }
+ #endif // RT_RAYGEN_INDIRECT_INIT
+ 
+@@ -273,9 +318,6 @@
+     {
+         return;
+     }
+-
+-
+-    ReservoirIndirect combined = loadInitialSampleAsReservoir( pix );
+ 
+ 
+     // assuming that pix is checkerboarded
+@@ -284,6 +326,36 @@
+     const float depthCur          = texelFetch( framebufDepthWorld_Sampler, pix, 0 ).r;
+     const vec2  posPrev           = getPrevScreenPos( framebufMotion_Sampler, pix );
+ 
++
++    ReservoirIndirect combined = emptyReservoirIndirect();
++    if( isIndirectPixTraced( pix ) || isTooGlossyForHalfRate( surf.roughness ) )
++    {
++        combined = loadInitialSampleAsReservoir( pix );
++    }
++    else
++    {
++        // start with the sample of a neighbor on the same surface
++        const ivec2 offsets[ 4 ] = { ivec2( 1, 0 ), ivec2( -1, 0 ), ivec2( 0, 1 ), ivec2( 0, -1 ) };
++        const uint  first        = uint( rnd16( seed, salt++ ) * 4.0 );
++
++        for( uint i = 0; i < 4; i++ )
++        {
++            const ivec2 pp = pix + offsets[ ( first + i ) & 3u ];
++
++            if( testPixInRenderArea( pp, chRenderArea ) && !isSkyPix( pp ) &&
++                testSurfaceForReuseIndirect( chRenderArea,
++                                             pp,
++                                             depthCur,
++                                             texelFetch( framebufDepthWorld_Sampler, pp, 0 ).r,
++                                             surf.normal,
++                                             texelFetchNormal( pp ) ) )
++            {
++                combined = loadInitialSampleAsReservoir( pp );
++                break;
++            }
++        }
++    }
++
+     int spatialSamplesCount = int( SPATIAL_SAMPLES_INDIR * getDiffuseWeight( surf.roughness ) );
+ 
+ 
+@@ -340,6 +412,7 @@
+             {
+                 vec2 rndOffset = rnd8_4( seed, salt++ ).xy * 2.0 - 1.0;
+                 pp = pix + ivec2( rndOffset * SPATIAL_RADIUS_INDIR );
++                pp.x ^= isIndirectPixTraced( pp ) ? 0 : 1;
+             }
+ 
+             {
+--- a/Source/UpscalerFSR4.cpp
++++ b/Source/UpscalerFSR4.cpp
+@@ -195,6 +195,7 @@
+                 list += ", ";
+             }
+             list += versionNames[ i ] ? versionNames[ i ] : "unknown";
++            versions.emplace_back( versionIds[ i ], versionNames[ i ] ? versionNames[ i ] : "" );
+         }
+         debug::Info( "FSR4: available upscaler providers: {}", list );
+     }
+@@ -273,6 +274,25 @@
+     createDesc.maxRenderSize  = { resolutionState.renderWidth, resolutionState.renderHeight };
+     createDesc.maxUpscaleSize = { resolutionState.upscaledWidth, resolutionState.upscaledHeight };
+     createDesc.fpMessage      = FfxMessageCallback;
++
++    ffxOverrideVersion overrideDesc = {};
++    if( majorVersion != 0 )
++    {
++        const std::string prefix = std::to_string( majorVersion ) + ".";
++        const auto        found  = std::ranges::find_if(
++            versions, [ & ]( const auto& v ) { return v.second.starts_with( prefix ); } );
++        if( found != versions.end() )
++        {
++            overrideDesc.header.type  = FFX_API_DESC_TYPE_OVERRIDE_VERSION;
++            overrideDesc.header.pNext = createDesc.header.pNext;
++            overrideDesc.versionId    = found->first;
++            createDesc.header.pNext   = &overrideDesc.header;
++        }
++        else
++        {
++            debug::Warning( "FSR4: the driver has no FSR {}, using the newest version", majorVersion );
++        }
++    }
+ 
+     ffxReturnCode_t ret =
+         ffxState->funcs.CreateContext( &ffxState->context, &createDesc.header, nullptr );
+@@ -314,6 +334,16 @@
+     bool                                   resetAccumulation )
+ {
+     assert( nearPlane > 0.0f && nearPlane < farPlane );
++
++    if( majorVersion != renderResolution.GetFsrMajorVersion() )
++    {
++        majorVersion  = renderResolution.GetFsrMajorVersion();
++        contextFailed = false;
++        if( loaderAvailable )
++        {
++            OnFramebuffersSizeChange( renderResolution.GetResolutionState() );
++        }
++    }
+ 
+     if( !loaderAvailable || contextFailed )
+     {
+--- a/Source/UpscalerFSR4.h
++++ b/Source/UpscalerFSR4.h
+@@ -47,6 +47,9 @@
+     bool                        loaderAvailable{ false };
+     bool                        isContextCreated{ false };
+     bool                        contextFailed{ false };
++    uint32_t                    majorVersion{ 0 }; // 0 -- the newest one
++    // versions that the driver has, the newest one is first
++    std::vector< std::pair< uint64_t, std::string > > versions;
+ };
+ 
+ }
+--- a/Source/VulkanDevice.cpp
++++ b/Source/VulkanDevice.cpp
+@@ -317,7 +317,11 @@
+ 
+         gu->maxBounceShadowsLights     = params.maxBounceShadows;
+         gu->polyLightSpotlightFactor   = std::max( 0.0f, params.polygonalLightSpotlightFactor );
+-        gu->indirSecondBounce          = !!params.enableSecondBounceForIndirect;
++        gu->indirSecondBounce          = params.enableSecondBounceForIndirect
++                                             ? std::clamp( params.secondBounceRayCount, 1u, 2u )
++                                             : 0;
++        gu->indirectHalfRate           = !!params.indirectHalfRate;
++        gu->lightGridHalfRate          = !!params.lightGridHalfRate;
+         gu->lightIndexIgnoreFPVShadows = lightManager->GetLightIndexForShaders(
+             currentFrameState.GetFrameIndex(), params.lightUniqueIdIgnoreFirstPersonViewerShadows );
+         gu->cellWorldSize       = std::max( params.cellWorldSize, 0.001f );
+@@ -622,7 +626,7 @@
+ 
+         pathTracer->CalculateInitialReservoirs( params );
+         pathTracer->TraceDirectllumination( params );
+-        pathTracer->TraceIndirectllumination( params );
++        pathTracer->TraceIndirectllumination( params, uniform->GetData()->indirectHalfRate != 0 );
+         pathTracer->TraceVolumetric( params );
+ 
+         bool resetHistory =

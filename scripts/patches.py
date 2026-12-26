@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Apply, check or regenerate the patches kept in patches/ against the engine checkout.
+"""Apply, check or regenerate the patches kept in patches/ against the engine or the path tracing library.
 
     python -I scripts/patches.py apply   <engine dir> [--force]
     python -I scripts/patches.py check   <engine dir>
     python -I scripts/patches.py refresh <engine dir> [--new patches/engine/NN_name.patch]
+
+With the RayTracedGL1 checkout as <engine dir>, the same commands work on that library and patches/rtgl1/.
 
 apply    Bring every patched file to "pristine commit + patches". Only files whose content changes are written.
          A file that was edited by hand since the last apply stops the run and nothing is written; use
@@ -24,6 +26,7 @@ import argparse, difflib, hashlib, json, os, re, subprocess, sys
 PATCH_ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'patches')
 STATE = '.gunman_patches.json'
 LEGACY_STATE = '.gc_remake_patches'
+LIBRARY = 'rtgl1'       # patches/rtgl1/ belongs to RayTracedGL1, every other patch to the engine
 # folder in the engine -> (checkout beside the engine, folder in it, file types)
 IMPORTS = {'ref/rt/': ('xash-rt', 'ref/gl/', ('.c', '.h'))}
 
@@ -48,10 +51,11 @@ class Engine:
         self.root = root
         if not os.path.exists(os.path.join(root, '.git')):
             raise PatchError('not a Git checkout: %s (run scripts/fetch_deps.ps1)' % root)
+        self.library = os.path.exists(os.path.join(root, 'Include', 'RTGL1', 'RTGL1.h'))
         mods = git(root, 'config', '-f', '.gitmodules', '--get-regexp', r'\.path$').stdout.decode()
         self.submodules = [l.split(' ', 1)[1] for l in mods.splitlines()]
         self.imported = {}      # {file in the engine: (checkout, file in it)}
-        for home, (repo, src, types) in IMPORTS.items():
+        for home, (repo, src, types) in ({} if self.library else IMPORTS).items():
             repo = os.path.join(os.path.dirname(os.path.abspath(root)), repo)
             names = git(repo, 'ls-tree', '--name-only', 'HEAD', src).stdout.decode().split() if os.path.exists(os.path.join(repo, '.git')) else []
             if not names:
@@ -107,9 +111,10 @@ class Engine:
             out += [(sub + '/' if sub else '') + l[3:].strip('"') for l in txt.splitlines()]
         return [f for f in out if f not in (STATE, LEGACY_STATE)]
 
-def patch_files():
-    out = []
+def patch_files(engine):
+    out, library = [], os.path.join(PATCH_ROOT, LIBRARY)
     for d, _, files in os.walk(PATCH_ROOT):
+        if (d == library) != engine.library: continue
         out += [os.path.join(d, f) for f in files if f.endswith('.patch')]
     return sorted(out, key=os.path.basename)
 
@@ -160,6 +165,7 @@ def patched(engine, rel, hunks):
 def check_layout(pf, rels):
     """patches/renderer/<name>/ may only touch ref/<name>/, and no other patch may touch ref/."""
     parts = os.path.relpath(pf, PATCH_ROOT).replace(os.sep, '/').split('/')
+    if parts[0] == LIBRARY: return
     home = 'ref/%s/' % parts[1] if parts[0] == 'renderer' and len(parts) == 3 else None
     for rel in rels:
         if rel.startswith(home) if home else not rel.startswith('ref/'): continue
@@ -169,7 +175,7 @@ def check_layout(pf, rels):
 def load(engine):
     """[(patch file, {rel: expected text or the PatchError})]"""
     out, owner = [], {}
-    for pf in patch_files():
+    for pf in patch_files(engine):
         want, hunked = {}, parse(read(pf))
         check_layout(pf, hunked)
         for rel, hunks in hunked.items():
@@ -219,7 +225,7 @@ def cmd_check(engine):
     return 0
 
 def uncovered(engine):
-    owned = {rel for pf in patch_files() for rel in parse(read(pf))}
+    owned = {rel for pf in patch_files(engine) for rel in parse(read(pf))}
     subs = {engine.owner(rel)[0] for rel in owned} - {''}
     # imported files are untracked in the engine: they count as edited when they differ from where they came from
     return [f for f in engine.edited(subs) if f not in owned
