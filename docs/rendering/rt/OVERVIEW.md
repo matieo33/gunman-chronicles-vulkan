@@ -60,9 +60,27 @@ The menu greys out what the card cannot do. It reads this from the renderer (`_r
 - Colours of light: `rt_light_color` for lamps (power, 1 is as written in the map), 1.3 for the sun, which gives the colours of the lightmaps.
 - A map without `light_environment` got no light from the sky, so its sky has only the part `rt_sky_nosun` of `rt_sky`.
 - `rt_emis_flash` and `rt_emis_beam` are the glow of muzzle flashes and beams. With a glow of 0 the library draws them with a black background.
+- Additive models (`rendermode 5`) need a glow and the see-through flag for the same reason; their strength is in the vertex colour only.
 - The library ignores new pixels for a texture name it knows. Whatever updates a texture must release it first (`GL_UpdateTexture`).
 - 2D drawing uses projection x modelview; `R_Set2DOffset` moves the HUD with the second one.
 - `-rtdev` opens the library's developer window.
+
+## Where the time goes
+
+Milliseconds on the graphics card, 1920x1080, Balanced, `mayan1`, RX 6650 XT, 2026-12-26. Measured at 20 fps with timestamps in a temporary copy of the library.
+
+| Part | ms |
+|---|---|
+| Indirect light (`rt_indir2bounces 0` saves 1.9) | 8.0 |
+| FSR 4.1.2, which the driver chooses (FSR 3.1.6, tried for comparison: about 1) | 6.6 |
+| Direct light, with the first choice of lights | 4.4 |
+| Primary, reflection and refraction rays | 3.3 |
+| Light grid, computed anew every frame | 2.4 |
+| Noise filter | 1.7 |
+| Acceleration structures | 1.2 |
+| Whole frame, with the rest | 29.6 |
+
+The processor needed about 6.5 ms for the same frame. `rt_shadowrays` and `rt_denoiser` make almost no difference.
 
 ## Limits
 
