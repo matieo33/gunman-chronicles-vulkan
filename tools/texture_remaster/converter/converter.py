@@ -25,9 +25,10 @@ import enhance as e  # noqa: E402
 RGT, DAT, TEXEL = 'GTAV_RGT-S_dither', 'TextureDAT2', 'Texel-4'
 NEEDS = {'mix': (RGT, DAT), 'agree': (RGT, DAT), 'rgt': (RGT,), 'texel': (TEXEL,), 'lanczos': ()}
 TILE, CTX, CORE, SOFT = 96, 16, 64, 6
+PIECES = {RGT: 10, DAT: 10, TEXEL: 2}   # each piece of RGT and DAT keeps about 0.5 GB of video memory, so only one of the two is loaded
 LARGEST = 1024
 ON_THE_WAY = 14             # textures started but not finished; all that a stop can lose
-LIMITS = {'hotspot': (100, 60, 105), 'gpu': (85, 50, 90), 'cpu': (80, 50, 90)}      # default, lowest, highest accepted
+LIMITS = {'hotspot': (100, 60, 105), 'gpu': (85, 50, 90), 'cpu': (85, 50, 90)}      # default, lowest, highest accepted
 
 
 # --- Tiles ------------------------------------------------------------------------
@@ -170,21 +171,33 @@ def preview(job, src, b, alpha, a):
 # --- Models -----------------------------------------------------------------------
 
 def session(name, gpu):
+    """The model as a function. It works in pieces and asks before() and after() around each."""
     import onnxruntime as ort
-    o = ort.SessionOptions()
-    o.log_severity_level = 3
-    o.enable_mem_pattern = False
-    o.enable_cpu_mem_arena = gpu
-    o.intra_op_num_threads = 1
-    o.add_session_config_entry('session.intra_op.allow_spinning', '0')
-    s = ort.InferenceSession(os.path.join(ROOT, 'models', name + '.onnx'), o,
-                             providers=(['DmlExecutionProvider'] if gpu else []) + ['CPUExecutionProvider'])
-    if gpu and 'DmlExecutionProvider' not in s.get_providers():
-        raise RuntimeError('the graphics card is not available to the models')
-    key = s.get_inputs()[0].name
 
-    def run(tile):
-        r = s.run(None, {key: tile})[0][0].transpose(1, 2, 0)
+    from cut_models import pieces
+    parts = []
+    for f in pieces(os.path.join(ROOT, 'models'), name, TILE, PIECES[name]):
+        o = ort.SessionOptions()
+        o.log_severity_level = 3
+        o.enable_mem_pattern = False
+        o.enable_cpu_mem_arena = gpu
+        o.intra_op_num_threads = 1
+        o.add_session_config_entry('session.intra_op.allow_spinning', '0')
+        s = ort.InferenceSession(f, o, providers=(['DmlExecutionProvider'] if gpu else []) + ['CPUExecutionProvider'])
+        if gpu and 'DmlExecutionProvider' not in s.get_providers():
+            raise RuntimeError('the graphics card is not available to the models')
+        parts.append((s, [i.name for i in s.get_inputs()], [i.name for i in s.get_outputs()]))
+
+    def run(tile, before=None, after=None):
+        have = {parts[0][1][0]: tile}
+        for i, (s, ins, outs) in enumerate(parts):
+            if before and not before((name, i)):
+                return None                                 # time to stop
+            a = time.perf_counter()
+            have.update(zip(outs, s.run(outs, {n: have[n] for n in ins})))
+            if after:
+                after((name, i), a)
+        r = have[outs[0]][0].transpose(1, 2, 0)
         if not np.isfinite(r).all():
             raise ValueError(name + ' returned invalid numbers')
         return r.clip(0, 1)
@@ -254,7 +267,7 @@ class Run:
         self.gpu_thread = threading.Thread(target=self.gpu, daemon=True)
 
     def fill(self):
-        while self.waiting and self.open < ON_THE_WAY and len(self.queue) < 60:
+        while self.waiting and self.open < ON_THE_WAY and len(self.queue) < 400:
             job = self.waiting.popleft()
             try:
                 t = Texture(job)
@@ -294,25 +307,29 @@ class Run:
 
     def gpu(self):
         try:
-            models, worked = {}, .4
-            while self.regulator.rest(worked, self.stop):
-                with self.lock:
-                    item = self.queue.popleft() if self.queue else None
+            models, now = {}, None
+            while not self.stop.is_set() and not self.regulator.problem:
+                with self.lock:                             # first everything for the model that is loaded
+                    item = next((i for i in self.queue if i[1] == now), self.queue[0] if self.queue else None)
+                    if item:
+                        self.queue.remove(item)
                 if item is None:
-                    worked = 0
-                    time.sleep(.05)
+                    time.sleep(.02)
                     continue
+                t, m, iy, ix = item
                 try:
-                    if item[1] not in models:
-                        models[item[1]] = session(item[1], True)
-                    data = tile_of(item[0].src, item[0].ys, item[0].xs, *item[2:])
-                    a = time.perf_counter()
-                    r = models[item[1]](data)
-                    worked = time.perf_counter() - a
+                    if m not in models:
+                        if m != TEXEL:
+                            models = {k: v for k, v in models.items() if k == TEXEL}       # frees the video memory
+                        models[m] = session(m, True)
+                    now = m
+                    r = models[m](tile_of(t.src, t.ys, t.xs, iy, ix), lambda k: self.regulator.wait(k, self.stop), self.regulator.did)
                 except Exception:
                     with self.lock:
                         self.queue.appendleft(item)
                     raise
+                if r is None:
+                    break
                 self.got(item, r, 1)
         except Exception as x:
             self.gpu_problem = str(x)
@@ -438,6 +455,11 @@ def main():
     cap = CpuCap(int(p._popen._handle))
     calm_down()
     cap.set(.1)
+    from cut_models import pieces
+    if not all(os.path.isdir(os.path.join(ROOT, 'models', 'pieces', '%s-%d-%d' % (m, TILE, n))) for m, n in PIECES.items()):
+        print('First start: preparing the models. This takes up to a minute.')
+    for m, n in PIECES.items():
+        pieces(os.path.join(ROOT, 'models'), m, TILE, n)
     try:
         regulator = Regulator(limits, temperature, cap, on['use_gpu'])
     except OSError as x:                        # no sensor, no GPU work
@@ -452,11 +474,11 @@ def main():
     log('START %d textures, limits %s' % (len(jobs), limits), False)
     print('Close this window or press Ctrl+C to stop. START.bat continues later from the same place.\n')
     every = [0]
-    table = os.path.join(ROOT, 'log', 'temperatures.csv')
+    table = os.path.join(ROOT, 'log', 'temperatures2.csv')          # the first version wrote other columns
     new = not os.path.exists(table)
     th = open(table, 'a', encoding='utf-8')
     if new:
-        th.write('time,gpu,hotspot,gpu work %,cpu,cpu cores,cpu work %,cpu cooling,tiles at cpu,waiting to be saved,tiles done\n')
+        th.write('time,gpu,hotspot,gpu work %,cpu,cpu cores,cpu work %,cpu cooling,tiles at cpu,waiting to be saved,tiles done,watts,aim,degrees per second of work\n')
 
     def show(r):
         n, left = regulator.now, r.left()
@@ -465,15 +487,16 @@ def main():
             return '--' if n[k] is None else '%d' % n[k]
         line = '%5.1f%%  %d/%d textures | GPU %s C, hotspot %s C, work %3d%%%s | CPU %s C, work %3d%%%s | %s left' % (
             100 * r.done / max(1, r.total), r.textures, len(jobs), deg('edge'), deg('hotspot'),
-            100 * regulator.gpu.share if r.use_gpu and not r.gpu_problem else 0, ' cooling' if regulator.gpu.held else '',
+            100 * regulator.share() if r.use_gpu and not r.gpu_problem else 0, ' cooling' if regulator.gpu.held else '',
             deg('cpu'), 100 * regulator.cpu.share, ' cooling' if regulator.cpu.held else '',
             '...' if left is None else '%d h %02d min' % (left // 3600, left % 3600 // 60))
         print('\r' + line.ljust(130)[:150], end='', flush=True)
         ctypes.windll.kernel32.SetConsoleTitleW('Textures %.1f%%' % (100 * r.done / max(1, r.total)))
         every[0] += 1
-        th.write('%s,%s,%s,%d,%s,%d,%d,%d,%d,%d,%d\n' % (
-            time.strftime('%Y-%m-%d %H:%M:%S'), n['edge'], n['hotspot'], 100 * regulator.gpu.share, n['cpu'], cap.cores,
-            100 * regulator.cpu.share, regulator.cpu.held, len(r.at_cpu), len(r.finishing), r.done))
+        th.write('%s,%s,%s,%d,%s,%d,%d,%d,%d,%d,%d,%s,%.1f,%d\n' % (
+            time.strftime('%Y-%m-%d %H:%M:%S'), n['edge'], n['hotspot'], 100 * regulator.share(), n['cpu'], cap.cores,
+            100 * regulator.cpu.share, regulator.cpu.held, len(r.at_cpu), len(r.finishing), r.done,
+            n['watts'], regulator.gpu.aim, regulator.gpu.rate))
         th.flush()
         if every[0] % 10 == 0:
             log('status ' + line, False)

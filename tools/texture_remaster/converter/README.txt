@@ -9,16 +9,17 @@ HOW TO USE IT
   The PC may feel slow or jerky while it runs. Do not play games at the same time.
 
 TEMPERATURES
-  Limits: graphics card 85 C, its hotspot 100 C, CPU 80 C. It aims 3 to 9 degrees lower, so short peaks stay below the limit.
-  At a limit it stops giving out work until things have cooled down. If a sensor of the graphics card fails, everything stops.
+  Limits: graphics card 85 C, its hotspot 100 C, CPU 85 C. The load rises steadily until the hotspot peaks at about 93 C.
+  The work is cut into pieces of a twentieth of a second. Before each one the converter predicts how hot it will make the card, and waits
+  if that is too hot. A warm CPU slows the graphics card down. If a sensor of the graphics card fails, everything stops.
   You can change the limits, and what is converted, in settings.txt.
 
 FOLDERS
   originals   the original textures, unpacked. Never changed.
   finished    the new textures, in the folders the game expects.
   previews    small pictures: original left, new right.
-  log         log.txt: what was done. temperatures.csv: every second, opens in Excel.
-  program, models   the converter itself.
+  log         log.txt: what was done. temperatures2.csv: every second, opens in Excel.
+  program, models   the converter itself. The first start prepares the models once, which takes up to a minute.
   To redo a texture, delete its file in finished and run START.bat again.
 
 USING THEM IN THE GAME

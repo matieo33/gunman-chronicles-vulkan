@@ -13,7 +13,7 @@ Step "Documentation links"    { python -I "$PSScriptRoot\check_docs.py" }
 Step "Engine/game ABI"        { python -I "$PSScriptRoot\check_abi.py" $EngineDir }
 Step "Game DLLs load"         { ctest --test-dir "$BuildDir\x64" -C Release --output-on-failure --no-tests=error }
 Step "SPIR-V validation"      {
-  $spv = @(Get-ChildItem "$BuildDir\engine" -Filter *.spv -ErrorAction SilentlyContinue)
+  $spv = @(Get-ChildItem "$BuildDir\engine", "$BuildDir\engine\rt\shaders" -Filter *.spv -ErrorAction SilentlyContinue)
   if (-not $spv) { throw "no shaders in $BuildDir\engine" }
   $bad = @($spv | Where-Object { & "$env:VULKAN_SDK\Bin\spirv-val.exe" --target-env vulkan1.3 $_.FullName | Out-Host; $LASTEXITCODE -ne 0 })
   $global:LASTEXITCODE = $bad.Count

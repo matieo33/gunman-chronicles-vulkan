@@ -34,12 +34,18 @@ If scripts are blocked: `powershell -ExecutionPolicy Bypass -File scripts\build.
 |---|---|
 | `build.ps1 -Target all\|engine\|game [-NoStage]` | Writes `build\logs\build_<target>.log`. Stops at the first failure and then does not stage |
 | `build_engine.ps1 [-Type debug]` | waf. Output in `build\engine` |
+| `build_rtgl1.ps1` | Library of the path tracing renderer, output in `build\rtgl1\dist` |
 | `build_game.ps1` | CMake preset `x64`. Output in `build\x64\bin\Release`. Also runs the DLL load tests |
 | `stage.ps1 [-GameDir ...] [-RunDir ...]` | Use another `-RunDir` to try a build without touching your saves |
 | `build_nodes.ps1 [-GameDir ...] [-RunDir ...]` | Optional, once, after building: builds every map's AI node graph into the run folder, so maps do not stop to do it on the first visit. Takes several minutes |
 | `patches.py apply\|check\|refresh <engine dir>` | See [Changing the engine](../architecture/ENGINE_INTEGRATION.md#changing-the-engine) |
 
 On the development PC a clean engine build takes about 50 seconds and the game DLLs about the same.
+
+### Path tracing library
+
+`build_engine.ps1` calls `build_rtgl1.ps1` when `build\rtgl1\dist` is missing. It compiles RayTracedGL1 and 50 shaders once, which takes several minutes, and
+downloads NVIDIA NRI while configuring. Delete `build\rtgl1` to build it again after changing its pin in `config.ps1`. Licences: [dependencies](../project/DEPENDENCIES.md#fetched-dependencies).
 
 ## CMake directly
 
@@ -81,7 +87,8 @@ writes the playlist and uses track 12 as the menu music.
 ### Files the retail game does not have
 
 Menu labels come from `src/compat/menu_strings_english.txt`, which staging copies. Staging also adds the cameras in
-`src/compat/menu_bgcam.txt` to the menu backgrounds of the game folder, or to those the player has saved with `bgcam_save`. Subtitles (`subtitles.txt`), the 1920 wide HUD text
+`src/compat/menu_bgcam.txt` to the menu backgrounds of the game folder, or to those the player has saved with `bgcam_save`. The subtitles
+are `src/compat/subtitles.txt`; staging copies them over the ones in the run folder, so edit them in `src/compat`. The 1920 wide HUD text
 scheme and fonts, the menu background camera (`scripts/menu_bgcam.txt`), tank models and `controls_modern.cfg` come from the 32-bit
 Remake and are not in this repository. Put them in the game folder's `rewolf` (for example `gamedata\rewolf`) to have them.
 

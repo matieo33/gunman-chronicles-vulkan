@@ -56,3 +56,7 @@ desktop.ini
 
 # --- Texture remaster working folder: extracted and derived game art. Never commit it ---
 /texture_remaster/
+
+# --- Visual tests: staged copies, screenshots of the game; backups of the renderer. Never commit them ---
+/visual_tests/
+/backups/

@@ -69,14 +69,18 @@
  	R_VkTextureDestroy( texnum, tex );
  	tex->refcount = 0;
  	tex->ref_interface_visible = false;
-@@ -721,6 +739,37 @@
+@@ -721,6 +739,41 @@
  	return insert.index;
  }
  
 +// GL_UpdateTexture of the ref interface: new pixels, possibly a new size, for an existing texture (video frames)
 +void R_TextureUpdate( int texnum, int cols, int rows, int width, int height, const byte *buffer, pixformat_t fmt ) {
++	// 0 stands for "no texture", an image in it is never freed
++	if( texnum <= 0 || !buffer || cols <= 0 || rows <= 0 )
++		return;
++
 +	vk_texture_t *const tex = R_TextureGetByIndex( texnum );
-+	if( !tex || !buffer || cols <= 0 || rows <= 0 )
++	if( !tex )
 +		return;
 +
 +	if( fmt != PF_RGBA_32 && fmt != PF_BGRA_32 ) {
@@ -107,7 +111,7 @@
  static void skyboxParseInfo( const char *name ) {
  	// Start with default info
  	g_textures.skybox.info = (r_skybox_info_t) {
-@@ -890,16 +939,53 @@
+@@ -890,16 +943,53 @@
  	tglob.fCustomSkybox = is_custom;
  }
  
@@ -632,7 +636,17 @@
  
  #include "eiface.h"
  #include "xash3d_mathlib.h"
-@@ -40,7 +44,30 @@
+@@ -30,6 +34,9 @@
+ 
+ #define MAX_UNIFORM_SLOTS (MAX_SCENE_ENTITIES * 2 /* solid + trans */ + 1)
+ 
++// KIND_* in hd_surface.frag
++enum { SURFACE_PLAIN, SURFACE_WORLD, SURFACE_MODEL, SURFACE_WATER, SURFACE_LAVA };
++
+ #define PROFILER_SCOPES(X) \
+ 	X(renderbegin, "VK_RenderBegin"); \
+ 
+@@ -40,7 +47,42 @@
  typedef struct {
  	matrix4x4 mvp;
  	vec4_t color;
@@ -643,7 +657,19 @@
 +	vec4_t flash_color; // rgb, w = cos(inner cone); rgb == 0 means off
 +	vec4_t fog_color;   // rgb, w = density; w == 0 means off
 +	vec4_t fog_mode;    // x = 1 for lightmapped surfaces
++	// Only read by the enhanced shaders (hd_surface_ubo.glsl)
++	vec4_t eye;         // xyz, w = time
++	vec4_t sun_dir;     // xyz towards the sun, w = how much sky is in view
++	vec4_t sun_color;
++	vec4_t cam_right, cam_up, cam_forward;
++	vec4_t hd;
  } uniform_data_t;
++
++// push constants of hd_surface.frag
++typedef struct {
++	float relief, highlight, gloss, reflect;
++	float kind, metal, glow, pad_;
++} surface_material_t;
 +
 +static struct {
 +	vec4_t pos, dir, color;
@@ -663,7 +689,7 @@
  
  typedef struct {
  	matrix4x4 mvp;
-@@ -48,6 +75,8 @@
+@@ -48,6 +90,8 @@
  	matrix4x4 inv_view;
  	vec2_t resolution;
  	float pad_[2];
@@ -672,7 +698,95 @@
  } sky_uniform_data_t;
  
  enum {
-@@ -172,7 +201,7 @@
+@@ -76,6 +120,13 @@
+ 	VkPipelineLayout pipeline_layout;
+ 	VkPipeline pipelines[kVkPipeline_COUNT];
+ 
++	// r_enhance: same states, other shaders and targets. [1] is for water: blended, but still describes its surface to the reflection pass
++	struct {
++		qboolean tried, ready;
++		VkPipeline pipelines[kVkPipeline_COUNT][2];
++		VkPipeline sky;
++	} hd;
++
+ 	r_pipeline_sky_t pipeline_sky;
+ 
+ 	vk_resource_buffer_t *geometry;
+@@ -114,7 +165,7 @@
+ 	return true;
+ }
+ 
+-static qboolean createSkyboxPipeline( void ) {
++static qboolean createSkyboxPipeline( VkPipeline *out, VkRenderPass hd_pass ) {
+ 	const vk_shader_stage_t sky_shaders[] = {
+ 	{
+ 		.stage = VK_SHADER_STAGE_VERTEX_BIT,
+@@ -130,34 +181,36 @@
+ 		{.binding = 0, .location = 0, .format = VK_FORMAT_R32G32B32_SFLOAT, .offset = offsetof(vk_vertex_t, pos)},
+ 	};
+ 
+-	g_render.pipeline_sky.bindings[0] = (VkDescriptorSetLayoutBinding){
+-    .binding = 0,
+-    .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
+-    .descriptorCount = 1,
+-    .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+-		.pImmutableSamplers = NULL,
+-	};
+-	g_render.pipeline_sky.bindings[1] = (VkDescriptorSetLayoutBinding) {
+-    .binding = 1,
+-    .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+-    .descriptorCount = 1,
+-    .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+-		.pImmutableSamplers = NULL,
+-	};
+-
+-	g_render.pipeline_sky.descs = (vk_descriptors_t){
+-		.num_bindings = COUNTOF(g_render.pipeline_sky.bindings),
+-		.bindings = g_render.pipeline_sky.bindings,
+-
+-		.values = g_render.pipeline_sky.values,
+-
+-		.push_constants = (VkPushConstantRange){0},
+-
+-		.num_sets = COUNTOF(g_render.pipeline_sky.sets),
+-		.desc_sets = g_render.pipeline_sky.sets,
+-	};
+-
+-	VK_DescriptorsCreate(&g_render.pipeline_sky.descs);
++	if (!hd_pass) {
++		g_render.pipeline_sky.bindings[0] = (VkDescriptorSetLayoutBinding){
++	    .binding = 0,
++	    .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
++	    .descriptorCount = 1,
++	    .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
++			.pImmutableSamplers = NULL,
++		};
++		g_render.pipeline_sky.bindings[1] = (VkDescriptorSetLayoutBinding) {
++	    .binding = 1,
++	    .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
++	    .descriptorCount = 1,
++	    .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
++			.pImmutableSamplers = NULL,
++		};
++
++		g_render.pipeline_sky.descs = (vk_descriptors_t){
++			.num_bindings = COUNTOF(g_render.pipeline_sky.bindings),
++			.bindings = g_render.pipeline_sky.bindings,
++
++			.values = g_render.pipeline_sky.values,
++
++			.push_constants = (VkPushConstantRange){0},
++
++			.num_sets = COUNTOF(g_render.pipeline_sky.sets),
++			.desc_sets = g_render.pipeline_sky.sets,
++		};
++
++		VK_DescriptorsCreate(&g_render.pipeline_sky.descs);
++	}
+ 
+ 	vk_pipeline_graphics_create_info_t ci = {
+ 		.layout = g_render.pipeline_sky.descs.pipeline_layout,
+@@ -172,15 +225,21 @@
  
  		.depthTestEnable = VK_TRUE,
  		.depthWriteEnable = VK_TRUE,
@@ -681,7 +795,203 @@
  
  		.blendEnable = VK_FALSE,
  
-@@ -371,12 +400,14 @@
+ 		.cullMode = VK_CULL_MODE_FRONT_BIT,
++
++		.render_pass = hd_pass,
++		.has_surface_target = hd_pass != VK_NULL_HANDLE,
+ 	};
+ 
+-	return createPipeline(&g_render.pipeline_sky.pipeline, "sky", &ci);
+-}
++	return createPipeline(out, "sky", &ci);
++}
++
++// hd_pass: VK_NULL_HANDLE for the original pipelines, otherwise the pass of the enhanced ones
++static qboolean createSurfacePipelines( VkPipeline *pipelines, VkRenderPass hd_pass, qboolean blended_surface );
+ 
+ static qboolean createPipelines( void )
+ {
+@@ -190,15 +249,24 @@
+ 		vk_desc_fixme.one_texture_layout,
+ 	};
+ 
++	const VkPushConstantRange push = { .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT, .size = sizeof(surface_material_t) };
+ 	VkPipelineLayoutCreateInfo plci = {
+ 		.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+ 		.setLayoutCount = ARRAYSIZE(descriptor_layouts),
+ 		.pSetLayouts = descriptor_layouts,
++		.pushConstantRangeCount = 1,
++		.pPushConstantRanges = &push,
+ 	};
+ 
+ 	// FIXME store layout separately
+ 	XVK_CHECK(vkCreatePipelineLayout(vk_core.device, &plci, NULL, &g_render.pipeline_layout));
+ 
++	return createSurfacePipelines(g_render.pipelines, VK_NULL_HANDLE, false)
++		&& createSkyboxPipeline(&g_render.pipeline_sky.pipeline, VK_NULL_HANDLE);
++}
++
++static qboolean createSurfacePipelines( VkPipeline *pipelines, VkRenderPass hd_pass, qboolean blended_surface )
++{
+ 	{
+ 		struct ShaderSpec {
+ 			float alpha_test_threshold;
+@@ -220,23 +288,27 @@
+ 			{.binding = 0, .location = 3, .format = VK_FORMAT_R32G32_SFLOAT, .offset = offsetof(vk_vertex_t, lm_tc)},
+ 			{.binding = 0, .location = 4, .format = VK_FORMAT_R8G8B8A8_UNORM, .offset = offsetof(vk_vertex_t, color)},
+ 			// Not used {.binding = 0, .location = 6, .format = VK_FORMAT_R32G32B32_SFLOAT, .offset = offsetof(vk_vertex_t, prev_pos)},
++			// Enhanced shaders only, see num_attribs
++			{.binding = 0, .location = 5, .format = VK_FORMAT_R32G32B32_SFLOAT, .offset = offsetof(vk_vertex_t, normal)},
++			{.binding = 0, .location = 6, .format = VK_FORMAT_R16G16_UNORM, .offset = offsetof(vk_vertex_t, lm_min)},
++			{.binding = 0, .location = 7, .format = VK_FORMAT_R16G16_UNORM, .offset = offsetof(vk_vertex_t, lm_max)},
+ 		};
+ 
+ 		const vk_shader_stage_t shader_stages[] = {
+ 		{
+ 			.stage = VK_SHADER_STAGE_VERTEX_BIT,
+-			.filename = "brush.vert.spv",
++			.filename = hd_pass ? "hd_surface.vert.spv" : "brush.vert.spv",
+ 			.specialization_info = NULL,
+ 		}, {
+ 			.stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+-			.filename = "brush.frag.spv",
++			.filename = hd_pass ? "hd_surface.frag.spv" : "brush.frag.spv",
+ 			.specialization_info = &shader_spec,
+ 		}};
+ 
+ 		vk_pipeline_graphics_create_info_t ci = {
+ 			.layout = g_render.pipeline_layout,
+ 			.attribs = attribs,
+-			.num_attribs = ARRAYSIZE(attribs),
++			.num_attribs = hd_pass ? ARRAYSIZE(attribs) : ARRAYSIZE(attribs) - 3,
+ 
+ 			.stages = shader_stages,
+ 			.num_stages = ARRAYSIZE(shader_stages),
+@@ -250,6 +322,9 @@
+ 			.blendEnable = VK_FALSE,
+ 
+ 			.cullMode = VK_CULL_MODE_FRONT_BIT,
++
++			.render_pass = hd_pass,
++			.has_surface_target = hd_pass != VK_NULL_HANDLE,
+ 		};
+ 
+ 		{
+@@ -257,7 +332,8 @@
+ 			ci.blendEnable = VK_FALSE;
+ 			ci.depthWriteEnable = VK_TRUE;
+ 			ci.depthTestEnable = VK_TRUE;
+-			if (!createPipeline(g_render.pipelines + kVkPipeline_Solid, "solid", &ci))
++			ci.write_surface_target = hd_pass && (!ci.blendEnable || blended_surface);
++			if (!createPipeline(pipelines + kVkPipeline_Solid, "solid", &ci))
+ 				return false;
+ 		}
+ 
+@@ -269,7 +345,8 @@
+ 			ci.colorBlendOp = VK_BLEND_OP_ADD;
+ 			ci.srcAlphaBlendFactor = ci.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+ 			ci.dstAlphaBlendFactor = ci.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+-			if (!createPipeline(g_render.pipelines + kVkPipeline_A_1mA_RW, "A_1ma_RW", &ci))
++			ci.write_surface_target = hd_pass && (!ci.blendEnable || blended_surface);
++			if (!createPipeline(pipelines + kVkPipeline_A_1mA_RW, "A_1ma_RW", &ci))
+ 				return false;
+ 		}
+ 
+@@ -281,7 +358,8 @@
+ 			ci.colorBlendOp = VK_BLEND_OP_ADD;
+ 			ci.srcAlphaBlendFactor = ci.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+ 			ci.dstAlphaBlendFactor = ci.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+-			if (!createPipeline(g_render.pipelines + kVkPipeline_A_1mA_R, "A_1ma_R", &ci))
++			ci.write_surface_target = hd_pass && (!ci.blendEnable || blended_surface);
++			if (!createPipeline(pipelines + kVkPipeline_A_1mA_R, "A_1ma_R", &ci))
+ 				return false;
+ 		}
+ 
+@@ -293,7 +371,8 @@
+ 			ci.colorBlendOp = VK_BLEND_OP_ADD;
+ 			ci.srcAlphaBlendFactor = ci.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+ 			ci.dstAlphaBlendFactor = ci.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+-			if (!createPipeline(g_render.pipelines + kVkPipeline_A_1, "A_1", &ci))
++			ci.write_surface_target = hd_pass && (!ci.blendEnable || blended_surface);
++			if (!createPipeline(pipelines + kVkPipeline_A_1, "A_1", &ci))
+ 				return false;
+ 		}
+ 
+@@ -305,7 +384,8 @@
+ 			ci.colorBlendOp = VK_BLEND_OP_ADD;
+ 			ci.srcAlphaBlendFactor = ci.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+ 			ci.dstAlphaBlendFactor = ci.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+-			if (!createPipeline(g_render.pipelines + kVkPipeline_A_1_R, "A_1_R", &ci))
++			ci.write_surface_target = hd_pass && (!ci.blendEnable || blended_surface);
++			if (!createPipeline(pipelines + kVkPipeline_A_1_R, "A_1_R", &ci))
+ 				return false;
+ 		}
+ 
+@@ -314,7 +394,8 @@
+ 			ci.depthWriteEnable = VK_TRUE;
+ 			ci.depthTestEnable = VK_TRUE;
+ 			ci.blendEnable = VK_FALSE;
+-			if (!createPipeline(g_render.pipelines + kVkPipeline_AT, "AT", &ci))
++			ci.write_surface_target = hd_pass && (!ci.blendEnable || blended_surface);
++			if (!createPipeline(pipelines + kVkPipeline_AT, "AT", &ci))
+ 				return false;
+ 		}
+ 
+@@ -326,7 +407,8 @@
+ 			ci.colorBlendOp = VK_BLEND_OP_ADD;
+ 			ci.srcAlphaBlendFactor = ci.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+ 			ci.dstAlphaBlendFactor = ci.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+-			if (!createPipeline(g_render.pipelines + kVkPipeline_1_1_R, "1_1_R", &ci))
++			ci.write_surface_target = hd_pass && (!ci.blendEnable || blended_surface);
++			if (!createPipeline(pipelines + kVkPipeline_1_1_R, "1_1_R", &ci))
+ 				return false;
+ 		}
+ 
+@@ -338,15 +420,32 @@
+ 			ci.colorBlendOp = VK_BLEND_OP_ADD;
+ 			ci.srcAlphaBlendFactor = ci.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+ 			ci.dstAlphaBlendFactor = ci.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+-			if (!createPipeline(g_render.pipelines + kVkPipeline_Decal, "Decal", &ci))
++			ci.write_surface_target = hd_pass && (!ci.blendEnable || blended_surface);
++			if (!createPipeline(pipelines + kVkPipeline_Decal, "Decal", &ci))
+ 				return false;
+ 		}
+ 	}
+ 
+-	if (!createSkyboxPipeline())
++	return true;
++}
++
++qboolean VK_RenderPrepareEnhanced( VkRenderPass pass )
++{
++	if (g_render.hd.tried)
++		return g_render.hd.ready;
++
++	g_render.hd.tried = true;
++	if (!v_device_info.features.features.independentBlend)
+ 		return false;
+ 
+-	return true;
++	VkPipeline sets[2][kVkPipeline_COUNT] = {0};
++	g_render.hd.ready = createSurfacePipelines(sets[0], pass, false) && createSurfacePipelines(sets[1], pass, true)
++		&& createSkyboxPipeline(&g_render.hd.sky, pass);
++	for (int i = 0; i < kVkPipeline_COUNT; ++i) {
++		g_render.hd.pipelines[i][0] = sets[0][i];
++		g_render.hd.pipelines[i][1] = sets[1][i];
++	}
++	return g_render.hd.ready;
+ }
+ 
+ #define MAX_DRAW_COMMANDS 8192 // TODO estimate
+@@ -358,6 +457,7 @@
+ 	int pipeline_index;
+ 	uint32_t element_count;
+ 	uint32_t index_offset, vertex_offset;
++	surface_material_t material;
+ } render_draw_t;
+ 
+ typedef struct render_draw_sky_s {
+@@ -371,12 +471,14 @@
  	DrawLabelEnd,
  	DrawDraw,
  	DrawSky,
@@ -696,7 +1006,21 @@
  		render_draw_t draw;
  		render_draw_sky_t draw_sky;
  	};
-@@ -574,6 +605,18 @@
+@@ -448,7 +550,13 @@
+ void VK_RenderShutdown( void )
+ {
+ 	for (int i = 0; i < ARRAYSIZE(g_render.pipelines); ++i)
++	{
+ 		vkDestroyPipeline(vk_core.device, g_render.pipelines[i], NULL);
++		vkDestroyPipeline(vk_core.device, g_render.hd.pipelines[i][0], NULL);
++		vkDestroyPipeline(vk_core.device, g_render.hd.pipelines[i][1], NULL);
++	}
++	vkDestroyPipeline(vk_core.device, g_render.hd.sky, NULL);
++	memset(&g_render.hd, 0, sizeof(g_render.hd));
+ 	vkDestroyPipelineLayout( vk_core.device, g_render.pipeline_layout, NULL );
+ 
+ 	vkDestroyPipeline(vk_core.device, g_render.pipeline_sky.pipeline, NULL);
+@@ -574,6 +682,18 @@
  	draw_command->type = DrawDraw;
  }
  
@@ -715,16 +1039,27 @@
  static void drawCmdPushDrawSky( const render_draw_sky_t *draw_sky )
  {
  	draw_command_t *draw_command;
-@@ -635,6 +678,8 @@
+@@ -616,6 +736,8 @@
+ 		int texture;
+ 		int lightmap;
+ 		uint32_t ubo_offset;
++		surface_material_t material;
++		qboolean material_set;
+ 	} cur = {
+ 		.pipeline = VK_NULL_HANDLE,
+ 		.texture = -1,
+@@ -634,6 +756,10 @@
+ 		vkCmdBindVertexBuffers(cmdbuf, 0, 1, &geom->buffer, &offset);
  		vkCmdBindIndexBuffer(cmdbuf, geom->buffer, 0, VK_INDEX_TYPE_UINT16);
  	}
- 
-+	float depth_min = 0.f, depth_max = 1.f;
 +
++	float depth_min = 0.f, depth_max = 1.f;
++	const qboolean enhanced = R_VkPostSceneIsEnhanced();
++	const VkPipeline sky_pipeline = enhanced ? g_render.hd.sky : g_render.pipeline_sky.pipeline;
+ 
  	for (int i = 0; i < g_render_state.num_draw_commands; ++i) {
  		const draw_command_t *const draw = g_render_state.draw_commands + i;
- 
-@@ -653,6 +698,15 @@
+@@ -653,11 +779,20 @@
  				vkCmdEndDebugUtilsLabelEXT(cmdbuf);
  				continue;
  
@@ -740,7 +1075,13 @@
  			case DrawSky:
  			{
  				const render_draw_sky_t *draw_sky = &draw->draw_sky;
-@@ -671,6 +725,12 @@
+ 
+-				if (cur.pipeline != g_render.pipeline_sky.pipeline) {
++				if (cur.pipeline != sky_pipeline) {
+ 					const uint32_t ubo_offset = allocUniform(sizeof(sky_uniform_data_t), 16 /*?*/);
+ 					if (g_render_state.current_ubo_offset_FIXME == ALO_ALLOC_FAILED)
+ 						continue;
+@@ -671,6 +806,12 @@
  
  						sky_ubo->resolution[0] = width;
  						sky_ubo->resolution[1] = height;
@@ -753,7 +1094,16 @@
  
  						// TODO DRY, this is copypasted from vk_rtx.c
  						matrix4x4 proj_inv, view_inv;
-@@ -699,7 +759,13 @@
+@@ -683,7 +824,7 @@
+ 						Matrix4x4_ToArrayFloatGL(view_inv, (float*)sky_ubo->inv_view);
+ 					}
+ 
+-					cur.pipeline = g_render.pipeline_sky.pipeline;
++					cur.pipeline = sky_pipeline;
+ 					vkCmdBindPipeline(cmdbuf, VK_PIPELINE_BIND_POINT_GRAPHICS, cur.pipeline);
+ 
+ 					g_render.pipeline_sky.values[0].buffer = (VkDescriptorBufferInfo){
+@@ -699,12 +840,19 @@
  				}
  
  				ASSERT(draw_sky->index_offset >= 0);
@@ -767,7 +1117,134 @@
  
  				// Reset current draw state
  				cur.texture = -1;
-@@ -844,12 +910,23 @@
+ 				cur.lightmap = -1;
+ 				cur.ubo_offset = -1;
++				cur.material_set = false;
+ 
+ 				continue;
+ 			}
+@@ -716,7 +864,9 @@
+ 
+ 		ASSERT(draw->draw.pipeline_index >= 0);
+ 		ASSERT(draw->draw.pipeline_index < COUNTOF(g_render.pipelines));
+-		const VkPipeline pipeline = g_render.pipelines[draw->draw.pipeline_index];
++		const VkPipeline pipeline = enhanced
++			? g_render.hd.pipelines[draw->draw.pipeline_index][draw->draw.material.kind == SURFACE_WATER ? 1 : 0]
++			: g_render.pipelines[draw->draw.pipeline_index];
+ 
+ 		if (cur.pipeline != pipeline) {
+ 			cur.pipeline = pipeline;
+@@ -741,6 +891,12 @@
+ 			const VkDescriptorSet tex_unorm = R_VkTextureGetDescriptorUnorm(cur.texture);
+ 			// TODO names/enums for binding points
+ 			vkCmdBindDescriptorSets(cmdbuf, VK_PIPELINE_BIND_POINT_GRAPHICS, g_render.pipeline_layout, 1, 1, &tex_unorm, 0, NULL);
++		}
++
++		if (enhanced && (!cur.material_set || memcmp(&cur.material, &draw->draw.material, sizeof(cur.material)) != 0)) {
++			cur.material = draw->draw.material;
++			cur.material_set = true;
++			vkCmdPushConstants(cmdbuf, g_render.pipeline_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(cur.material), &cur.material);
+ 		}
+ 
+ 		// Only indexed mode is supported
+@@ -833,7 +989,96 @@
+ 	const vec4_t *color;
+ 	int render_type;
+ 	int textures_override;
++	int shade;
+ } trad_submit_t;
++
++// ---- materials of the enhanced raster path. The game has none, so they follow from the texture names
++
++typedef struct {
++	const char *prefix;
++	surface_material_t mat;
++} material_rule_t;
++
++// first match wins. relief, highlight, gloss, reflect, kind, metal, glow
++static const material_rule_t g_material_rules[] = {
++	{ "lite",     { 0.5f, 0.10f, 0.50f, 0.00f, 0, 0.0f, 0.9f }},
++	{ "light",    { 0.5f, 0.10f, 0.50f, 0.00f, 0, 0.0f, 0.9f }},
++	{ "screen",   { 0.2f, 0.20f, 0.70f, 0.05f, 0, 0.0f, 0.5f }},
++	{ "halmetal", { 1.2f, 0.55f, 0.65f, 0.16f, 0, 0.8f, 0.0f }},
++	{ "metlflor", { 1.2f, 0.55f, 0.65f, 0.18f, 0, 0.8f, 0.0f }},
++	{ "metal",    { 1.2f, 0.50f, 0.60f, 0.12f, 0, 0.8f, 0.0f }},
++	{ "grayhull", { 1.2f, 0.45f, 0.60f, 0.10f, 0, 0.8f, 0.0f }},
++	{ "rusthull", { 1.4f, 0.30f, 0.45f, 0.04f, 0, 0.6f, 0.0f }},
++	{ "sheetmtl", { 1.2f, 0.45f, 0.55f, 0.08f, 0, 0.8f, 0.0f }},
++	{ "pipe",     { 1.0f, 0.45f, 0.60f, 0.08f, 0, 0.7f, 0.0f }},
++	{ "grid",     { 1.2f, 0.45f, 0.55f, 0.08f, 0, 0.8f, 0.0f }},
++	{ "tank",     { 1.0f, 0.45f, 0.60f, 0.08f, 0, 0.7f, 0.0f }},
++	{ "train1",   { 1.0f, 0.45f, 0.60f, 0.08f, 0, 0.7f, 0.0f }},
++	{ "rivet",    { 1.2f, 0.45f, 0.60f, 0.08f, 0, 0.8f, 0.0f }},
++};
++static const surface_material_t g_material_world = { 1.4f, 0.10f, 0.35f, 0.f, 0, 0.f, 0.f };
++static const surface_material_t g_material_model = { 0.9f, 0.18f, 0.45f, 0.f, 0, 0.f, 0.f };
++
++static qboolean nameHas( const char *name, const char *part ) { return Q_stristr(name, part) != NULL; }
++
++static surface_material_t materialForWater( const vk_render_geometry_t *geom ) {
++	const char *const name = geom->surf_deprecate ? geom->surf_deprecate->texinfo->texture->name : "";
++	if (nameHas(name, "lava"))
++		return (surface_material_t){ .kind = SURFACE_LAVA, .glow = 0.3f };
++	// slime is murky
++	return (surface_material_t){ .kind = SURFACE_WATER, .reflect = nameHas(name, "muck") ? 0.4f : 1.f };
++}
++
++static surface_material_t materialForTexture( int texture, int kind ) {
++	static struct {
++		char name[64];
++		surface_material_t mat;
++	} cache[MAX_TEXTURES];
++
++	const vk_texture_t *const tex = R_TextureGetByIndex(texture);
++	const char *name = tex ? tex->hdr_.key : "";
++
++	surface_material_t ret;
++	if (tex && cache[texture].name[0] && !Q_strncmp(cache[texture].name, name, sizeof(cache[0].name) - 1)) {
++		ret = cache[texture].mat;
++	} else {
++		// "#map.bsp:name.mip", "#file.wad/name.mip", "#model.mdl/name.mdl"; an animation or variant mark may come first
++		const char *base = name;
++		for (const char *c = name; *c; ++c)
++			if (*c == ':' || *c == '/') base = c + 1;
++		if ((*base == '+' || *base == '-') && base[1]) base += 2;
++		while (*base == '~' || *base == '{') ++base;
++
++		ret = kind == SURFACE_MODEL ? g_material_model : g_material_world;
++		if (kind == SURFACE_WORLD) {
++			for (int i = 0; i < COUNTOF(g_material_rules); ++i) {
++				if (!Q_strnicmp(base, g_material_rules[i].prefix, Q_strlen(g_material_rules[i].prefix))) {
++					ret = g_material_rules[i].mat;
++					break;
++				}
++			}
++		} else if (nameHas(base, "chrome")) {
++			ret = (surface_material_t){ .highlight = 0.3f, .gloss = 0.7f };
++		}
++		Q_strncpy(cache[texture].name, name, sizeof(cache[0].name));
++		cache[texture].mat = ret;
++	}
++
++	ret.kind = kind;
++	return ret;
++}
++
++static surface_material_t materialForDraw( const trad_submit_t *args, const vk_render_geometry_t *geom, int texture ) {
++	if (args->shade == kVkRenderShade_Water)
++		return materialForWater(geom);
++	if (texture == TEX_BASE_SKYBOX || args->render_type == kVkRenderType_Decal)
++		return (surface_material_t){0};
++	if (args->lightmap > 0)
++		return materialForTexture(texture, SURFACE_WORLD);
++	if (args->shade == kVkRenderShade_Studio && args->render_type != kVkRenderType_1_1_R)
++		return materialForTexture(texture, SURFACE_MODEL);
++	return (surface_material_t){0};
++}
+ 
+ static void submitToTraditionalRender( trad_submit_t args ) {
+ 	int current_texture = args.textures_override;
+@@ -844,12 +1089,35 @@
  	// TODO get rid of this dirty ubo thing
  	uboComputeAndSetMVPFromModel( *args.transform );
  	Vector4Copy(*args.color, g_render_state.dirty_uniform_data.color);
@@ -788,12 +1265,79 @@
 +	Vector4Set(g_render_state.dirty_uniform_data.fog_mode, 0.f, 0.f, 0.f, 0.f);
 +	if (!additive && R_VkFogGet(args.lightmap > 0, g_render_state.dirty_uniform_data.fog_color))
 +		g_render_state.dirty_uniform_data.fog_mode[0] = args.lightmap > 0 ? 1.f : 0.f;
++
++	{
++		uniform_data_t *const u = &g_render_state.dirty_uniform_data;
++		VectorCopy(g_camera.vieworg, u->eye);
++		u->eye[3] = fmodf(gp_cl->time, 3600.f);
++		R_VkPostSun(u->sun_dir, u->sun_color, &u->sun_dir[3]);
++		VectorCopy(g_camera.vright, u->cam_right);
++		VectorCopy(g_camera.vup, u->cam_up);
++		VectorCopy(g_camera.vforward, u->cam_forward);
++		R_VkPostEnhanceAmounts(u->hd);
++	}
++	surface_material_t material = {0};
  
  	ASSERT(args.lightmap <= MAX_LIGHTMAPS);
  	const int lightmap = args.lightmap > 0 ? tglob.lightmapTextures[args.lightmap - 1] : tglob.whiteTexture;
+@@ -892,6 +1160,7 @@
+ 						.element_count = element_count,
+ 						.vertex_offset = vertex_offset,
+ 						.index_offset = index_offset,
++						.material = material,
+ 					};
+ 
+ 					drawCmdPushDraw( &draw );
+@@ -899,6 +1168,7 @@
+ 			}
+ 
+ 			current_texture = tex;
++			material = materialForDraw(&args, geom, tex);
+ 			index_offset = geom->index_offset;
+ 			vertex_offset = geom->vertex_offset;
+ 			element_count = 0;
+@@ -924,6 +1194,7 @@
+ 				.element_count = element_count,
+ 				.vertex_offset = vertex_offset,
+ 				.index_offset = index_offset,
++				.material = material,
+ 			};
+ 
+ 			drawCmdPushDraw( &draw );
+@@ -960,6 +1231,7 @@
+ 			.color = args.color,
+ 			.render_type = args.render_type,
+ 			.textures_override = args.override.old_texture,
++			.shade = args.shade,
+ 		});
+ 	}
+ }
 --- a/ref/vk/vk_render.h
 +++ b/ref/vk/vk_render.h
-@@ -170,6 +170,11 @@
+@@ -135,6 +135,13 @@
+ 	kMaterialFlag_DontCastShadow_Bit = (1<<1),
+ } material_flag_bits_e;
+ 
++// How the enhanced raster path (r_enhance) shades a model that has no lightmap
++typedef enum {
++	kVkRenderShade_Plain = 0, // as it is
++	kVkRenderShade_Studio,
++	kVkRenderShade_Water,
++} vk_render_shade_e;
++
+ typedef struct {
+ 	vk_render_type_e render_type; // TODO rename legacy
+ 	material_mode_e material_mode;
+@@ -148,6 +155,8 @@
+ 		const r_vk_material_t* material;
+ 		int old_texture;
+ 	} override;
++
++	int shade; // vk_render_shade_e
+ } r_model_draw_t;
+ 
+ void R_RenderModelDraw(const vk_render_model_t *model, r_model_draw_t args);
+@@ -170,11 +179,18 @@
  void VK_RenderDebugLabelBegin( const char *label );
  void VK_RenderDebugLabelEnd( void );
  
@@ -805,6 +1349,13 @@
  void VK_RenderBegin( qboolean ray_tracing );
  
  struct vk_combuf_s;
+ struct FrameContext;
+ void VK_RenderEndPrepare_FIXME( struct vk_combuf_s* combuf, const struct FrameContext *ctx );
++// Creates the pipelines of the enhanced raster path for this pass on first use. False: not possible, use the original path
++qboolean VK_RenderPrepareEnhanced( VkRenderPass pass );
+ void VK_RenderEnd( struct vk_combuf_s*, qboolean draw, uint32_t width, uint32_t height, int frame_index );
+ 
+ struct r_vk_image_s;
 --- a/ref/vk/vk_rmain.c
 +++ b/ref/vk/vk_rmain.c
 @@ -254,10 +254,8 @@
@@ -820,7 +1371,71 @@
  	case PARM_WIDESCREEN:
  		return gpGlobals->wideScreen;
  	case PARM_FULLSCREEN:
-@@ -451,7 +449,9 @@
+@@ -423,24 +421,50 @@
+ 	return NULL;
+ }
+ 
+-static int R_CreateTexture_UNUSED( const char *name, int width, int height, const void *buffer, texFlags_t flags )
++// The engine makes its film texture ("*cintexture") with this, without pixels. It must not get 0, the slot for "no texture".
++static int R_CreateTexture( const char *name, int width, int height, const void *buffer, texFlags_t flags )
++{
++	const qboolean update = FBitSet( flags, TF_UPDATE ) ? true : false;
++	const size_t size = (size_t)Q_max( width, 0 ) * Q_max( height, 0 ) * 4;
++	rgbdata_t pic = {
++		.width = width, .height = height, .depth = 1,
++		.type = PF_RGBA_32,
++		.flags = IMAGE_HAS_COLOR,
++		.size = size,
++		.numMips = 1,
++	};
++
++	if( !size || FBitSet( flags, TF_CUBEMAP|TF_TEXTURE_3D|TF_ARB_16BIT|TF_ARB_FLOAT )) {
++		PRINT_NOT_IMPLEMENTED_ARGS("name=%s width=%d height=%d buffer=%p flags=%08x", name, width, height, buffer, flags);
++		return 0;
++	}
++
++	if( FBitSet( flags, TF_HAS_ALPHA ))
++		SetBits( pic.flags, IMAGE_HAS_ALPHA );
++	ClearBits( flags, TF_UPDATE );
++
++	// a copy: the upload may write smaller sizes of the picture into its buffer
++	pic.buffer = Mem_Calloc( vk_core.pool, size );
++	if( buffer )
++		memcpy( pic.buffer, buffer, size );
++
++	const int texnum = R_TextureUploadFromBuffer( name, &pic, flags, update );
++	Mem_Free( pic.buffer );
++	return texnum;
++}
++
++static int R_LoadTextureArray_UNUSED( const char **names, int flags )
++{
++	PRINT_NOT_IMPLEMENTED();
++	return 0;
++}
++
++static int R_CreateTextureArray_UNUSED( const char *name, int width, int height, int depth, const void *buffer, texFlags_t flags )
+ {
+ 	PRINT_NOT_IMPLEMENTED_ARGS("name=%s width=%d height=%d buffer=%p flags=%08x", name, width, height, buffer, flags);
+ 	return 0;
+ }
+ 
+-static int R_LoadTextureArray_UNUSED( const char **names, int flags )
+-{
+-	PRINT_NOT_IMPLEMENTED();
+-	return 0;
+-}
+-
+-static int R_CreateTextureArray_UNUSED( const char *name, int width, int height, int depth, const void *buffer, texFlags_t flags )
+-{
+-	PRINT_NOT_IMPLEMENTED_ARGS("name=%s width=%d height=%d buffer=%p flags=%08x", name, width, height, buffer, flags);
+-	return 0;
+-}
+-
+ static const ref_device_t *pfnGetRenderDevice( unsigned int idx )
+ {
+ 	if( idx >= vk_core.num_devices )
+@@ -451,7 +475,9 @@
  
  static void R_GammaChanged( qboolean do_reset_gamma )
  {
@@ -831,7 +1446,7 @@
  }
  
  static qboolean R_Init(void) {
-@@ -478,7 +478,9 @@
+@@ -478,7 +504,9 @@
  }
  
  static void VGUI_SetupDrawing( qboolean rect ) {
@@ -842,7 +1457,25 @@
  }
  
  // Fill render_api_t with renderer-specific functions (called by engine)
-@@ -635,7 +637,7 @@
+@@ -495,7 +523,7 @@
+ 	api->GL_TextureName            = R_TextureGetNameByIndex;
+ 	api->GL_TextureData            = R_TextureData_UNUSED;
+ 	api->GL_LoadTexture            = R_TextureUploadFromFile;
+-	api->GL_CreateTexture          = R_CreateTexture_UNUSED;
++	api->GL_CreateTexture          = R_CreateTexture;
+ 	api->GL_LoadTextureArray       = R_LoadTextureArray_UNUSED;
+ 	api->GL_CreateTextureArray     = R_CreateTextureArray_UNUSED;
+ 	api->GL_FreeTexture            = R_TextureFree;
+@@ -626,7 +654,7 @@
+ 	.R_SetDetailScaleForTexture = NULL, // not implemented
+ 
+ 	// Texture tools (used by engine directly)
+-	.GL_CreateTexture = R_CreateTexture_UNUSED,
++	.GL_CreateTexture = R_CreateTexture,
+ 	.GL_FindTexture = R_TextureFindByName,
+ 	.GL_TextureName = R_TextureGetNameByIndex,
+ 	.GL_TextureData = R_TextureData_UNUSED,
+@@ -635,7 +663,7 @@
  	.R_OverrideTextureSourceSize = R_OverrideTextureSourceSize,
  
  	// glState related calls (used by engine directly)
@@ -1083,7 +1716,7 @@
  		ASSERT(render_submodel);
  		ASSERT(render_submodel->_.info);
  	}
-@@ -2389,8 +2433,8 @@
+@@ -2389,12 +2433,13 @@
  		.material_mode = material_mode,
  		.material_flags = kMaterialFlag_CullBackFace_Bit, // TODO for transparent only?
  		.color = &color,
@@ -1094,7 +1727,12 @@
  		.override = {
  			.material = NULL,
  			.old_texture = -1,
-@@ -2508,6 +2552,16 @@
+ 		},
++		.shade = kVkRenderShade_Studio,
+ 	});
+ 
+ 	++g_studio_stats.submodels_total;
+@@ -2508,6 +2553,16 @@
  
  ===============
  */
@@ -1111,7 +1749,7 @@
  static void R_StudioClientEvents( void )
  {
  	mstudioseqdesc_t	*pseqdesc;
-@@ -2557,6 +2611,26 @@
+@@ -2557,6 +2612,26 @@
  	{
  		if( !FBitSet( pseqdesc->flags, STUDIO_LOOPING ))
  			start = -0.01f;
@@ -1138,7 +1776,7 @@
  	}
  
  	for( i = 0; i < pseqdesc->numevents; i++ )
-@@ -3284,9 +3358,10 @@
+@@ -3284,9 +3359,10 @@
  
  	RI.currentmodel = RI.currententity->model;
  
@@ -1151,7 +1789,7 @@
  
  	// backface culling for left-handed weapons
  	if( R_AllowFlipViewModel( RI.currententity ) || g_iBackFaceCull )
-@@ -3317,9 +3392,10 @@
+@@ -3317,9 +3393,10 @@
  	RI.currententity = NULL;
  	RI.currentmodel = NULL;
  

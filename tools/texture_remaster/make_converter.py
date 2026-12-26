@@ -122,7 +122,8 @@ def main():
         c = csv.DictWriter(fh, rows[0].keys())
         c.writeheader()
         c.writerows(rows)
-    for f in ('converter/converter.py', 'converter/heat.py', 'converter/cpu_temperature.ps1', 'enhance.py', 'gpu_guard.py'):
+    for f in ('converter/converter.py', 'converter/heat.py', 'converter/pacer.py', 'converter/cut_models.py',
+              'converter/cpu_temperature.ps1', 'enhance.py', 'gpu_guard.py'):
         shutil.copy2(os.path.join(HERE, f), new + '/program')
     for f in ('README.txt', 'START.bat', 'settings.txt'):
         if f != 'settings.txt' or not os.path.exists(new + '/' + f):

@@ -1,0 +1,27 @@
+{
+ "variants": {
+    "original": [],
+    "enhance_off": ["r_enhance 0"],
+    "off_no_adapt": ["r_enhance 0", "r_adapt 0"],
+    "enhanced_no_adapt": ["r_enhance 1", "r_hd_surface 1", "r_hd_lightmap 1", "r_hd_water 1", "r_hd_reflect 1", "r_hd_ao 1", "r_hd_bloom 1", "r_hd_tonemap 1", "r_adapt 0"],
+    "enhanced": ["r_enhance 1", "r_hd_surface 1", "r_hd_lightmap 1", "r_hd_water 1", "r_hd_reflect 1", "r_hd_ao 1", "r_hd_bloom 1", "r_hd_tonemap 1"],
+    "hd_none": ["r_enhance 1", "r_hd_surface 0", "r_hd_lightmap 0", "r_hd_water 0", "r_hd_reflect 0", "r_hd_ao 0", "r_hd_bloom 0", "r_hd_tonemap 0"],
+    "only_surface": ["r_enhance 1", "r_hd_surface 1", "r_hd_lightmap 0", "r_hd_water 0", "r_hd_reflect 0", "r_hd_ao 0", "r_hd_bloom 0", "r_hd_tonemap 0"],
+    "only_lightmap": ["r_enhance 1", "r_hd_surface 0", "r_hd_lightmap 1", "r_hd_water 0", "r_hd_reflect 0", "r_hd_ao 0", "r_hd_bloom 0", "r_hd_tonemap 0"],
+    "only_water": ["r_enhance 1", "r_hd_surface 0", "r_hd_lightmap 0", "r_hd_water 1", "r_hd_reflect 0", "r_hd_ao 0", "r_hd_bloom 0", "r_hd_tonemap 0"],
+    "only_reflect": ["r_enhance 1", "r_hd_surface 0", "r_hd_lightmap 0", "r_hd_water 1", "r_hd_reflect 1", "r_hd_ao 0", "r_hd_bloom 0", "r_hd_tonemap 0"],
+    "only_ao": ["r_enhance 1", "r_hd_surface 0", "r_hd_lightmap 0", "r_hd_water 0", "r_hd_reflect 0", "r_hd_ao 1", "r_hd_bloom 0", "r_hd_tonemap 0"],
+    "only_bloom": ["r_enhance 1", "r_hd_surface 0", "r_hd_lightmap 0", "r_hd_water 0", "r_hd_reflect 0", "r_hd_ao 0", "r_hd_bloom 1", "r_hd_tonemap 0"],
+    "only_tonemap": ["r_enhance 1", "r_hd_surface 0", "r_hd_lightmap 0", "r_hd_water 0", "r_hd_reflect 0", "r_hd_ao 0", "r_hd_bloom 0", "r_hd_tonemap 1"]
+  },
+ "locations": [
+  {"id": "courtyard", "map": "mayan1", "pos": [-1500, 0, -190], "pitch": 0, "yaw": 90, "note": "Outdoor daylight, stone, grass, sky, shadow under the galleries"},
+  {"id": "flooded_hall", "map": "mayan6", "pos": [-1232, -1544, -600], "pitch": 12, "yaw": 225, "note": "Indoor water, one bright skylight in a dark room"},
+  {"id": "sunlit_ruins", "map": "demo7", "pos": [-3241, -796, 152], "pitch": 12, "yaw": 45, "without": ["monster_largescorpion", "monster_gator", "monster_human_bandit", "monster_dragonfly"], "note": "Very bright sunlight on pale stone, plants: highlight clipping"},
+  {"id": "command_centre", "map": "city2a", "pos": [906, -302, -360], "pitch": 2, "yaw": 315, "note": "Metal floor, glass, characters, coloured light, nebula sky"},
+  {"id": "canyon_bridge", "map": "rust2a", "pos": [155, -376, -192], "pitch": 2, "yaw": 270, "note": "Rusted metal, rock, long view, dusk"},
+  {"id": "reactor_ring", "map": "rust2a", "pos": [1601, -313, -63], "pitch": 2, "yaw": 225, "note": "Curved metal walls, coloured lamp, energy beam"},
+  {"id": "lava_walkway", "map": "rust8a", "pos": [-408, -88, -760], "pitch": 12, "yaw": 0, "note": "Lava, dark metal, saturated red light"},
+  {"id": "desert_town", "map": "west4a", "pos": [-3040, -864, 240], "pitch": 2, "yaw": 315, "note": "Natural outdoor light, rock, buildings, crates"}
+ ]
+}

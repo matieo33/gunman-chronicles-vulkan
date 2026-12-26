@@ -409,7 +409,18 @@
  ==================
  V_PreRender
  
-@@ -394,7 +452,7 @@
+@@ -347,6 +405,10 @@
+ 	}
+ 
+ 	V_CheckGamma();
++
++	// gc: keep the last picture while the next level loads, there is no scene to trace
++	if( ref.path_tracer && cls.draw_changelevel )
++		Cvar_Set( "_rt_skipframe", "1" );
+ 
+ 	ref.dllFuncs.R_BeginFrame( !cl.paused && ( cls.state == ca_active ));
+ 
+@@ -394,7 +456,7 @@
  	ref_viewpass_t	rvp;
  	int		viewnum = 0;
  
@@ -418,7 +429,7 @@
  		return; // still loading
  
  	V_CalcViewRect ();	// compute viewport rectangle
-@@ -414,6 +472,18 @@
+@@ -414,6 +476,18 @@
  			clgame.viewent.curstate.animtime = cl.local.weaponstarttime;
  
  		V_GetRefParams( &rp, &rvp );
@@ -437,7 +448,7 @@
  		V_RefApplyOverview( &rvp );
  		V_ApplyRefUnderwater( &rvp );
  
-@@ -530,6 +600,8 @@
+@@ -530,6 +604,8 @@
  
  ==================
  */
@@ -446,7 +457,7 @@
  void V_PostRender( void )
  {
  	qboolean		draw_2d = false;
-@@ -569,6 +641,39 @@
+@@ -569,6 +645,39 @@
  		CL_DrawHUD( CL_CHANGELEVEL );
  		ref.dllFuncs.R_ShowTextures();
  		R_ShowTree();
@@ -571,25 +582,73 @@
  #include "library.h"
  #include "cl_tent.h"
  #include "platform/platform.h"
-@@ -716,7 +717,7 @@
+@@ -41,6 +42,7 @@
+ CVAR_DEFINE_AUTO( gl_clear, "0", FCVAR_ARCHIVE, "clearing screen after each frame" );
+ CVAR_DEFINE_AUTO( r_showtree, "0", FCVAR_ARCHIVE, "build the graph of visible BSP tree" );
+ static CVAR_DEFINE_AUTO( r_refdll, "", FCVAR_RENDERINFO, "choose renderer implementation, if supported" );
++static CVAR_DEFINE_AUTO( r_init_error, "", FCVAR_READ_ONLY, "why the renderer could not start, set by the renderer" ); // gc
+ static CVAR_DEFINE_AUTO( r_refdll_loaded, "", FCVAR_READ_ONLY, "currently loaded renderer" );
+ static CVAR_DEFINE_AUTO( r_pvs_radius, "0.1", FCVAR_ARCHIVE, "increase amount of potentially visible leaves by this radius" );
+ 
+@@ -562,6 +564,7 @@
+ 	{
+ 		FS_AllowDirectPaths( false );
+ 		Con_Reportf( "%s: can't load renderer library %s: %s\n", __func__, name, COM_GetLibraryError() );
++		Cvar_FullSet( "r_init_error", "The file is missing or cannot be loaded.", FCVAR_READ_ONLY );
+ 		return false;
+ 	}
+ 
+@@ -653,13 +656,20 @@
+ 
+ 	Con_Printf( "Loading renderer: %s -> %s\n", refopt, refdll );
+ 
++	Cvar_FullSet( "r_init_error", "", FCVAR_READ_ONLY );
++
+ 	if( !R_LoadProgs( refdll ))
+ 	{
++		string reason;
++
++		// gc: a renderer can leave the reason in r_init_error
++		Q_strncpy( reason, r_init_error.string, sizeof( reason ));
+ 		R_Shutdown();
+ 		if( !quiet )
+-			Sys_Warn( S_ERROR "Can't initialize %s renderer!\n", refdll );
++			Sys_Warn( S_ERROR "Can't initialize %s renderer!\n%s%sThe game continues with another renderer.\n", refdll, reason, reason[0] ? "\n" : "" );
+ 		return false;
+ 	}
++	ref.path_tracer = !Q_stricmp( refopt, "rt" );
+ 
+ 	Cvar_FullSet( "r_refdll_loaded", refopt, FCVAR_READ_ONLY );
+ 	Con_Reportf( "Renderer %s initialized\n", refdll );
+@@ -716,8 +726,11 @@
  #if XASH_REF_SOFT_ENABLED
  		"soft",
  #endif
 -#if XASH_REF_VULKAN_ENABLED
+-		"vk"
 +#if XASH_REF_VK_ENABLED
- 		"vk"
++		"vk",
++#endif
++#if XASH_REF_RT_ENABLED
++		"rt", // last: only used when it was asked for, or when nothing else works
  #endif
  	};
-@@ -742,7 +743,7 @@
+ 
+@@ -742,8 +755,11 @@
  #if XASH_REF_SOFT_ENABLED
  		"Software",
  #endif
 -#if XASH_REF_VULKAN_ENABLED
+-		"Vulkan"
 +#if XASH_REF_VK_ENABLED
- 		"Vulkan"
++		"Vulkan",
++#endif
++#if XASH_REF_RT_ENABLED
++		"Path tracing",
  #endif
  	};
-@@ -809,6 +810,101 @@
+ 
+@@ -809,6 +825,104 @@
  			R_DeviceTypeToString( device->deviceType ), device->deviceName );
  	}
  
@@ -619,7 +678,7 @@
 +
 +static void R_RestartRenderer_f( void )
 +{
-+	static char renderer[64];
++	static char renderer[64], previous[64];
 +	const char **args;
 +	int i, count = 0;
 +	const qboolean ingame = SV_Active() && cls.state == ca_active && !cl.background;
@@ -632,14 +691,15 @@
 +	}
 +
 +	Q_strncpy( renderer, r_refdll.string, sizeof( renderer ));
-+	args = (const char **)malloc(( host.argc + 9 ) * sizeof( *args ));
++	Q_strncpy( previous, r_refdll_loaded.string, sizeof( previous ));
++	args = (const char **)malloc(( host.argc + 11 ) * sizeof( *args ));
 +
 +	for( i = 0; i < host.argc; i++ )
 +	{
 +		const char *arg = host.argv[i];
 +
 +		// options that would override what was just chosen, or repeat a one-off command
-+		if( !Q_stricmp( arg, "-ref" ) || !Q_stricmp( arg, "-width" ) || !Q_stricmp( arg, "-height" ) || !Q_stricmp( arg, "+map" ) || !Q_stricmp( arg, "+load" ))
++		if( !Q_stricmp( arg, "-ref" ) || !Q_stricmp( arg, "-refprev" ) || !Q_stricmp( arg, "-width" ) || !Q_stricmp( arg, "-height" ) || !Q_stricmp( arg, "+map" ) || !Q_stricmp( arg, "+load" ))
 +		{
 +			i++;
 +			continue;
@@ -675,6 +735,8 @@
 +
 +	args[count++] = "-ref";
 +	args[count++] = renderer;
++	args[count++] = "-refprev"; // if that one cannot start
++	args[count++] = previous;
 +
 +	if( ingame )
 +	{
@@ -691,7 +753,15 @@
  }
  
  qboolean R_Init( void )
-@@ -852,6 +948,7 @@
+@@ -827,6 +941,7 @@
+ 	Cvar_RegisterVariable( &r_showtree );
+ 	Cvar_RegisterVariable( &r_refdll );
+ 	Cvar_RegisterVariable( &r_refdll_loaded );
++	Cvar_RegisterVariable( &r_init_error );
+ 	Cvar_RegisterVariable( &r_pvs_radius );
+ 
+ 	// cvars that are expected to exist
+@@ -852,6 +967,7 @@
  	Cvar_Get( "r_drawentities", "1", FCVAR_CHEAT, "render entities" );
  	Cvar_Get( "cl_himodels", "1", FCVAR_ARCHIVE, "draw high-resolution player models in multiplayer" );
  
@@ -699,7 +769,22 @@
  	Cmd_AddCommand( "r_show_devices", R_GetRenderDevices_f, "print all available GPUs in the system" );
  
  	// cvars are created, execute video config
-@@ -920,6 +1017,11 @@
+@@ -883,6 +999,14 @@
+ 		// as game data could be copied from one platform to another, where this renderer
+ 		// might not be supported (ref_gl on Android for example)
+ 		success = R_LoadRenderer( requested_cvar, !host_developer.value );
++	}
++
++	// gc: the renderer that was running before vid_restart_renderer
++	if( !success && Sys_GetParmFromCmdLine( "-refprev", requested_cvar ) && Q_stricmp( requested_cmdline, requested_cvar ))
++	{
++		success = R_LoadRenderer( requested_cvar, !host_developer.value );
++		if( success )
++			Cvar_DirectSet( &r_refdll, requested_cvar );
+ 	}
+ 
+ 	if( !success )
+@@ -920,6 +1044,11 @@
  		return false;
  	}
  
@@ -6185,13 +6270,16 @@
 +*/
 --- /dev/null
 +++ b/engine/client/subtitles.c
-@@ -0,0 +1,830 @@
+@@ -0,0 +1,870 @@
 +/*
 +subtitles.c - Half-Life 2 style closed captions for spoken lines
 +
 +Text comes from "subtitles.txt" in the game folder:
 +	@speaker|<sound dir>|<Display name>|<RRGGBB colour>
-+	<sound path>|<Speaker>|<Text>
++	<sound path>|<Speaker>|<Text>|<seconds>
++The speaker is a display name; blank or unknown means the one of the folder.
++In the text, {4.4} is the second at which the next phrase begins, and "@general "
++in front of a phrase gives it to the speaker of that sound dir.
 +Voice sentences ("!HG_ALERT0" style, built from words) are captioned
 +automatically from the words of the sentence.
 +*/
@@ -6337,6 +6425,31 @@
 +	return NULL;
 +}
 +
++static const subspeaker_t *Sub_FindSpeakerName( const char *name )
++{
++	int i;
++	if( !name[0] ) return NULL;
++	for( i = 0; i < sub_numspeakers; i++ )
++		if( !Q_stricmp( sub_speakers[i].name, name )) return &sub_speakers[i];
++	return NULL;
++}
++
++/* skips "@general " in front of a phrase; sp becomes that speaker, if there is one */
++static const char *Sub_PhraseSpeaker( const char *text, const subspeaker_t **sp )
++{
++	const char *end;
++	char dir[32];
++
++	if( text[0] != '@' || !( end = Q_strchr( text, ' ' ))) return text;
++	Q_strncpy( dir, text + 1, Q_min( (size_t)( end - text ), sizeof( dir )));
++	if( sp )
++	{
++		const subspeaker_t *other = Sub_FindSpeaker( dir );
++		if( other ) *sp = other;
++	}
++	return end + 1;
++}
++
 +static const subline_t *Sub_FindLine( const char *key )
 +{
 +	int i;
@@ -6349,9 +6462,10 @@
 +static void Sub_StripMarks( const char *in, char *out, size_t size )
 +{
 +	size_t o = 0;
++	in = Sub_PhraseSpeaker( in, NULL );
 +	while( *in && o + 1 < size )
 +	{
-+		if( *in == '{' ) { while( *in && *in != '}' ) in++; if( *in ) in++; while( *in == ' ' ) in++; continue; }
++		if( *in == '{' ) { while( *in && *in != '}' ) in++; if( *in ) in++; while( *in == ' ' ) in++; in = Sub_PhraseSpeaker( in, NULL ); continue; }
 +		out[o++] = *in++;
 +	}
 +	out[o] = 0;
@@ -6518,6 +6632,11 @@
 +static void Sub_PushOne( const char *speaker, const byte *rgb, const char *text, int n, double start, double end )
 +{
 +	subactive_t *a = Sub_Alloc();
++	const subspeaker_t *other = NULL;
++	const char *said = Sub_PhraseSpeaker( text, &other );
++
++	if( said - text < n ) { n -= said - text; text = said; }
++	if( other ) { speaker = other->name; rgb = other->rgb; }
 +
 +	Q_strncpy( a->speaker, speaker, sizeof( a->speaker ));
 +	memcpy( a->rgb, rgb, 3 );
@@ -6609,9 +6728,9 @@
 +	char key[96], text[512], dir[32], words[512];
 +	const subline_t *line = NULL;
 +	const subspeaker_t *sp = NULL;
-+	const char *speaker = "", *msg = NULL;
++	const char *speaker = "", *msg = NULL, *first;
 +	float wdur = 0.0f;
-+	int i;
++	int i, firstlen;
 +
 +	if( !sub_enable.value || !name || !name[0] ) return;
 +	if( !sub_loaded ) Sub_Load();
@@ -6632,7 +6751,8 @@
 +			if( !text[0] ) return;
 +			msg = sub_single ? sub_single->text : text;
 +			for( i = 0; dir[i]; i++ ) if( dir[i] == '/' ) dir[i] = 0;
-+			sp = Sub_FindSpeaker( dir );
++			sp = sub_single ? Sub_FindSpeakerName( sub_single->speaker ) : NULL;
++			if( !sp ) sp = Sub_FindSpeaker( dir );
 +			if( !sp )
 +			{
 +				if( sub_debug.value ) Con_Printf( "Sub: no speaker for sentence dir \"%s\" (%s)\n", dir, name );
@@ -6663,7 +6783,8 @@
 +		speaker = line->speaker;
 +		Q_strncpy( dir, line->key, sizeof( dir ));
 +		for( i = 0; dir[i]; i++ ) if( dir[i] == '/' ) { dir[i] = 0; break; }
-+		sp = Sub_FindSpeaker( dir );
++		sp = Sub_FindSpeakerName( speaker );
++		if( !sp ) sp = Sub_FindSpeaker( dir );
 +	}
 +	if( sp && !speaker[0] ) speaker = sp->name;
 +	if( !msg || !msg[0] ) return;
@@ -6673,13 +6794,17 @@
 +	if( length > 0.1f ) dur = length;
 +	if( sub_debug.value == 1.0f ) Con_Printf( "Sub: caption \"%s\" from %.2f of %.2f s\n", name, S_ChannelPlayed( ch ), length );
 +
-+	// same line again within a second (e.g. several listeners/channels)
++	// same line again within a second (e.g. several listeners/channels). Its first phrase may be short
++	first = Sub_PhraseSpeaker( msg, NULL );
++	for( firstlen = 0; first[firstlen] && first[firstlen] != '{'; firstlen++ );
++	while( firstlen > 0 && first[firstlen - 1] == ' ' ) firstlen--;
 +	for( i = 0; i < SUB_MAX_ACTIVE; i++ )
 +	{
++		const int len = Q_strlen( sub_active[i].text );
 +		double pos, mine = (double)ch->engine_reserved[CHAN_PLAYED] / snd.format.speed;
 +
 +		if( sub_active[i].id && Sub_Position( &sub_active[i], &pos ) && fabs( pos - mine ) < 1.0 && Sub_Audible( &sub_active[i] ) > 0.0f &&
-+			!Q_strncmp( sub_active[i].text, msg, 40 ))
++			len >= Q_min( firstlen, 30 ) && !Q_strncmp( sub_active[i].text, first, len ))
 +			return;
 +	}
 +

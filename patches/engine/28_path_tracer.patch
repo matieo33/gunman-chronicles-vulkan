@@ -1,0 +1,28 @@
+--- a/engine/client/ref_common.h
++++ b/engine/client/ref_common.h
+@@ -25,6 +25,7 @@
+ 	HINSTANCE       hInstance;
+ 	qboolean        initialized;
+ 	int             num_renderers;
++	qboolean        path_tracer; // gc: ref_rt is loaded
+ 	ref_interface_t dllFuncs;
+ 
+ 	// depends on build configuration
+--- a/wscript
++++ b/wscript
+@@ -123,6 +123,7 @@
+ 	Subproject('ref/gl',                lambda x: x.env.CLIENT and (x.env.GL or x.env.NANOGL or x.env.GLWES or x.env.GL4ES or x.env.GLES3COMPAT)),
+ 	Subproject('ref/soft',              lambda x: x.env.CLIENT and x.env.SOFT),
+ 	Subproject('ref/vk',                lambda x: x.env.CLIENT and x.env.VK),
++	Subproject('ref/rt',                lambda x: x.env.CLIENT and x.env.RT),
+ 	Subproject('ref/null',              lambda x: x.env.CLIENT and x.env.NULL),
+ 	Subproject('3rdparty/bzip2',        lambda x: x.env.CLIENT and not x.env.HAVE_SYSTEM_BZ2),
+ 	Subproject('3rdparty/mpg123',       lambda x: x.env.CLIENT and not x.env.HAVE_SYSTEM_MPG123),
+@@ -165,6 +166,7 @@
+ 	RefDll('soft', False, all_renderers = False),
+ 	RefDll('gl', True),
+ 	RefDll('vk', True),
++	RefDll('rt', False, all_renderers = False),
+ 	RefDll('gles1', False, 'NANOGL'),
+ 	RefDll('gles2', False, 'GLWES'),
+ 	RefDll('gl4es', False),

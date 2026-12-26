@@ -21,6 +21,7 @@ at commit `c3c8dad5` on 2026-12-21.
 | Screen rotation and scale | Not implemented | Functions exist and only log |
 | Choosing a GPU (`vk_device_target_id`) | Not implemented | The cvar exists, the selection code is disabled |
 | HDR output | Not implemented | The image format is fixed |
+| Enhanced raster path (`r_enhance`) | Implemented, on by default | Raster mode only. [Guide](ENHANCED_PATH.md) |
 | Post-processing, world lighting, per-pixel lights | Implemented | Ported from OpenGL, raster mode only. See below |
 | Water ripples (`r_ripple`), underwater fog (`gl_fog`), water seen from below | Implemented | Ported from OpenGL. Water from below only when ray tracing is unavailable or disabled |
 
@@ -106,7 +107,8 @@ Cvar names, defaults, presets (`gfx_preset 0` to `3`), pass order and constants 
 | Underwater fog | `vk_fog.c`, `shaders/brush.frag`, `shaders/sky.frag` | `R_CheckFog` in `gl_rmain.c` |
 
 The shader bodies are copies of the GLSL, with OpenGL's bottom-up texture coordinates emulated by the `T()` and `FRAGCOORD` macros in
-`post_common.glsl`. **A change to an effect in `gl_fbo.c` has to be repeated in the matching shader here.**
+`post_common.glsl`. **A change to an effect in `gl_fbo.c` has to be repeated in the matching shader here.** `post_hd_world.frag` and
+`post_hd_comp.frag` of the [enhanced path](ENHANCED_PATH.md) started as copies of `post_world.frag` and `post_comp.frag` and need it too.
 
 Not ported: the compute-shader ray tracing (`gl_rt.c`, `r_rt_*`, `r_probe_gi*`), and the branches of the world lighting shader that read
 its results. Vulkan has its own hardware ray tracing path, which does not run these effects.

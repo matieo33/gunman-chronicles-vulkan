@@ -1,6 +1,7 @@
 # Rendering overview
 
-The game has two renderers. Each is a separate DLL that the engine loads at start; only one runs at a time.
+The game has three renderers. The third, [path tracing](rt/OVERVIEW.md) (`ref_rt.dll`, folder `ref/rt`, `patches/renderer/rt`,
+`play_pathtracing.bat`, `rt.cfg`), needs a ray tracing graphics card and has its own guide; the tables here compare the other two. Each is a separate DLL that the engine loads at start; only one runs at a time.
 
 | | OpenGL | Vulkan |
 |---|---|---|
@@ -17,6 +18,7 @@ The game has two renderers. Each is a separate DLL that the engine loads at star
 | | OpenGL | Vulkan |
 |---|---|---|
 | Post-processing, world lighting, per-pixel lights | Yes | Yes, ported from OpenGL ([how](vk/OVERVIEW.md#effects-ported-from-opengl)) |
+| Enhanced surfaces, water and reflections (`r_enhance`) | No | Yes, without ray tracing ([guide](vk/ENHANCED_PATH.md)) |
 | Flashlight, videos, gamma, brightness, custom skyboxes | Yes | Yes |
 | Ray tracing | Compute shaders, optional, static map geometry only, off by default | Hardware ray tracing, optional, off by default ([Vulkan](vk/OVERVIEW.md#ray-tracing)) |
 | Water ripples, underwater fog | Yes | Yes |
@@ -37,9 +39,9 @@ Game logic, saves, HUD code, subtitles and the console are the same under both.
 
 Rules:
 
-1. A patch in `patches/renderer/<gl or vk>/` touches only `ref/<gl or vk>/`, and no other patch touches `ref/`. `patches.py` rejects a
+1. A patch in `patches/renderer/<gl, vk or rt>/` touches only `ref/<gl, vk or rt>/`, and no other patch touches `ref/`. `patches.py` rejects a
    patch that breaks this.
-2. Engine and menu code that serves one renderer only must check the loaded renderer (`r_refdll_loaded`, value `gl` or `vk`).
+2. Engine and menu code that serves one renderer only must check the loaded renderer (`r_refdll_loaded`, value `gl`, `vk` or `rt`).
 3. Neither renderer includes code from the other. `ref/gl` and `ref/vk` share only upstream's `ref/` headers and the engine interface.
 4. A setting that both renderers should honour needs the same cvar name in both, because a renderer's cvars are removed when it unloads.
 5. Test under both renderers after any change outside `ref/`.

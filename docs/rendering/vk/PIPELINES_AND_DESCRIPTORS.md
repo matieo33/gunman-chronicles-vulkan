@@ -20,6 +20,9 @@ All use `brush.vert` and `brush.frag`, for world and models alike. They differ i
 | 1 | Texture |
 | 2 | Lightmap |
 
+With `r_enhance` the same states are created again with `hd_surface.vert` and `hd_surface.frag` and a second colour target. The material of a draw is a
+push constant there. See [Enhanced path](ENHANCED_PATH.md).
+
 The 2D overlay has its own pipelines with `2d.vert` and `2d.frag` (`vk_overlay.c`).
 
 The viewport is dynamic state. Patch 05 uses this to give the first-person weapon the depth range 0-0.3
@@ -27,7 +30,7 @@ The viewport is dynamic state. Patch 05 uses this to give the first-person weapo
 
 ## Changing the uniform buffer
 
-The C struct in `vk_render.c` and the block in `brush.vert` / `brush.frag` must match under `std140` rules. `vec3` takes 16 bytes unless a
+The C struct in `vk_render.c` and the blocks in `brush.vert` / `brush.frag` and `hd_surface_ubo.glsl` must match under `std140` rules. `vec3` takes 16 bytes unless a
 scalar follows it. A mismatch shows as wrong lighting, not as an error.
 
 ## Ray tracing pipelines

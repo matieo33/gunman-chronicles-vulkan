@@ -21,6 +21,15 @@ Pinned in `scripts/config.ps1`, fetched by `scripts/fetch_deps.ps1`.
 | xash3d-fwgs | github.com/w23/xash3d-fwgs, branch `vulkan` | `c3c8dad5dbc6` | Source headers say GPL-3.0-or-later; no licence file in the tree root | `patches/engine`, `patches/renderer` |
 | SDL2 | github.com/libsdl-org/SDL | 2.32.10 (VC package, SHA-256 checked) | zlib | None |
 | FFmpeg | github.com/BtbN/FFmpeg-Builds, shared LGPL build | n8.1.3-1018-g945159fc5b (pinned in `scripts/config.ps1`, SHA-256 checked) | LGPL; `LICENSE.txt` is copied beside the DLLs | None |
+| xash-rt (Xash-RT Improved) | github.com/boofiboi/xash-rt | `f1a5e3f9f6c4` (v1.3.0), `ref/gl` only | GPL-3.0-or-later in the source headers | `patches/renderer/rt` |
+| RayTracedGL1 | github.com/boofiboi/RayTracedGL1, branch `hl1`, with its submodules | `5039266fcd21` | MIT. Contains AMD FidelityFX with ready-made AMD DLLs (`Source/FSR3/sdk/LICENSE.txt`) | None |
+| NRD (noise filters) | Submodule of RayTracedGL1; its build also fetches NVIDIA NRI | Pinned by RayTracedGL1 | **NVIDIA RTX SDKs licence**, not open source | None |
+| DLSS SDK | github.com/NVIDIA/DLSS | `9981c6350dc5` | **NVIDIA RTX SDKs licence**. `$WithDlss = $false` leaves it out | None |
+| Streamline (headers only) | github.com/NVIDIA-RTX/Streamline | `625db07d4bca` | MIT | None |
+
+> Before publishing a build with `ref_rt`: the NVIDIA RTX SDKs licence sets conditions for passing on NRD and DLSS (section 2 and the supplement:
+> own terms for users, notices, NVIDIA attribution), and forbids use that would put the SDK under an open source licence. How that fits with the GPL engine has **not**
+> been cleared. Building for yourself is not affected. NRD cannot be left out: without it there is no noise filter.
 
 Engine submodules, pinned by the engine commit. Folder names are inside `external/xash3d-fwgs/3rdparty/`.
 

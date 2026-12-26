@@ -19,7 +19,17 @@
  
  	double t = cl.time - cl_interp.value;
  	CL_FindInterpolationUpdates( e, t, &ph0, &ph1 );
-@@ -1317,6 +1316,9 @@
+@@ -949,7 +948,8 @@
+ 	{
+ 		cl.local.apply_effects = true;
+ 
+-		if( !CL_IsThirdPerson( ) && ( ent->index == cl.viewentity ))
++		// gc: the path tracer gets the player too, for shadows and reflections, and hides it from the eye itself
++		if( !ref.path_tracer && !CL_IsThirdPerson( ) && ( ent->index == cl.viewentity ))
+ 		{
+ 			// we don't draw player in default renderer in firstperson mode
+ 			// but let the client.dll know about player entity anyway
+@@ -1317,6 +1317,9 @@
  	// set client ideal pitch when mlook is disabled
  	CL_SetIdealPitch ();
  

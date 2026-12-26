@@ -1,6 +1,6 @@
 # Instructions for AI agents
 
-Gunman Chronicles (2000) on a 64-bit Xash3D engine with two renderers, OpenGL and Vulkan. Two halves: an upstream engine fetched at a pinned commit and
+Gunman Chronicles (2000) on a 64-bit Xash3D engine with three renderers, OpenGL, Vulkan and path tracing. Two halves: an upstream engine fetched at a pinned commit and
 patched, and the game's own DLLs built from decompiled source. Windows x64, C/C++, MSVC.
 
 ## Where things are
@@ -15,6 +15,7 @@ patched, and the game's own DLLs built from decompiled source. Windows x64, C/C+
 | Both renderers: differences, where code goes | [guide](docs/rendering/OVERVIEW.md) |
 | OpenGL renderer | `external/xash3d-fwgs/ref/gl` · `patches/renderer/gl` · [guide](docs/rendering/gl/OVERVIEW.md) |
 | Vulkan renderer | `external/xash3d-fwgs/ref/vk` · `patches/renderer/vk` · [guide](docs/rendering/vk/OVERVIEW.md) |
+| Path tracing renderer | `external/xash3d-fwgs/ref/rt` · `patches/renderer/rt` · [guide](docs/rendering/rt/OVERVIEW.md) |
 | Engine, console, subtitles | `external/xash3d-fwgs/engine` · [guide](docs/architecture/ENGINE_INTEGRATION.md) |
 | Main menu | `external/xash3d-fwgs/3rdparty/mainui` · [guide](docs/architecture/UI_INTEGRATION.md) |
 | Original game files, code before the 64-bit fixes | `reference/` (read-only, local) · [guide](reference/README.md) |
@@ -44,7 +45,7 @@ patched, and the game's own DLLs built from decompiled source. Windows x64, C/C+
 7. **Do not push or add a licence unless the user asks.** The repository is public and has no licence ([details](docs/project/DEPENDENCIES.md)). Never commit game data
    or binaries, and never force `reference/` into Git.
 8. **Do not work around a failure** by disabling a target, removing a source file or loosening a check. Report it.
-9. **Keep the renderers apart.** `ref/gl` changes go in `patches/renderer/gl`, `ref/vk` changes in `patches/renderer/vk`; no other patch touches `ref/`.
+9. **Keep the renderers apart.** `ref/gl` changes go in `patches/renderer/gl`, `ref/vk` changes in `patches/renderer/vk`, `ref/rt` changes in `patches/renderer/rt`; no other patch touches `ref/`.
 10. Do not claim something works because it compiles. There are no automated gameplay or rendering tests; say what you did not test.
 
 ## Commands

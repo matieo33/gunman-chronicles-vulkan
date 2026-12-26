@@ -1,4 +1,4 @@
-# Fetch the pinned engine and SDL2 into external\, then apply the patches. Does nothing for parts already present.
+# Fetch the pinned engine, the path tracer, SDL2 and FFmpeg into external\, then apply the patches. Does nothing for parts already present.
 . "$PSScriptRoot\common.ps1"
 $ErrorActionPreference = "Stop"
 Need git; Need python
@@ -50,5 +50,37 @@ if (-not (Test-Path "$FfmpegDir\include\libavformat\avformat.h")) {
   Remove-Item $tmp -Recurse -Force
 }
 Write-Host "FFmpeg at $FfmpegDir"
+
+# A checkout of one commit with only the listed paths. Files of other paths are never downloaded.
+function Get-SparseRepo([string]$Repo, [string]$Commit, [string]$Dir, [string[]]$Paths) {
+  if ((Test-Path "$Dir\.git") -and (git -C $Dir rev-parse HEAD 2>$null) -eq $Commit) { return }
+  if (-not (Test-Path "$Dir\.git")) {
+    New-Item -ItemType Directory -Force $Dir | Out-Null
+    Invoke-Checked "git init" { git -C $Dir init -q }
+    Invoke-Checked "git remote add" { git -C $Dir remote add origin $Repo }
+    # the patch tool compares bytes
+    Invoke-Checked "git config" { git -C $Dir config core.autocrlf false }
+  }
+  Invoke-Checked "git sparse-checkout" { git -C $Dir sparse-checkout set --no-cone @Paths }
+  Invoke-Checked "git fetch" { git -C $Dir fetch --depth 1 --filter=blob:none origin $Commit }
+  Invoke-Checked "git checkout" { git -C $Dir checkout -q --detach $Commit }
+}
+
+# ref_rt's own C files come from Xash-RT Improved.
+Get-SparseRepo $XashRtRepo $XashRtCommit $XashRtDir @("/ref/gl/*")
+Write-Host "Xash-RT Improved at $XashRtCommit"
+
+if (-not (Test-Path "$RtglDir\.git")) { Invoke-Checked "git clone" { git clone --branch $RtglBranch $RtglRepo $RtglDir } }
+if ((git -C $RtglDir rev-parse HEAD) -ne $RtglCommit) {
+  Invoke-Checked "git fetch" { git -C $RtglDir fetch origin $RtglBranch }
+  Invoke-Checked "git checkout" { git -C $RtglDir checkout --detach $RtglCommit }
+}
+Invoke-Checked "git submodule update" { git -C $RtglDir submodule update --init --recursive -- Source }
+# Headers of Streamline: the library does not compile without them.
+Get-SparseRepo "https://github.com/NVIDIA-RTX/Streamline.git" $StreamlineCommit "$RtglDir\Source\External\Streamline" @("/include/", "/license*")
+if ($WithDlss) {
+  Get-SparseRepo "https://github.com/NVIDIA/DLSS.git" $DlssCommit "$RtglDir\Source\External\DLSS" @("/include/", "/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib", "/lib/Windows_x86_64/rel/nvngx_dlss.dll", "/LICENSE*")
+}
+Write-Host "RayTracedGL1 at $RtglCommit"
 
 Invoke-Checked "Applying patches" { python -I "$PSScriptRoot\patches.py" apply $EngineDir }

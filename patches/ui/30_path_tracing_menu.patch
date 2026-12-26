@@ -1,0 +1,413 @@
+--- /dev/null
++++ b/3rdparty/mainui/menus/PathTracing.cpp
+@@ -0,0 +1,410 @@
++/*
++Path tracing pages: settings of ref_rt (Xash-RT Improved), which has nothing in common with ref_vk's ray tracing page
++*/
++
++#include "Framework.h"
++#include "Bitmap.h"
++#include "PicButton.h"
++#include "Slider.h"
++#include "CheckBox.h"
++#include "SpinControl.h"
++#include "Action.h"
++#include "StringArrayModel.h"
++#include "YesNoMessageBox.h"
++
++#define ART_BANNER "gfx/shell/head_vidoptions"
++
++#define PT_MAX_ITEMS 21
++#define PT_MAX_CHOICES 6
++
++enum ptkind_t { PT_CHECK, PT_SLIDER, PT_CHOICE };
++
++struct ptitem_t
++{
++	ptkind_t kind;
++	const char *cvar;
++	const char *name;
++	const char *help;
++	float min, max, step;			// slider
++	const char *text[PT_MAX_CHOICES];	// choice, up to a NULL
++	float value[PT_MAX_CHOICES];
++};
++
++// ---- the settings. Every cvar here is read by ref_rt each frame, except rt_framegen (see NeedsRestart)
++
++static const ptitem_t ptQuality[] =
++{
++	{ PT_CHOICE, "rt_upscale_method", "Upscaler", "Draws fewer pixels and rebuilds the full picture. Automatic takes the best one for this card.", 0, 0, 0,
++		{ "Automatic", "Off", "AMD FSR", "NVIDIA DLSS" }, { -1, 0, 1, 2 }},
++	{ PT_CHOICE, "rt_upscale_quality", "Upscaler quality", "Native draws every pixel and only smooths edges. Performance draws a quarter of them.", 0, 0, 0,
++		{ "Native", "Quality", "Balanced", "Performance", "Ultra performance" }, { 1, 2, 3, 4, 5 }},
++	{ PT_SLIDER, "rt_renderscale", "Render scale", "Share of the resolution that is drawn, in percent. Only without an upscaler.", 20, 100, 5 },
++	{ PT_CHOICE, "rt_sharpen", "Sharpening", "Sharpens the finished picture.", 0, 0, 0,
++		{ "Off", "Simple", "AMD CAS" }, { 0, 1, 2 }},
++	{ PT_CHOICE, "rt_framegen", "Frame generation", "Puts made-up frames between the drawn ones. More than 2x needs NVIDIA DLSS.", 0, 0, 0,
++		{ "Off", "2x", "3x", "4x" }, { 0, 1, 2, 3 }},
++	{ PT_CHOICE, "rt_denoiser", "Noise filter", "ReBLUR is smoother, RELAX keeps more detail.", 0, 0, 0,
++		{ "ReBLUR", "RELAX" }, { 0, 1 }},
++	{ PT_SLIDER, "rt_shadowrays", "Shadowed bounces", "How many bounces of the light get their own shadows.", 1, 4, 1 },
++	{ PT_CHECK, "rt_indir2bounces", "Second light bounce", "Light bounces twice: brighter, softer rooms." },
++	{ PT_SLIDER, "rt_reflrefr_depth", "Reflection depth", "How many mirrors, panes and water surfaces a ray passes.", 1, 10, 1 },
++	{ PT_CHOICE, "rt_volume_type", "Light in the air", "Beams and haze. Simple is a plain distance haze.", 0, 0, 0,
++		{ "Off", "Full", "Simple" }, { 0, 1, 2 }},
++	{ PT_CHECK, "rt_volume_illumgrid", "Bounced light in the air", "Haze also takes the colour of bounced light. Needs Light in the air: Full." },
++};
++
++static const ptitem_t ptLight[] =
++{
++	{ PT_SLIDER, "rt_sun_scale", "Sun", "Strength of direct sunlight.", 0, 4, 0.1f },
++	{ PT_SLIDER, "rt_sun_diameter", "Sun size", "A larger sun gives softer shadow edges.", 0.1f, 5, 0.1f },
++	{ PT_SLIDER, "rt_sky", "Sky light", "Strength of the light from the sky.", 0, 300, 10 },
++	{ PT_SLIDER, "rt_light_s", "Map lights", "Strength of the lights placed in the map.", 0, 4000, 100 },
++	{ PT_SLIDER, "rt_light_d", "Flashes and explosions", "Strength of the lights that shots and explosions make.", 0, 4000, 100 },
++	{ PT_CHECK, "rt_mzlflash", "Muzzle flash light", "Your own shots light up the surroundings." },
++	{ PT_SLIDER, "rt_emis_mapboost", "Glowing surfaces", "Light given off by lamps, lava and screens.", 0, 300, 10 },
++	{ PT_SLIDER, "rt_flsh", "Flashlight", "Strength of the flashlight.", 0, 6000, 200 },
++	{ PT_SLIDER, "rt_flsh_angle", "Flashlight width", "Angle of the beam, in degrees.", 10, 45, 1 },
++	{ PT_SLIDER, "rt_volume_scatter", "Haze", "How much light the air catches.", 0, 5, 0.25f },
++	{ PT_SLIDER, "rt_volume_ambient", "Haze in the dark", "Light in the air where no lamp reaches.", 0, 2, 0.1f },
++	{ PT_SLIDER, "rt_normalmap_stren_water", "Water waves", "Height of the waves on water.", 0, 3, 0.1f },
++};
++
++static const ptitem_t ptPicture[] =
++{
++	{ PT_SLIDER, "rt_tnmp_ev100_min", "Eye adaptation, dark", "Further right, dark places stay darker.", -1, 7, 0.25f },
++	{ PT_SLIDER, "rt_tnmp_ev100_max", "Eye adaptation, bright", "Further left, bright places look brighter.", 4, 14, 0.25f },
++	{ PT_SLIDER, "rt_tnmp_saturation_r", "Colour strength", "In the middle, colours are left as they are.", -1, 1, 0.05f },
++	{ PT_SLIDER, "rt_bloom_intensity", "Bloom (glow)", "Glow around bright spots. Far left is off.", 0, 1, 0.05f },
++	{ PT_SLIDER, "rt_ef_chraber", "Lens colour fringes", "Colour fringes near the edges. Far left is off.", 0, 1, 0.05f },
++	{ PT_SLIDER, "rt_ef_water", "Underwater waves", "How much the view sways under water.", 0, 3, 0.25f },
++	{ PT_CHECK, "rt_texture_nearest", "Pixelated textures", "Shows textures as sharp blocks, like the old software renderer." },
++	{ PT_CHOICE, "rt_ef_vintage", "Retro resolution", "Coarse picture of an old monitor. Switches the upscaler off.", 0, 0, 0,
++		{ "Off", "200 lines", "480 lines", "480 lines, tube", "720 lines" }, { 0, 1, 2, 3, 4 }},
++	{ PT_CHECK, "rt_ef_crt", "Tube monitor", "Curved glass and scan lines of a tube monitor." },
++	{ PT_CHECK, "rt_ef_nv", "Night vision", "Green night vision picture with a wide light of its own." },
++};
++
++// upscaler quality, shadowed bounces, second bounce, reflection depth, light in the air
++static const char *const ptPresetCvars[] = { "rt_upscale_quality", "rt_shadowrays", "rt_indir2bounces", "rt_reflrefr_depth", "rt_volume_type" };
++static const float ptPresets[4][5] =
++{
++	{ 4, 1, 0, 2, 2 },	// Performance
++	{ 3, 2, 1, 6, 1 },	// Balanced, the renderer's defaults
++	{ 2, 2, 1, 6, 1 },	// Quality
++	{ 1, 4, 1, 10, 1 },	// Best
++};
++
++class CMenuPathTracing : public CMenuFramework
++{
++public:
++	CMenuPathTracing( const char *name, const ptitem_t *list, int num, bool presets ) :
++		CMenuFramework( name ), items( list ), numItems( num ), hasPresets( presets ), refreshing( false ) { }
++
++	void Changed( CMenuBaseItem *item );
++	void ApplyPreset();
++	void Defaults();
++
++private:
++	void _Init() override;
++	void Reload() override;
++	void Refresh();
++	void Write( int i );
++	int CurrentPreset();
++	void Enable( const char *cvar, bool on );
++	CMenuEditable *Item( int i )
++	{
++		if( items[i].kind == PT_CHECK ) return &checks[i];
++		if( items[i].kind == PT_SLIDER ) return &sliders[i];
++		return &spins[i];
++	}
++
++	const ptitem_t *items;
++	int numItems;
++	bool hasPresets;
++	bool refreshing;
++
++	CMenuCheckBox checks[PT_MAX_ITEMS];
++	CMenuSlider sliders[PT_MAX_ITEMS];
++	CMenuSpinControl spins[PT_MAX_ITEMS];
++	CStringArrayModel *models[PT_MAX_ITEMS];
++	CMenuSpinControl preset;
++	CMenuAction status;
++	CMenuYesNoMessageBox restartMsgBox, defaultsMsgBox;
++	char statusText[256];
++};
++
++static void PtChanged( CMenuBaseItem *pSelf, void * )
++{
++	CMenuPathTracing *parent = (CMenuPathTracing *)pSelf->Parent();
++	if( parent ) parent->Changed( pSelf );
++}
++
++static void PtPresetChanged( CMenuBaseItem *pSelf, void * )
++{
++	CMenuPathTracing *parent = (CMenuPathTracing *)pSelf->Parent();
++	if( parent ) parent->ApplyPreset();
++}
++
++static bool PtIs( const ptitem_t &item, const char *cvar )
++{
++	return !strcmp( item.cvar, cvar );
++}
++
++void CMenuPathTracing::Write( int i )
++{
++	const ptitem_t &it = items[i];
++
++	if( it.kind == PT_CHECK )
++	{
++		EngFuncs::CvarSetValue( it.cvar, checks[i].bChecked ? 1.0f : 0.0f );
++	}
++	else if( it.kind == PT_CHOICE )
++	{
++		int n = (int)spins[i].GetCurrentValue();
++		EngFuncs::CvarSetValue( it.cvar, it.value[bound( 0, n, PT_MAX_CHOICES - 1 )] );
++	}
++	else
++	{
++		const float v = sliders[i].GetCurrentValue();
++
++		// the renderer has one value per colour channel, and 0 for the full resolution
++		if( PtIs( it, "rt_tnmp_saturation_r" ))
++		{
++			EngFuncs::CvarSetValue( "rt_tnmp_saturation_g", v );
++			EngFuncs::CvarSetValue( "rt_tnmp_saturation_b", v );
++		}
++		EngFuncs::CvarSetValue( it.cvar, PtIs( it, "rt_renderscale" ) && v > 97.0f ? 0.0f : v );
++	}
++}
++
++void CMenuPathTracing::Changed( CMenuBaseItem *item )
++{
++	if( refreshing ) return;
++
++	for( int i = 0; i < numItems; i++ )
++	{
++		if( Item( i ) != item ) continue;
++
++		Write( i );
++
++		if( PtIs( items[i], "rt_ef_vintage" ) && EngFuncs::GetCvarFloat( "rt_ef_vintage" ) > 0.0f )
++		{
++			EngFuncs::CvarSetValue( "rt_upscale_method", 0.0f );
++			EngFuncs::CvarSetValue( "rt_renderscale", 0.0f );
++		}
++		if( PtIs( items[i], "rt_upscale_method" ) && EngFuncs::GetCvarFloat( "rt_upscale_method" ) != 0.0f )
++			EngFuncs::CvarSetValue( "rt_ef_vintage", 0.0f );
++
++		// the graphics device has to be created anew for it
++		if( PtIs( items[i], "rt_framegen" ) && EngFuncs::GetCvarFloat( "rt_framegen" ) > 0.0f && !EngFuncs::GetCvarFloat( "_rt_framegen_ready" ))
++			restartMsgBox.Show();
++		break;
++	}
++
++	Refresh();
++}
++
++int CMenuPathTracing::CurrentPreset()
++{
++	for( int p = 0; p < 4; p++ )
++	{
++		bool same = true;
++
++		for( int i = 0; i < 5; i++ )
++			same = same && EngFuncs::GetCvarFloat( ptPresetCvars[i] ) == ptPresets[p][i];
++		if( same ) return p;
++	}
++
++	return 4; // Custom
++}
++
++void CMenuPathTracing::ApplyPreset()
++{
++	const int p = (int)preset.GetCurrentValue();
++	if( refreshing ) return;
++
++	if( p < 4 )
++	{
++		for( int i = 0; i < 5; i++ )
++			EngFuncs::CvarSetValue( ptPresetCvars[i], ptPresets[p][i] );
++	}
++	Refresh();
++}
++
++void CMenuPathTracing::Defaults()
++{
++	for( int i = 0; i < numItems; i++ )
++		EngFuncs::ClientCmdF( true, "reset %s\n", items[i].cvar );
++	EngFuncs::ClientCmd( true, "reset rt_tnmp_saturation_g; reset rt_tnmp_saturation_b\n" );
++	Refresh();
++}
++
++void CMenuPathTracing::Enable( const char *cvar, bool on )
++{
++	for( int i = 0; i < numItems; i++ )
++	{
++		if( !PtIs( items[i], cvar )) continue;
++		if( items[i].kind == PT_SLIDER ) // a grayed slider looks like any other
++		{
++			if( on ) Item( i )->Show();
++			else Item( i )->Hide();
++			continue;
++		}
++		Item( i )->SetGrayed( !on );
++		Item( i )->SetInactive( !on );
++	}
++}
++
++void CMenuPathTracing::Refresh()
++{
++	const bool fsr = !!EngFuncs::GetCvarFloat( "_rt_fsr3_available" );
++	const bool dlss = !!EngFuncs::GetCvarFloat( "_rt_dlss_available" );
++	const bool upscaling = ( fsr || dlss ) && EngFuncs::GetCvarFloat( "rt_upscale_method" ) != 0.0f;
++
++	refreshing = true;
++	for( int i = 0; i < numItems; i++ )
++	{
++		const ptitem_t &it = items[i];
++		float v = EngFuncs::GetCvarFloat( it.cvar );
++
++		if( it.kind == PT_CHECK )
++			checks[i].bChecked = v != 0.0f;
++		else if( it.kind == PT_SLIDER )
++			sliders[i].SetCurrentValue( PtIs( it, "rt_renderscale" ) && v <= 0.0f ? 100.0f : v );
++		else
++		{
++			int best = 0;
++
++			for( int k = 0; k < PT_MAX_CHOICES && it.text[k]; k++ )
++			{
++				if( fabs( it.value[k] - v ) < fabs( it.value[best] - v ))
++					best = k;
++			}
++			spins[i].SetCurrentValue( (float)best );
++		}
++	}
++	if( hasPresets )
++		preset.SetCurrentValue( (float)CurrentPreset() );
++	refreshing = false;
++
++	Enable( "rt_upscale_method", fsr || dlss );
++	Enable( "rt_upscale_quality", upscaling );
++	Enable( "rt_renderscale", !upscaling );
++	Enable( "rt_framegen", EngFuncs::GetCvarFloat( "_rt_framegen_available" ) || EngFuncs::GetCvarFloat( "_rt_dlss_framegen_available" ));
++	Enable( "rt_volume_illumgrid", EngFuncs::GetCvarFloat( "rt_volume_type" ) == 1.0f );
++
++	if( hasPresets )
++	{
++		snprintf( statusText, sizeof( statusText ), L( "This graphics card: FSR %s, DLSS %s, frame generation %s." ),
++			fsr ? L( "yes" ) : L( "no" ), dlss ? L( "yes" ) : L( "no" ), EngFuncs::GetCvarFloat( "_rt_framegen_available" ) ? L( "yes" ) : L( "no" ));
++		status.szName = statusText;
++	}
++	else status.szName = L( "Changes show at once and are kept for this renderer only." );
++}
++
++void CMenuPathTracing::Reload()
++{
++	CMenuFramework::Reload();
++	Refresh();
++}
++
++void CMenuPathTracing::_Init()
++{
++	static const char *presetStr[] = { L( "Performance" ), L( "Balanced" ), L( "Quality" ), L( "Best" ), L( "Custom" ) };
++	static CStringArrayModel presetModel( presetStr, V_ARRAYSIZE( presetStr ));
++	static const int columns[3] = { 240, 520, 800 };
++
++	banner.SetPicture( ART_BANNER );
++	AddItem( banner );
++	AddButton( L( "Done" ), L( "Go back to the previous menu" ), PC_DONE, VoidCb( &CMenuFramework::Hide ));
++	AddButton( L( "Defaults" ), L( "Set everything on this page back" ), PC_USE_DEFAULTS, defaultsMsgBox.MakeOpenEvent( ));
++
++	status.iFlags = QMF_INACTIVE;
++	status.SetCharSize( QM_SMALLFONT );
++	status.SetRect( 240, 180, 760, 32 );
++	AddItem( status );
++
++	int slot = 0;
++	if( hasPresets )
++	{
++		preset.szName = L( "Quality preset" );
++		preset.szStatusText = L( "Sets the upscaler quality, bounces, reflections and light in the air together." );
++		preset.Setup( &presetModel );
++		preset.SetRect( columns[0], 260, 230, 32 );
++		preset.SetCharSize( QM_SMALLFONT );
++		preset.onChanged = PtPresetChanged;
++		AddItem( preset );
++		slot = 1;
++	}
++
++	const int rows = ( numItems + slot + 2 ) / 3;
++	for( int i = 0; i < numItems; i++, slot++ )
++	{
++		const ptitem_t &it = items[i];
++		CMenuEditable *item = Item( i );
++		const int x = columns[slot / rows], y = 260 + ( slot % rows ) * 90;
++
++		item->szName = L( it.name );
++		item->szStatusText = L( it.help );
++		item->onChanged = PtChanged;
++
++		if( it.kind == PT_CHECK )
++		{
++			item->SetCoord( x, y );
++		}
++		else if( it.kind == PT_SLIDER )
++		{
++			sliders[i].Setup( it.min, it.max, it.step );
++			sliders[i].SetCoord( x, y );
++			sliders[i].size.w = 230;
++		}
++		else
++		{
++			static const char *text[64];
++			static int used; // for all pages
++			const char **first = &text[used];
++			int n = 0;
++
++			for( ; n < PT_MAX_CHOICES && it.text[n] && used < V_ARRAYSIZE( text ); n++ )
++				text[used++] = L( it.text[n] );
++			models[i] = new CStringArrayModel( first, n );
++			spins[i].Setup( models[i] );
++			spins[i].SetRect( x, y, 230, 32 );
++			spins[i].SetCharSize( QM_SMALLFONT );
++		}
++		AddItem( *item );
++	}
++
++	restartMsgBox.SetMessage( L( "Frame generation starts with the next launch. Restart now? A running game is saved and reloaded." ));
++	SET_EVENT_MULTI( restartMsgBox.onPositive,
++	{
++		EngFuncs::ClientCmd( false, "vid_restart_renderer\n" );
++	});
++	restartMsgBox.Link( this );
++
++	defaultsMsgBox.SetMessage( L( "Set everything on this page back to the defaults?" ));
++	defaultsMsgBox.onPositive = VoidCb( &CMenuPathTracing::Defaults );
++	defaultsMsgBox.Link( this );
++}
++
++class CMenuPathTracingQuality : public CMenuPathTracing
++{
++public:
++	CMenuPathTracingQuality() : CMenuPathTracing( "CMenuPathTracingQuality", ptQuality, V_ARRAYSIZE( ptQuality ), true ) { }
++};
++
++class CMenuPathTracingLight : public CMenuPathTracing
++{
++public:
++	CMenuPathTracingLight() : CMenuPathTracing( "CMenuPathTracingLight", ptLight, V_ARRAYSIZE( ptLight ), false ) { }
++};
++
++class CMenuPathTracingPicture : public CMenuPathTracing
++{
++public:
++	CMenuPathTracingPicture() : CMenuPathTracing( "CMenuPathTracingPicture", ptPicture, V_ARRAYSIZE( ptPicture ), false ) { }
++};
++
++ADD_MENU( menu_pathtracing, CMenuPathTracingQuality, UI_PathTracing_Menu );
++ADD_MENU( menu_pathtracinglight, CMenuPathTracingLight, UI_PathTracingLight_Menu );
++ADD_MENU( menu_pathtracingpicture, CMenuPathTracingPicture, UI_PathTracingPicture_Menu );

@@ -441,7 +441,15 @@
  	VkPhysicalDeviceRayQueryFeaturesKHR ray_query_pipeline_feature = {
  		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR,
  		.pNext = head,
-@@ -495,6 +505,10 @@
+@@ -469,6 +479,7 @@
+ 		.pNext = head,
+ 		.features.samplerAnisotropy = info->features.features.samplerAnisotropy,
+ 		.features.shaderInt16 = true, // TODO verfiy support first
++		.features.independentBlend = info->features.features.independentBlend,
+ 	};
+ 	head = &features;
+ 
+@@ -495,6 +506,10 @@
  	device_extensions_count = appendDeviceExtensions(device_extensions, device_extensions_count, device_extensions_req, COUNTOF(device_extensions_req));
  	if (info->ray_tracing)
  		device_extensions_count = appendDeviceExtensions(device_extensions, device_extensions_count, device_extensions_rt, COUNTOF(device_extensions_rt));

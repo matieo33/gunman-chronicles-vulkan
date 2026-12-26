@@ -160,7 +160,17 @@ misses, and the repeats that were checked by eye were clean.
 
 `tools/texture_remaster/make_converter.py` builds a stand-alone folder outside the repository: originals, models, Python packages, a job list and
 `START.bat`. It converts 3538 pictures (world, models, skies, sprites, decals), can be stopped and continued, and leaves out menu, font and HUD
-pictures. `converter/heat.py` keeps the temperatures below the owner's limits (GPU 85 C, hotspot 100 C, CPU 80 C). The graphics card does all
+pictures. The owner's limits are 85 C for the GPU, 100 C for its hotspot and 85 C for the CPU.
+
+- `converter/cut_models.py` fixes the models' input size (38,000 nodes become about 4,000) and cuts them into 10 consecutive pieces. One whole tile
+  heats the hotspot by 32 to 37 C in 0.37 s, and nothing can stop it halfway.
+- `converter/pacer.py` predicts the peak before every piece and learns the degrees per second. `test_pacer.py` runs it against a simulated card.
+- Each piece of RGT-S and DAT2 keeps about 0.5 GB of video memory, so only one of the two is loaded and tiles are grouped by model. Switching the
+  memory pools off costs a third of the speed. Tiles of 160 pixels would save 21% of the work but do not fit in 8 GB.
+- Measured on 2026-12-24 in runs of up to 100 s: 1.4 to 1.6 tiles a second with the hotspot at 91 C at most; the first version made 1.3 at up to 95 C.
+  12 of 14 repeated textures were identical to the first version's, one differed by 1 of 255, and one had been made with an older job list.
+
+The graphics card does all
 AI work: on the owner's PC one tile on one CPU core already passed 80 C and added under 5% speed. Results differ from the approved test pictures by
 0.3 to 3.8 of 255 on average. Reading the CPU temperature needs administrator rights and the installed FanControl program.
 

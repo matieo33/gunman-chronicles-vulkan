@@ -1,7 +1,8 @@
 """Keep the CPU and the graphics card below the owner's temperature limits while using as much of them as possible.
 
-Four times a second the hottest reading of the last two seconds is compared with a target a little below the limit. Cool: the
-allowed share of work rises slowly. Warm: it falls quickly. At the limit: no new work until things have cooled down.
+Graphics card: pacer.py decides before every short piece of work, from sensor readings 20 times a second.
+CPU: four times a second the hottest reading of the last two seconds is compared with a target a little below the limit. Cool: the
+allowed share of work rises slowly. Warm: it falls quickly. At the limit: only one slow core until things have cooled down.
 """
 import collections
 import ctypes
@@ -13,6 +14,7 @@ import time
 from ctypes import wintypes as w
 
 from gpu_guard import Sensors
+from pacer import Pacer
 
 k32 = ctypes.WinDLL('kernel32', use_last_error=True)
 k32.CreateJobObjectW.restype = w.HANDLE
@@ -120,51 +122,67 @@ class Regulator(threading.Thread):
     def __init__(self, limits, cpu_temperature, cap, use_gpu=True):
         super().__init__(daemon=True)
         self.limits, self.cpu_temperature, self.cap = limits, cpu_temperature, cap
-        self.gpu, self.cpu = Part(.05, .02, 4), Part(.10, .08, 0)
-        self.now = {'cpu': None, 'edge': None, 'hotspot': None}
-        self.problem, self.cpu_hot = None, False
+        self.gpu, self.cpu = Pacer(limits['hotspot'], limits['gpu']), Part(.10, .08, 0)
+        self.now = {'cpu': None, 'edge': None, 'hotspot': None, 'watts': None}
+        self.lock = threading.Lock()
+        self.problem = None
         self.sensors = Sensors() if use_gpu else None
         self.quit = threading.Event()
 
-    def step(self):
-        L = self.limits
+    def step_cpu(self):
+        limit = self.limits['cpu']
         t = self.cpu_temperature.read()
         self.now['cpu'] = t
-        self.cpu_hot = t is not None and t >= L['cpu']           # feeding the graphics card heats the CPU too
         if t is None:
             self.cpu.share, self.cpu.held = min(self.CAREFUL, self.cpu.share + .001), False
             self.cpu.recent.clear()
         else:
-            self.cpu.update([(t, L['cpu'] - 3, L['cpu'])])
+            self.cpu.update([(t, limit - 3, limit)])
+        # feeding the graphics card heats the CPU too: longer rests from 2 C below the limit, the longest from 2 C above it
+        self.gpu.slow = 0.0 if t is None else min(1.0, max(0.0, (t - limit + 2) / 4))
         # one slow core stays on for saving, or the graphics card would soon wait; nothing far above the limit
-        self.cap.set(self.cpu.share if not self.cpu.held else .05 if t < L['cpu'] + 5 else .01)
-        if self.sensors:
-            r = self.sensors.read()
-            self.now.update(edge=r['edge'], hotspot=r['hotspot'])
-            if r['hotspot'] <= 0 or r['edge'] <= 0:
-                raise OSError('the graphics card stopped reporting its temperature')
-            self.gpu.update([(r['hotspot'], L['hotspot'] - 9, L['hotspot']), (r['edge'], L['gpu'] - 4, L['gpu'])])
-            if r['hotspot'] >= L['hotspot'] + 6:
-                raise OSError('the graphics card reached %d C' % r['hotspot'])
+        self.cap.set(self.cpu.share if not self.cpu.held else .05 if t < limit + 5 else .01)
+
+    def step_gpu(self):
+        r = self.sensors.read()
+        if r['hotspot'] <= 0 or r['edge'] <= 0:
+            raise OSError('the graphics card stopped reporting its temperature')
+        self.now.update(edge=r['edge'], hotspot=r['hotspot'], watts=r['watts'])
+        with self.lock:
+            self.gpu.update(time.perf_counter(), r['hotspot'], r['edge'])
+        if r['hotspot'] >= self.limits['hotspot'] + 6:
+            raise OSError('the graphics card reached %d C' % r['hotspot'])
 
     def run(self):
-        bad = 0
-        while not self.quit.wait(.25):
+        bad = turn = 0
+        while not self.quit.wait(.05 if self.sensors else .25):
             try:
-                self.step()
+                if not self.sensors or turn % 5 == 0:
+                    self.step_cpu()
+                turn += 1
+                if self.sensors:
+                    self.step_gpu()
                 bad = 0
             except OSError as e:                # nothing may keep running without a working sensor
-                self.gpu.held = True
                 bad += 1
-                if bad >= 4 or 'reached' in str(e):
+                if bad >= 10 or 'reached' in str(e):
                     self.problem = str(e)
                     return
 
-    def rest(self, worked, stop):
-        """Call after every piece of GPU work: rest in proportion, longer while held. False when it is time to stop."""
-        start = time.perf_counter()
+    def wait(self, key, stop):
+        """Call before every piece of GPU work. False when it is time to stop."""
         while not stop.is_set() and not self.problem:
-            if not self.gpu.held and not self.cpu_hot and time.perf_counter() - start >= worked * (1 / self.gpu.share - 1):
-                return True
-            time.sleep(.01)
+            cpu, limit = self.now['cpu'], self.limits['cpu']
+            with self.lock:
+                if (cpu is None or cpu < limit + 5) and self.gpu.may_start(time.perf_counter(), key):
+                    return True
+            time.sleep(.003)
         return False
+
+    def did(self, key, start):
+        with self.lock:
+            self.gpu.did(key, start, time.perf_counter())
+
+    def share(self):
+        with self.lock:
+            return self.gpu.share(time.perf_counter())

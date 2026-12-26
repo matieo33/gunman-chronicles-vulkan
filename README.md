@@ -1,6 +1,6 @@
 # Gunman Chronicles Remake
 
-Runs Gunman Chronicles (2000) on a 64-bit [Xash3D FWGS](https://github.com/FWGS/xash3d-fwgs) engine, with an OpenGL and a Vulkan renderer and
+Runs Gunman Chronicles (2000) on a 64-bit [Xash3D FWGS](https://github.com/FWGS/xash3d-fwgs) engine, with an OpenGL, a Vulkan and a path tracing renderer and
 game DLLs rebuilt for x64 from decompiled source. Windows x64 only. You need your own copy of the game; it is only read.
 
 This is a modified build, not a plain port. It adds a new menu with a 3D background, a movable console window, subtitles, post-processing
@@ -29,7 +29,7 @@ Needs 64-bit Windows (developed on Windows 10), Visual Studio C++ tools, the Vul
 
 After changing code, run `RUN_ME_rebuild_all.bat`, `_engine.bat` or `_game.bat`. **Rebuilding changed server code makes old saves unusable.**
 
-Several features read files that neither this repository nor the retail game has, such as `subtitles.txt` and the tank models. Without them
+Several features read files that neither this repository nor the retail game has, such as the tank models. Without them
 those features are missing ([list](docs/development/BUILDING.md#files-the-retail-game-does-not-have)).
 
 **Co-op**: in the game, Multiplayer > Co-op campaign; `run\coop_host.bat` and `run\coop_join.bat` do the same without the menu;
@@ -43,7 +43,7 @@ Details: [setup](docs/development/WINDOWS_SETUP.md), [building](docs/development
 - **Engine, renderers and menu**: an upstream engine, fetched at a pinned commit into `external/` and changed by the files in `patches/`.
 - **Game**: `gunman.dll` (server) and `client.dll` (HUD, input), built from `src/game`.
 
-More: [architecture](docs/architecture/OVERVIEW.md), [the two renderers](docs/rendering/OVERVIEW.md).
+More: [architecture](docs/architecture/OVERVIEW.md), [the renderers](docs/rendering/OVERVIEW.md).
 
 ## Layout
 

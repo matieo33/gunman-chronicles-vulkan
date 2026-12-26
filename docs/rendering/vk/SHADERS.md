@@ -5,6 +5,8 @@ GLSL in `shaders/`, compiled to SPIR-V by `glslc` during the engine build. **`*.
 | Group | Files |
 |---|---|
 | Raster | `brush.vert/.frag`, `sky.vert/.frag`, `2d.vert/.frag` |
+| Post-processing | `post*.frag`, `post.vert` |
+| [Enhanced path](ENHANCED_PATH.md) | `hd_surface.*`, `post_hd_*.frag` |
 | Ray tracing, primary visibility | `ray_primary.comp` |
 | Direct light | `ray_light_direct_poly.comp`, `ray_light_direct_point.comp` |
 | Bounces and reflections | `bounce.comp`, `spatial_reconstruction_pass1/2.comp` |

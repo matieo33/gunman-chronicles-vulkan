@@ -1,0 +1,787 @@
+--- a/ref/vk/vk_geometry.h
++++ b/ref/vk/vk_geometry.h
+@@ -18,8 +18,8 @@
+ 	// TODO padding needed for storage buffer reading, figure out how to fix in GLSL/SPV side
+ 	vec3_t pos; float pad0_;
+ 	vec3_t prev_pos; float pad1_;
+-	vec3_t normal; uint32_t pad2_;
+-	vec3_t tangent; uint32_t pad3_;
++	vec3_t normal; uint32_t lm_min; // 2x unorm16, raster only, padding for ray tracing
++	vec3_t tangent; uint32_t lm_max;
+ 	vec2_t gl_tc; //float p2_[2];
+ 	vec2_t lm_tc; //float p3_[2];
+ 	rgba_t color;
+--- /dev/null
++++ b/ref/vk/shaders/hd_surface.frag
+@@ -0,0 +1,224 @@
++#version 450
++// Surfaces of the enhanced raster path (r_enhance): brush.frag plus smooth lightmaps, relief and highlights lit from the direction the
++// lightmap suggests, and moving water. Also writes what the reflection pass needs. With the hd.* amounts at 0 the colour is brush.frag's.
++#extension GL_GOOGLE_include_directive : require
++#include "hd_surface_ubo.glsl"
++
++layout (constant_id = 0) const float alpha_test_threshold = 0.;
++
++layout(push_constant) uniform PC {
++	vec4 mat;  // relief, highlight strength, gloss, reflectivity
++	vec4 kind; // x: KIND_*, y: metal, z: glow
++} pc;
++#define KIND_PLAIN 0. // sprites, beams, glass: drawn as they are
++#define KIND_WORLD 1. // has a lightmap
++#define KIND_MODEL 2. // light is in the vertex colours
++#define KIND_WATER 3.
++#define KIND_LAVA  4.
++
++layout(set=1,binding=0) uniform sampler2D sTexture0;
++layout(set=2,binding=0) uniform sampler2D sLightmap;
++
++layout(location=0) in vec2 vTexture0;
++layout(location=1) in vec2 vLightmapUV;
++layout(location=2) in vec4 vColor;
++layout(location=3) in vec3 vWorldPos;
++layout(location=4) in vec3 vNormal;
++layout(location=5) flat in vec4 vLightmapRect;
++
++layout(location=0) out vec4 outColor;
++layout(location=1) out vec4 outSurface; // view space normal (octahedral), reflectivity and roughness, view depth
++
++const vec3 LUM = vec3(.299, .587, .114);
++
++vec3 lightmapAt(vec2 uv) { return textureLod(sLightmap, clamp(uv, vLightmapRect.xy, vLightmapRect.zw), 0.).rgb; }
++
++// B-spline filter in four bilinear reads. It would not match the neighbouring surface at the border of this one, so it fades to bilinear there.
++vec3 lightmapSmooth(vec2 uv, float amount) {
++	const vec3 bilinear = lightmapAt(uv);
++	const vec2 size = vec2(textureSize(sLightmap, 0));
++	const vec2 border = min(uv - vLightmapRect.xy, vLightmapRect.zw - uv) * size;
++	amount *= smoothstep(0., 1., min(border.x, border.y));
++	if (amount <= 0.)
++		return bilinear;
++
++	const vec2 p = uv * size - .5, i = floor(p), f = p - i, f2 = f * f, f3 = f2 * f;
++	const vec2 w0 = (1. - 3. * f + 3. * f2 - f3) / 6., w1 = (4. - 6. * f2 + 3. * f3) / 6.;
++	const vec2 w3 = f3 / 6., w2 = 1. - w0 - w1 - w3;
++	const vec2 g0 = w0 + w1, g1 = w2 + w3;
++	const vec2 a = (i - .5 + w1 / g0) / size, b = (i + 1.5 + w3 / g1) / size;
++	const vec3 cubic = (lightmapAt(a) * g0.x + lightmapAt(vec2(b.x, a.y)) * g1.x) * g0.y
++		+ (lightmapAt(vec2(a.x, b.y)) * g0.x + lightmapAt(b) * g1.x) * g1.y;
++	return mix(bilinear, cubic, amount);
++}
++
++// world space directions in which each texture coordinate grows, unit length
++void tangents(vec3 N, vec2 uv, out vec3 T, out vec3 B) {
++	const vec3 dpx = dFdx(vWorldPos), dpy = dFdy(vWorldPos);
++	const vec2 dux = dFdx(uv), duy = dFdy(uv);
++	const vec3 px = cross(dpy, N), py = cross(N, dpx);
++	const float s = dot(px, dpx) < 0. ? -1. : 1.; // the mirrored y of the viewport changes the sign
++	T = (px * dux.x + py * duy.x) * s;
++	B = (px * dux.y + py * duy.y) * s;
++	T /= max(length(T), 1e-9);
++	B /= max(length(B), 1e-9);
++}
++
++vec2 hash2(vec2 p) {
++	const vec3 q = fract(vec3(p.xyx) * vec3(.1031, .1030, .0973));
++	const vec3 r = q + dot(q, q.yzx + 33.33);
++	return fract((r.xx + r.yz) * r.zy) * 2. - 1.;
++}
++
++// slope of gradient noise
++vec2 noiseSlope(vec2 p) {
++	const vec2 i = floor(p), f = p - i;
++	const vec2 u = f * f * f * (f * (f * 6. - 15.) + 10.), du = 30. * f * f * (f * (f - 2.) + 1.);
++	const vec2 ga = hash2(i), gb = hash2(i + vec2(1., 0.)), gc = hash2(i + vec2(0., 1.)), gd = hash2(i + 1.);
++	const float va = dot(ga, f), vb = dot(gb, f - vec2(1., 0.)), vc = dot(gc, f - vec2(0., 1.)), vd = dot(gd, f - 1.);
++	return ga + u.x * (gb - ga) + u.y * (gc - ga) + u.x * u.y * (ga - gb - gc + gd)
++		+ du * (u.yx * (va - vb - vc + vd) + vec2(vb, vc) - va);
++}
++
++vec2 octahedral(vec3 n) {
++	n /= abs(n.x) + abs(n.y) + abs(n.z);
++	return n.z >= 0. ? n.xy : (1. - abs(n.yx)) * vec2(n.x >= 0. ? 1. : -1., n.y >= 0. ? 1. : -1.);
++}
++
++void writeSurface(vec3 N, float reflectivity, float roughness) {
++	const vec3 v = vec3(dot(N, ubo.cam_right.xyz), dot(N, ubo.cam_up.xyz), dot(N, ubo.cam_forward.xyz));
++	// two numbers in one half float: 63 steps of reflectivity, 16 of roughness
++	const float packed = floor(clamp(reflectivity, 0., 1.) * 63. + .5) + floor(clamp(roughness, 0., 1.) * 15.) / 16.;
++	outSurface = vec4(octahedral(v), packed, dot(vWorldPos - ubo.eye.xyz, ubo.cam_forward.xyz));
++}
++
++void main() {
++	const vec3 V = normalize(ubo.eye.xyz - vWorldPos);
++	const float dist = length(ubo.eye.xyz - vWorldPos);
++	const float kind = pc.kind.x;
++	vec3 Ng = dot(vNormal, vNormal) > .01 ? normalize(vNormal) : V;
++	vec2 uv = vTexture0;
++
++	// ---- water: waves bend the texture, the highlight and the reflection
++	const bool water = kind == KIND_WATER && ubo.hd.z > 0.;
++	vec3 Nw = Ng;
++	if (water) {
++		if (dot(Ng, V) < 0.) Ng = -Ng;
++		Nw = Ng;
++		if (abs(Ng.z) > .7) {
++			const float t = ubo.eye.w;
++			const vec2 p = vWorldPos.xy;
++			vec2 slope = noiseSlope(p / 96. + vec2(.21, .13) * t) * .5
++				+ noiseSlope(p.yx / 41. + vec2(-.27, .33) * t).yx * .35
++				+ noiseSlope(p / 17. + vec2(.45, -.38) * t) * .22 * clamp(1.6 - dist / 700., 0., 1.);
++			slope *= ubo.hd.z * .16 / (1. + dist / 1400.);
++			Nw = normalize(vec3(-slope, sign(Ng.z)));
++			uv += slope * .22;
++		}
++	}
++
++	const vec4 tex = texture(sTexture0, uv);
++	vec4 baseColor = vColor * tex;
++	if (baseColor.a < alpha_test_threshold)
++		discard;
++
++	const bool world = kind == KIND_WORLD;
++	vec3 lightmap = world ? lightmapSmooth(vLightmapUV, ubo.hd.y) : texture(sLightmap, vLightmapUV).rgb;
++
++	// ---- relief and highlights
++	vec3 N = Ng, highlight = vec3(0.);
++	const float detail = ubo.hd.x;
++	if (detail > 0. && (world || kind == KIND_MODEL)) {
++		if (dot(Ng, V) < 0.) Ng = -Ng;
++
++		// height = brightness of the texture, over at least one texel
++		vec3 T, B;
++		tangents(Ng, vTexture0, T, B);
++		const float lod = max(textureQueryLod(sTexture0, vTexture0).y, 0.);
++		const vec2 o = exp2(lod) / vec2(textureSize(sTexture0, 0));
++		const vec2 slope = vec2(
++			dot(texture(sTexture0, uv + vec2(o.x, 0.)).rgb - texture(sTexture0, uv - vec2(o.x, 0.)).rgb, LUM),
++			dot(texture(sTexture0, uv + vec2(0., o.y)).rgb - texture(sTexture0, uv - vec2(0., o.y)).rgb, LUM));
++		const float relief = pc.mat.x * detail / (1. + lod * .6);
++		N = normalize(Ng - (T * slope.x + B * slope.y) * relief);
++
++		// Light direction: a lightmap has none, but it gets brighter towards the light
++		vec3 light_color, L;
++		if (world) {
++			vec3 Tl, Bl;
++			tangents(Ng, vLightmapUV, Tl, Bl);
++			const vec2 lt = 1.5 / vec2(textureSize(sLightmap, 0));
++			const float l0 = dot(lightmapAt(vLightmapUV - vec2(lt.x, 0.)), LUM), l1 = dot(lightmapAt(vLightmapUV + vec2(lt.x, 0.)), LUM);
++			const float l2 = dot(lightmapAt(vLightmapUV - vec2(0., lt.y)), LUM), l3 = dot(lightmapAt(vLightmapUV + vec2(0., lt.y)), LUM);
++			const vec2 gradient = vec2(l1 - l0, l3 - l2) / (dot(lightmap, LUM) + .08);
++			L = Ng * .8 + (Tl * gradient.x + Bl * gradient.y) * 1.6 + vec3(0., 0., .35);
++			light_color = lightmap;
++		} else {
++			L = Ng * .6 + vec3(0., 0., .6);
++			light_color = vColor.rgb * lightmap;
++		}
++		// outdoors, bright surfaces that face the sun are lit by it
++		L += ubo.sun_dir.xyz * ubo.sun_dir.w * smoothstep(.35, .8, dot(light_color, LUM)) * step(0., dot(Ng, ubo.sun_dir.xyz)) * .8;
++		L = normalize(L);
++
++		// only the difference the relief makes: the average brightness stays the game's
++		const float flat_light = max(dot(Ng, L), .25);
++		lightmap *= clamp(mix(1., max(dot(N, L), 0.) / flat_light, .85), .45, 1.5);
++
++		const vec3 H = normalize(L + V);
++		const float shine = exp2(2. + pc.mat.z * 6.);
++		const float wear = .25 + 1.5 * dot(tex.rgb, LUM); // dark spots, rust and joints are dull
++		const float fresnel = .35 + .65 * pow(1. - max(dot(N, V), 0.), 4.);
++		const float s = pow(max(dot(N, H), 0.), shine) * (shine + 8.) * .04 * fresnel;
++		highlight = light_color * mix(vec3(1.), tex.rgb * 1.6, pc.kind.y) * min(s, 4.) * wear * pc.mat.y * detail;
++	}
++
++	if (ubo.flash_color.r + ubo.flash_color.g + ubo.flash_color.b > 0.) {
++		const vec3 to_pixel = vWorldPos - ubo.flash_pos.xyz;
++		const float d = length(to_pixel);
++		const float cos_a = dot(to_pixel / max(d, 0.001), normalize(ubo.flash_dir.xyz));
++		const float cone = smoothstep(ubo.flash_dir.w, ubo.flash_color.w, cos_a);
++		const float fall = clamp(1. - d / max(ubo.flash_pos.w, 1.), 0., 1.);
++		lightmap += ubo.flash_color.rgb * (cone * fall * fall);
++	}
++
++	outColor = vec4(lightmap * baseColor.rgb + highlight * baseColor.a, baseColor.a);
++
++	// ---- lamps and lava are brighter than the screen can show: feeds the bloom, the composite compresses it
++	if (pc.kind.z > 0.)
++		outColor.rgb *= 1. + pc.kind.z * smoothstep(.35, .9, max(baseColor.r, max(baseColor.g, baseColor.b)) * (world ? max(lightmap.r, max(lightmap.g, lightmap.b)) : 1.));
++
++	float reflectivity = 0., roughness = 1.;
++	if (water) {
++		const bool below = Ng.z < 0.; // looking up from under water: no mirror image, no sun
++		const float ndv = max(dot(Nw, V), 0.);
++		const float fresnel = .03 + .97 * pow(1. - ndv, 5.);
++		reflectivity = below ? 0. : (.08 + .8 * fresnel) * ubo.hd.w * pc.mat.w;
++		roughness = .1;
++		outColor.rgb *= 1. - .35 * fresnel;
++		if (outColor.a < 1.) outColor.a = mix(outColor.a, 1., fresnel * .6); // you see less of the bottom at a shallow angle
++		// the sun on the waves
++		const vec3 H = normalize(ubo.sun_dir.xyz + V);
++		outColor.rgb += ubo.sun_color.rgb * pow(max(dot(Nw, H), 0.), 260.) * ubo.sun_dir.w * (below ? 0. : 1.2) * ubo.hd.z * pc.mat.w;
++		N = Nw;
++	} else if (pc.mat.w > 0.) {
++		const float ndv = max(dot(Ng, V), 0.);
++		reflectivity = pc.mat.w * (.35 + .65 * pow(1. - ndv, 3.)) * (.4 + 1.2 * dot(tex.rgb, LUM)) * ubo.hd.w;
++		roughness = 1. - pc.mat.z;
++		N = normalize(mix(Ng, N, .12)); // the full relief would break the mirror image into noise
++	}
++	writeSurface(N, reflectivity, roughness);
++
++	// Underwater fog, exponential in view depth like GL_EXP
++	if (ubo.fog_color.w > 0.) {
++		const float f = clamp(exp(-ubo.fog_color.w / gl_FragCoord.w), 0., 1.);
++		if (ubo.fog_mode.x > 0.) {
++			// OpenGL fogs the texture pass and the lightmap pass separately
++			const vec3 t = mix(ubo.fog_color.rgb, baseColor.rgb * 0.75, f);
++			const vec3 l = mix(ubo.fog_color.rgb, lightmap * (4. / 3.), f);
++			outColor.rgb = t * l;
++		} else {
++			outColor.rgb = mix(ubo.fog_color.rgb, outColor.rgb, f);
++		}
++	}
++}
+--- /dev/null
++++ b/ref/vk/shaders/hd_surface.vert
+@@ -0,0 +1,31 @@
++#version 450
++// Vertex shader of the enhanced raster path (r_enhance). brush.vert is the original one.
++#extension GL_GOOGLE_include_directive : require
++#include "hd_surface_ubo.glsl"
++
++layout(location=0) in vec3 aPos;
++layout(location=2) in vec2 aTexture0;
++layout(location=3) in vec2 aLightmapUV;
++layout(location=4) in vec4 aLightColor;
++layout(location=5) in vec3 aNormal;
++layout(location=6) in vec2 aLightmapMin;
++layout(location=7) in vec2 aLightmapMax;
++
++layout(location=0) out vec2 vTexture0;
++layout(location=1) out vec2 vLightmapUV;
++layout(location=2) out vec4 vColor;
++layout(location=3) out vec3 vWorldPos;
++layout(location=4) out vec3 vNormal;
++layout(location=5) flat out vec4 vLightmapRect; // centres of the first and last luxel of this surface in the atlas
++
++invariant gl_Position;
++
++void main() {
++	vTexture0 = aTexture0;
++	vLightmapUV = aLightmapUV;
++	vColor = ubo.color * aLightColor;
++	vWorldPos = (ubo.model * vec4(aPos.xyz, 1.)).xyz;
++	vNormal = mat3(ubo.model) * aNormal;
++	vLightmapRect = vec4(aLightmapMin, aLightmapMax);
++	gl_Position = ubo.mvp * vec4(aPos.xyz, 1.);
++}
+--- /dev/null
++++ b/ref/vk/shaders/hd_surface_ubo.glsl
+@@ -0,0 +1,16 @@
++// uniform_data_t in vk_render.c. The first part is the block of brush.vert and brush.frag.
++layout(set=0,binding=0) uniform UBO {
++	mat4 mvp;
++	vec4 color;
++	mat4 model;
++	vec4 flash_pos;   // xyz, w = range
++	vec4 flash_dir;   // xyz, w = cos(outer cone)
++	vec4 flash_color; // rgb, w = cos(inner cone)
++	vec4 fog_color;   // rgb, w = density
++	vec4 fog_mode;    // x = 1 for lightmapped surfaces
++	vec4 eye;         // xyz, w = time
++	vec4 sun_dir;     // xyz towards the sun, w = how much sky is in view
++	vec4 sun_color;
++	vec4 cam_right, cam_up, cam_forward;
++	vec4 hd;          // surface detail, smooth lightmaps, water, reflections
++} ubo;
+--- /dev/null
++++ b/ref/vk/shaders/post_hd_ao.frag
+@@ -0,0 +1,67 @@
++#version 450
++// Ambient occlusion from horizon angles: Jimenez et al., "Practical Realtime Strategies for Accurate Indirect Occlusion" (GTAO).
++// For a few directions across the screen it finds how far up the surroundings reach, and integrates the visible part exactly.
++#extension GL_GOOGLE_include_directive : require
++#include "post_hd_common.glsl"
++layout(set=0, binding=1) uniform sampler2D depthtex;
++
++const float PI = 3.14159265;
++const int SLICES = 3, STEPS = 4;
++
++float depthAt(vec2 p) { float d = T(depthtex, p).r; return d < 0.3 || d > 0.99999 ? 1e6 : lin(d); }
++
++void main() {
++	float d0 = T(depthtex, uv).r;
++	outColor = vec4(1.0);
++	if (d0 < 0.3 || d0 > 0.99999) return;
++
++	vec2 px = ubo.zp_texel.zw;
++	float L = lin(d0);
++	vec3 P = ray(uv) * L;
++	float lx1 = depthAt(uv + vec2(px.x, 0.0)), lx0 = depthAt(uv - vec2(px.x, 0.0)), ly1 = depthAt(uv + vec2(0.0, px.y)), ly0 = depthAt(uv - vec2(0.0, px.y));
++	vec3 dx = abs(lx1 - L) < abs(L - lx0) ? ray(uv + vec2(px.x, 0.0)) * lx1 - P : P - ray(uv - vec2(px.x, 0.0)) * lx0;
++	vec3 dy = abs(ly1 - L) < abs(L - ly0) ? ray(uv + vec2(0.0, px.y)) * ly1 - P : P - ray(uv - vec2(0.0, px.y)) * ly0;
++	vec3 N = normalize(cross(dx, dy)); if (dot(N, P) > 0.0) N = -N;
++	vec3 V = normalize(-P);
++	P += N * (0.05 + L * 0.002); // depth precision
++
++	float radius = ubo.misc2.w * 1.5;
++	vec2 reach = min(radius / (L * ubo.tanfov_dtexel.xy) * 0.5, vec2(0.25 * px.x / px.y, 0.25));
++	if (reach.y < px.y * 2.0) return;
++
++	float n1 = gradientNoise(FRAGCOORD), n2 = fract(n1 * 7.31 + 0.37 * mod(FRAGCOORD.x + 2.0 * FRAGCOORD.y, 4.0));
++	float visible = 0.0;
++	for (int s = 0; s < SLICES; s++) {
++		float phi = PI * (float(s) + n1) / float(SLICES);
++		vec2 dir = vec2(cos(phi), sin(phi));
++		vec3 D = vec3(dir, 0.0);
++		vec3 ortho = D - V * dot(D, V);
++		vec3 axis = normalize(cross(ortho, V));
++		vec3 pn = N - axis * dot(N, axis);
++		float len = max(length(pn), 0.0001);
++		float n = sign(dot(ortho, pn)) * acos(clamp(dot(pn, V) / len, -1.0, 1.0));
++
++		float h[2];
++		for (int side = 0; side < 2; side++) {
++			float sd = side == 0 ? -1.0 : 1.0;
++			float low = cos(n + sd * PI * 0.5), best = low;
++			for (int i = 0; i < STEPS; i++) {
++				float t = (float(i) + n2) / float(STEPS); t = max(t * t, 0.0);
++				vec2 q = uv + dir * sd * (reach * t + px * 1.5);
++				if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) break;
++				float Lq = depthAt(q); if (Lq > 9e5) continue;
++				vec3 v = ray(q) * Lq - P;
++				float dist = length(v);
++				float w = clamp(1.6 - 1.6 * dist / radius, 0.0, 1.0); // far things fade out instead of ending abruptly
++				best = max(best, mix(low, dot(v / dist, V), w));
++			}
++			h[side] = sd * acos(clamp(best, -1.0, 1.0));
++		}
++		for (int side = 0; side < 2; side++) {
++			float a = n + clamp(h[side] - n, -PI * 0.5, PI * 0.5);
++			visible += len * 0.25 * (cos(n) + 2.0 * a * sin(n) - cos(2.0 * a - n));
++		}
++	}
++	float ao = clamp(visible / float(SLICES), 0.0, 1.0);
++	outColor = vec4(vec3(mix(ao, 1.0, smoothstep(2500.0, 4000.0, L))), 1.0);
++}
+--- /dev/null
++++ b/ref/vk/shaders/post_hd_common.glsl
+@@ -0,0 +1,48 @@
++// Shared by the post shaders of the enhanced raster path (r_enhance). Same conventions as post_common.glsl: y points up, T() converts.
++layout(set=0, binding=0, std140) uniform PostUBO {
++	// post_common.glsl
++	vec4 zp_texel;
++	vec4 tanfov_dtexel;
++	vec4 bright; // threshold, bloom, exposure, contrast
++	vec4 grade;  // saturation, vignette, sharpen, aoamt
++	vec4 misc;   // fxaa, nlights, dlspec, bump
++	vec4 misc2;  // dazzle, edir.xy, ssao radius
++	vec4 sunv, suncol, upv, mr, mu, mf;
++	vec4 w0;     // skyk, shafts, sunglow, sunshadow
++	vec4 w1;     // bounce, ssr, skypunch, volumetric
++	vec4 w2;     // motion blur, depth of field, focus
++	vec4 lpos[8];
++	vec4 lcol[8];
++	vec4 ldir[8];
++	// enhanced path
++	vec4 hd;     // tonemap, ambient occlusion, bloom, reflections
++	vec4 hd2;    // x: surface detail (its relief replaces r_bump)
++} ubo;
++
++layout(push_constant) uniform PC {
++	vec2 dir;
++	float height; // of the target being drawn
++	float mode;
++} pc;
++
++layout(location=0) in vec2 uv;
++layout(location=0) out vec4 outColor;
++
++#define T(s, p) textureLod((s), vec2((p).x, 1.0 - (p).y), 0.0)
++#define FRAGCOORD vec2(gl_FragCoord.x, pc.height - gl_FragCoord.y)
++
++const vec3 LUM = vec3(0.299, 0.587, 0.114);
++
++float lin(float d) { float z = d * 2.0 - 1.0; return 2.0 * ubo.zp_texel.x * ubo.zp_texel.y / (ubo.zp_texel.y + ubo.zp_texel.x - z * (ubo.zp_texel.y - ubo.zp_texel.x)); }
++vec3 ray(vec2 p) { return vec3((p * 2.0 - 1.0) * ubo.tanfov_dtexel.xy, 1.0); }
++vec2 toUV(vec3 Q) { return (Q.xy / Q.z) / ubo.tanfov_dtexel.xy * 0.5 + 0.5; }
++float gradientNoise(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
++
++// what hd_surface.frag wrote. view space, z forward
++vec3 surfaceNormal(vec4 s) {
++	vec3 n = vec3(s.xy, 1.0 - abs(s.x) - abs(s.y));
++	if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
++	return normalize(n);
++}
++float surfaceReflectivity(vec4 s) { return floor(s.z) / 63.0; }
++float surfaceRoughness(vec4 s) { return fract(s.z) * 16.0 / 15.0; }
+--- /dev/null
++++ b/ref/vk/shaders/post_hd_comp.frag
+@@ -0,0 +1,136 @@
++#version 450
++// Final picture of the enhanced raster path (r_enhance). post_comp.frag, but bright parts are compressed instead of cut off, sharpening
++// leaves no halos, and noise below one colour step hides banding.
++#extension GL_GOOGLE_include_directive : require
++#include "post_hd_common.glsl"
++layout(set=0, binding=1) uniform sampler2D scene;
++layout(set=0, binding=2) uniform sampler2D bloomtex;
++layout(set=0, binding=3) uniform sampler2D aotex;
++layout(set=0, binding=4) uniform sampler2D depthtex;
++layout(set=0, binding=5) uniform sampler2D surftex;
++#define zp ubo.zp_texel.xy
++#define texel ubo.zp_texel.zw
++#define tanfov ubo.tanfov_dtexel.xy
++#define bloom ubo.bright.y
++#define exposure ubo.bright.z
++#define contrast ubo.bright.w
++#define saturation ubo.grade.x
++#define vignette ubo.grade.y
++#define sharpen ubo.grade.z
++#define aoamt ubo.grade.w
++#define fxaa ubo.misc.x
++#define nlights ubo.misc.y
++#define dlspec ubo.misc.z
++#define bump ubo.misc.w
++#define dazzle ubo.misc2.x
++#define edir ubo.misc2.yz
++#define lpos ubo.lpos
++#define lcol ubo.lcol
++#define ldir ubo.ldir
++
++vec3 posAt(vec2 p){ float L = lin(T(depthtex, p).r); return vec3((p * 2.0 - 1.0) * tanfov * L, L); }
++vec3 dynlights(vec2 p, vec3 base, vec2 g){
++  float d0 = T(depthtex, p).r; if (d0 < 0.3 || d0 > 0.99999) return vec3(0.0);
++  vec3 P = posAt(p);
++  vec3 a1 = posAt(p + vec2(texel.x, 0.0)), a0 = posAt(p - vec2(texel.x, 0.0)), b1 = posAt(p + vec2(0.0, texel.y)), b0 = posAt(p - vec2(0.0, texel.y));
++  vec3 dx = abs(a1.z - P.z) < abs(P.z - a0.z) ? a1 - P : P - a0; vec3 dy = abs(b1.z - P.z) < abs(P.z - b0.z) ? b1 - P : P - b0;
++  vec3 N = normalize(cross(dx, dy)); if (dot(N, P) > 0.0) N = -N;
++  if (ubo.hd2.x > 0.0) { vec4 sf = T(surftex, p); if (abs(sf.w - P.z) < 2.0 + P.z * 0.02) N = surfaceNormal(sf); }
++  else N = normalize(N - (normalize(dx) * g.x + normalize(dy) * g.y) * bump * 3.0);
++  vec3 V = normalize(-P); vec3 acc = vec3(0.0);
++  for (int i = 0; i < 8; i++) {
++    if (float(i) >= nlights) break;
++    vec3 dv = lpos[i].xyz - P; float dist = length(dv); float R = lpos[i].w;
++    if (dist >= R || dist < 0.001) continue;
++    vec3 Ld = dv / dist; float att = 1.0 - dist / R; att *= att;
++    if (lcol[i].w > 0.5) att *= 0.5 * smoothstep(ldir[i].w, ldir[i].w + 0.08, dot(-Ld, ldir[i].xyz)) * smoothstep(0.0, 24.0, dist);
++    float diff = clamp(dot(N, Ld) * 0.8 + 0.2, 0.0, 1.0);
++    float vis = 1.0; float eyed = length(lpos[i].xyz); float sh = smoothstep(40.0, 240.0, eyed);
++    for (int s = 1; s <= 8; s++) {
++      vec3 Q = P + dv * (float(s) / 9.0); if (Q.z < 1.0) break;
++      vec2 q = (Q.xy / Q.z) / tanfov * 0.5 + 0.5;
++      if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) break;
++      float dq = T(depthtex, q).r; if (dq < 0.3 || dq > 0.99999) continue;
++      float Lq = lin(dq);
++      if (Lq < Q.z - 3.0 && Q.z - Lq < dist * 0.5 + 12.0) { vis = 1.0 - 0.6 * sh; break; }
++    }
++    float spec = pow(max(dot(N, normalize(Ld + V)), 0.0), 24.0) * dlspec;
++    acc += lcol[i].rgb * att * vis * (diff * (vec3(0.3) + base * 1.4) + spec);
++  }
++  return acc / (1.0 + acc * 0.8); }
++float V(vec2 p){ float d = T(depthtex, p).r; if (d < 0.3) return -50.0 - 500.0 * (0.3 - d); if (d > 0.99999) return 100000.0;
++  float z = d * 2.0 - 1.0; return 2.0 * zp.x * zp.y / (zp.y + zp.x - z * (zp.y - zp.x)); }
++float edge(vec2 p){ float c = V(p); float m = 0.0;
++  m = max(m, abs(V(p + vec2(texel.x, 0.0)) - c) - (0.02 * abs(c) + 1.0)); m = max(m, abs(V(p - vec2(texel.x, 0.0)) - c) - (0.02 * abs(c) + 1.0));
++  m = max(m, abs(V(p + vec2(0.0, texel.y)) - c) - (0.02 * abs(c) + 1.0)); m = max(m, abs(V(p - vec2(0.0, texel.y)) - c) - (0.02 * abs(c) + 1.0));
++  return m > 0.0 ? 1.0 : 0.0; }
++vec3 fx(vec2 p){
++  vec3 luma = vec3(0.299, 0.587, 0.114);
++  vec3 nw = T(scene, p + vec2(-1.0, -1.0) * texel).rgb, ne = T(scene, p + vec2(1.0, -1.0) * texel).rgb;
++  vec3 sw = T(scene, p + vec2(-1.0, 1.0) * texel).rgb, se = T(scene, p + vec2(1.0, 1.0) * texel).rgb;
++  vec3 m = T(scene, p).rgb;
++  float lnw = dot(nw, luma), lne = dot(ne, luma), lsw = dot(sw, luma), lse = dot(se, luma), lm = dot(m, luma);
++  float lmin = min(lm, min(min(lnw, lne), min(lsw, lse))), lmax = max(lm, max(max(lnw, lne), max(lsw, lse)));
++  vec2 dir = vec2(-((lnw + lne) - (lsw + lse)), ((lnw + lsw) - (lne + lse)));
++  float red = max((lnw + lne + lsw + lse) * 0.03125, 1.0 / 128.0);
++  float rcp = 1.0 / (min(abs(dir.x), abs(dir.y)) + red);
++  dir = min(vec2(4.0), max(vec2(-4.0), dir * rcp)) * texel;
++  vec3 a = 0.5 * (T(scene, p + dir * (1.0 / 3.0 - 0.5)).rgb + T(scene, p + dir * (2.0 / 3.0 - 0.5)).rgb);
++  vec3 b = a * 0.5 + 0.25 * (T(scene, p + dir * -0.5).rgb + T(scene, p + dir * 0.5).rgb);
++  float lb = dot(b, luma);
++  return (lb < lmin || lb > lmax) ? a : b; }
++
++// Below START nothing changes. Above it the brightest channel rises more slowly and reaches 1 at WHITE, and very bright colours turn
++// whiter, as on film. After the highlight part of the Khronos PBR Neutral tone mapper, which never quite gets to white.
++vec3 compress(vec3 c) {
++  const float START = 0.88, WHITE = 1.7;
++  float peak = max(c.r, max(c.g, c.b));
++  if (peak <= START) return c;
++  float over = min(peak, WHITE) - START;
++  float to = START + over / (1.0 + over * (1.0 / (1.0 - START) - 1.0 / (WHITE - START)));
++  c *= to / peak;
++  float g = 1.0 - 1.0 / (0.12 * (peak - to) + 1.0);
++  return mix(c, vec3(to), g);
++}
++
++// ambient occlusion of a coloured surface is brighter and more colourful than of a black one (GTAO, multiple bounces)
++vec3 colouredAO(float v, vec3 albedo) {
++  vec3 a = 2.0404 * albedo - 0.3324, b = -4.7951 * albedo + 0.6417, k = 2.7552 * albedo + 0.6903;
++  return max(vec3(v), ((v * a + b) * v + k) * v);
++}
++
++void main(){
++  vec3 c = (fxaa > 0.5 && edge(uv) > 0.5) ? fx(uv) : T(scene, uv).rgb;
++  if (sharpen > 0.0) {
++    vec3 n0 = T(scene, uv + vec2(texel.x, 0.0)).rgb, n1 = T(scene, uv - vec2(texel.x, 0.0)).rgb;
++    vec3 n2 = T(scene, uv + vec2(0.0, texel.y)).rgb, n3 = T(scene, uv - vec2(0.0, texel.y)).rgb;
++    vec3 lo = min(c, min(min(n0, n1), min(n2, n3))), hi = max(c, max(max(n0, n1), max(n2, n3)));
++    // strongest where contrast is low; the result stays between the neighbours, so edges get no bright or dark rim
++    float room = 1.0 - clamp(dot(hi - lo, LUM) * 1.5, 0.0, 1.0);
++    c = clamp(c + (c - (n0 + n1 + n2 + n3) * 0.25) * sharpen * 1.6 * room, lo, hi); }
++  float dm = T(depthtex, uv).r;
++  if (aoamt > 0.0) {
++    float ao = T(aotex, uv).r;
++    if (ubo.hd.y > 0.0) {
++      float sw = T(surftex, uv).w; // water in front of the bottom that the occlusion was measured on
++      if (dm < 0.3 || dm > 0.99999 || sw < lin(dm) * 0.985 - 1.0) ao = 1.0;
++      ao = mix(ao, 1.0, smoothstep(0.55, 1.2, dot(c, LUM)) * 0.6); // direct light and lamps are not ambient
++      c *= mix(vec3(1.0), colouredAO(ao, clamp(c, 0.0, 0.8)), aoamt * min(ubo.hd.y, 1.0));
++    } else c *= mix(1.0, ao, aoamt);
++  }
++  vec2 g = vec2(0.0);
++  if (ubo.hd2.x <= 0.0 && bump > 0.0 && dm > 0.3 && dm < 0.99999 && edge(uv) < 0.5) {
++    vec2 o = texel * 1.5;
++    g = vec2(dot(T(scene, uv + vec2(o.x, 0.0)).rgb - T(scene, uv - vec2(o.x, 0.0)).rgb, LUM), dot(T(scene, uv + vec2(0.0, o.y)).rgb - T(scene, uv - vec2(0.0, o.y)).rgb, LUM));
++    g = clamp(g, -0.25, 0.25);
++    c *= 1.0 + clamp(dot(g, edir) * bump * 1.4, -0.3, 0.3); }
++  if (nlights > 0.5) c += dynlights(uv, c, g);
++  c += T(bloomtex, uv).rgb * bloom * (ubo.hd.z > 0.0 ? 0.42 * ubo.hd.z : 1.0);
++  c *= exposure;
++  c = mix(c, vec3(dot(c, vec3(0.333)) + 0.15), clamp(dazzle * 0.3, 0.0, 0.4));
++  c = (c - 0.5) * contrast + 0.5;
++  float gs = dot(c, LUM); c = max(mix(vec3(gs), c, saturation), 0.0);
++  if (ubo.hd.x > 0.0) c = mix(c, compress(c), min(ubo.hd.x, 1.0));
++  vec2 d = uv - 0.5; c *= 1.0 - dot(d, d) * vignette * 1.6;
++  if (ubo.hd.x > 0.0) c += (gradientNoise(FRAGCOORD) - 0.5) / 255.0;
++  outColor = vec4(clamp(c, 0.0, 1.0), 1.0); }
+--- /dev/null
++++ b/ref/vk/shaders/post_hd_down.frag
+@@ -0,0 +1,25 @@
++#version 450
++// Bloom, on the way down: half the size with 13 reads (Jimenez, "Next Generation Post Processing in Call of Duty: Advanced Warfare").
++// mode 1 is the first step, which also picks what glows.
++#extension GL_GOOGLE_include_directive : require
++#include "post_hd_common.glsl"
++layout(set=0, binding=1) uniform sampler2D tex;
++
++vec3 S(float x, float y) { return min(T(tex, uv + vec2(x, y) * pc.dir).rgb, vec3(8.0)); }
++float weight(vec3 c) { return pc.mode > 0.5 ? 1.0 / (1.0 + max(c.r, max(c.g, c.b))) : 1.0; } // one bright pixel must not flicker
++
++void main() {
++	vec3 a = S(-2., 2.), b = S(0., 2.), c = S(2., 2.), d = S(-2., 0.), e = S(0., 0.), f = S(2., 0.), g = S(-2., -2.), h = S(0., -2.), i = S(2., -2.);
++	vec3 j = S(-1., 1.), k = S(1., 1.), l = S(-1., -1.), m = S(1., -1.);
++	vec3 q[5] = vec3[5]((j + k + l + m) * 0.25, (a + b + d + e) * 0.25, (b + c + e + f) * 0.25, (d + e + g + h) * 0.25, (e + f + h + i) * 0.25);
++	vec3 sum = vec3(0.0); float ws = 0.0;
++	for (int n = 0; n < 5; n++) { float w = (n == 0 ? 0.5 : 0.125) * weight(q[n]); sum += q[n] * w; ws += w; }
++	sum /= ws;
++	if (pc.mode > 0.5) {
++		// soft threshold: starts to glow gradually
++		float br = max(sum.r, max(sum.g, sum.b)), knee = 0.25;
++		float soft = clamp(br - ubo.bright.x + knee, 0.0, 2.0 * knee); soft = soft * soft / (4.0 * knee);
++		sum *= max(soft, br - ubo.bright.x) / max(br, 0.0001);
++	}
++	outColor = vec4(sum, 1.0);
++}
+--- /dev/null
++++ b/ref/vk/shaders/post_hd_up.frag
+@@ -0,0 +1,12 @@
++#version 450
++// Bloom, on the way up: 3x3 tent filter, added to the next larger level by blending
++#extension GL_GOOGLE_include_directive : require
++#include "post_hd_common.glsl"
++layout(set=0, binding=1) uniform sampler2D tex;
++
++vec3 S(float x, float y) { return T(tex, uv + vec2(x, y) * pc.dir).rgb; }
++
++void main() {
++	vec3 c = S(0., 0.) * 4.0 + (S(-1., 0.) + S(1., 0.) + S(0., -1.) + S(0., 1.)) * 2.0 + S(-1., -1.) + S(1., -1.) + S(-1., 1.) + S(1., 1.);
++	outColor = vec4(c / 16.0, 1.0);
++}
+--- /dev/null
++++ b/ref/vk/shaders/post_hd_world.frag
+@@ -0,0 +1,188 @@
++#version 450
++// World lighting of the enhanced raster path (r_enhance). post_world.frag with reflections that follow the material and the
++// waves instead of a guess from the texture contrast.
++#extension GL_GOOGLE_include_directive : require
++#include "post_hd_common.glsl"
++layout(set=0, binding=1) uniform sampler2D scene;
++layout(set=0, binding=2) uniform sampler2D depthtex;
++layout(set=0, binding=3) uniform sampler2D lowtex;
++layout(set=0, binding=4) uniform sampler2D surftex;
++#define zp ubo.zp_texel.xy
++#define texel ubo.zp_texel.zw
++#define tanfov ubo.tanfov_dtexel.xy
++#define sunv ubo.sunv.xyz
++#define suncol ubo.suncol.xyz
++#define upv ubo.upv.xyz
++#define mr ubo.mr.xyz
++#define mu ubo.mu.xyz
++#define mf ubo.mf.xyz
++#define skyk ubo.w0.x
++#define shafts ubo.w0.y
++#define sunglow ubo.w0.z
++#define sunshadow ubo.w0.w
++#define bounce ubo.w1.x
++#define ssr ubo.w1.y
++#define skypunch ubo.w1.z
++#define vol ubo.w1.w
++#define mblur ubo.w2.x
++#define dof ubo.w2.y
++#define doffocus ubo.w2.z
++#define nlights ubo.misc.y
++#define lpos ubo.lpos
++#define lcol ubo.lcol
++#define ldir ubo.ldir
++
++#define lum LUM
++vec3 posAt(vec2 p){ float L = lin(T(depthtex, p).r); return vec3((p * 2.0 - 1.0) * tanfov * L, L); }
++vec3 normalAt(vec2 p, vec3 P){
++  vec3 a1 = posAt(p + vec2(texel.x, 0.0)), a0 = posAt(p - vec2(texel.x, 0.0)), b1 = posAt(p + vec2(0.0, texel.y)), b0 = posAt(p - vec2(0.0, texel.y));
++  vec3 dx = abs(a1.z - P.z) < abs(P.z - a0.z) ? a1 - P : P - a0; vec3 dy = abs(b1.z - P.z) < abs(P.z - b0.z) ? b1 - P : P - b0;
++  vec3 N = normalize(cross(dx, dy)); if (dot(N, P) > 0.0) N = -N; return N; }
++// The surface may be water in front of what the depth buffer holds, so its own depth is used
++vec3 reflection(vec3 c, vec3 rd, vec4 surf, float refl) {
++  vec3 P = ray(uv) * surf.w, N = surfaceNormal(surf);
++  float rough = surfaceRoughness(surf);
++  if (dot(N, rd) > -0.02) N = normalize(N - rd * (dot(N, rd) + 0.02));
++  vec3 R = reflect(rd, N);
++  // waves tilt the mirror; a ray that would go down into the water stays just above it instead
++  if (rough < 0.25) { float up = dot(R, upv); if (up < 0.04) R = normalize(R + upv * (0.04 - up)); }
++  P += N * (0.5 + surf.w * 0.002);
++
++  vec2 q = uv, last = uv; float hit = 0.0, t = 0.0, prev = 0.0;
++  for (int i = 1; i <= 28; i++) {
++    prev = t; t += 3.0 + t * 0.22;
++    vec3 Q = P + R * t;
++    if (Q.z < 4.0) break;
++    q = toUV(Q);
++    if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) break;
++    last = q;
++    float d = T(depthtex, q).r; if (d < 0.3) continue;
++    float gap = Q.z - lin(d);
++    if (d < 0.99999 && gap > 0.0 && gap < 10.0 + (t - prev) * 1.6) {
++      float lo = prev, hi = t;
++      for (int k = 0; k < 5; k++) {
++        float mid = (lo + hi) * 0.5; vec3 M = P + R * mid;
++        if (M.z - lin(T(depthtex, toUV(M)).r) > 0.0) hi = mid; else lo = mid;
++      }
++      q = last = toUV(P + R * hi);
++      vec2 e = min(q, 1.0 - q);
++      hit = clamp(min(e.x, e.y) * 10.0, 0.0, 1.0);
++      break;
++    }
++  }
++  // Nothing on the screen there: the blurred picture near where the ray left it stands in
++  vec3 soft = T(lowtex, clamp(last, 0.02, 0.98)).rgb;
++  vec3 mirror = mix(soft, mix(T(scene, q).rgb, soft, clamp(rough * 1.3, 0.0, 0.85)), hit);
++  float w = refl * mix(0.75, 1.0, hit);
++  // what an upright metal wall mirrors is mostly outside the screen: keep it faint there, or the edge of the known part shows
++  if (rough > 0.25) w *= mix(0.25, 1.0, abs(dot(N, upv)));
++  if (rough > 0.25) return c + mirror * w * mix(vec3(1.0), c / max(dot(c, LUM), 0.05), 0.35); // metal, floors: on top of their own colour
++  return mix(c, mirror, w);
++}
++
++void main(){
++  vec3 c = T(scene, uv).rgb;
++  float d0 = T(depthtex, uv).r;
++  bool isSky = d0 > 0.99999; bool isVM = d0 < 0.3;
++  vec3 rd = normalize(vec3((uv * 2.0 - 1.0) * tanfov, 1.0));
++  float jit = fract(52.9829189 * fract(dot(FRAGCOORD, vec2(0.06711056, 0.00583715))));
++
++  if (mblur > 0.0 && !isVM) {
++    vec3 pv = vec3(dot(mr, rd), dot(mu, rd), dot(mf, rd));
++    if (pv.z > 0.1) {
++      vec2 v = (uv - (pv.xy / pv.z / tanfov * 0.5 + 0.5)) * mblur;
++      float len = length(v);
++      if (len > 0.0006) {
++        if (len > 0.05) v *= 0.05 / len;
++        vec3 acc = c; float w = 1.0;
++        for (int i = 0; i < 8; i++) {
++          vec2 q = uv + v * ((float(i) + jit) / 8.0 - 0.5);
++          if (T(depthtex, q).r > 0.3) { acc += T(scene, q).rgb; w += 1.0; }
++        }
++        c = acc / w;
++      }
++    }
++  }
++
++  if (isSky) {
++    if (skypunch > 0.0) c = mix(vec3(dot(c, lum)), c, 1.0 + skypunch) * (1.0 + skypunch * 0.15);
++    float s = max(dot(rd, sunv), 0.0);
++    c += suncol * skyk * sunglow * (pow(s, 700.0) * 5.0 + pow(s, 24.0) * 0.3);
++  } else if (!isVM) {
++    vec3 P = posAt(uv);
++    vec3 N = normalAt(uv, P);
++    if (bounce > 0.0) {
++      vec3 lf = T(lowtex, uv).rgb;
++      c += lf * bounce * 0.22 * (1.0 - clamp(dot(c, lum) * 1.6, 0.0, 1.0));
++    }
++    if (sunshadow > 0.0 && skyk > 0.01) {
++      float ndl = dot(N, sunv);
++      if (ndl > 0.05) {
++        float occ = 0.0; float vis = 1.0;
++        for (int s = 1; s <= 12; s++) {
++          vec3 Q = P + sunv * (float(s) * 7.0 + 3.0); if (Q.z < 1.0) break;
++          vec2 q = toUV(Q); if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) break;
++          float dq = T(depthtex, q).r; if (dq < 0.3 || dq > 0.99999) continue;
++          float Lq = lin(dq);
++          if (Lq < Q.z - 2.0 && Q.z - Lq < 60.0) occ += 1.0;
++        }
++        vis = 1.0 - smoothstep(0.0, 5.0, occ);
++        float k = sunshadow * skyk;
++        c *= 1.0 - k * 0.45 * (1.0 - vis) * smoothstep(0.05, 0.4, ndl);
++        c += c * suncol * ndl * vis * 0.15 * k;
++      }
++    }
++  }
++
++  vec4 surf = T(surftex, uv);
++  float refl = surfaceReflectivity(surf);
++  if (refl > 0.012 && !isVM && ubo.hd.w > 0.0) c = reflection(c, rd, surf, refl);
++
++  if (shafts > 0.0 && sunv.z > 0.05 && skyk > 0.01) {
++    vec2 sunuv = toUV(sunv);
++    vec2 stp = (sunuv - uv) * 0.6 / 28.0;
++    vec2 p = uv + stp * jit; float acc = 0.0, decay = 1.0;
++    for (int i = 0; i < 28; i++) {
++      acc += (T(depthtex, p).r > 0.99999 ? 1.0 : 0.0) * decay; decay *= 0.955; p += stp;
++    }
++    float face = pow(max(dot(rd, sunv), 0.0), 2.0);
++    c += suncol * (acc / 28.0) * shafts * skyk * face * 0.7;
++  }
++
++  if (vol > 0.0 && nlights > 0.5) {
++    float L = isSky ? 700.0 : (isVM ? 120.0 : lin(d0));
++    float tmax = min(L / rd.z, 700.0);
++    vec3 acc = vec3(0.0);
++    for (int s = 0; s < 12; s++) {
++      vec3 X = rd * (tmax * (float(s) + jit) / 12.0);
++      for (int i = 0; i < 8; i++) {
++        if (float(i) >= nlights) break;
++        vec3 dv = X - lpos[i].xyz; float dist = length(dv); float R = lpos[i].w;
++        if (dist < R) {
++          float a = 1.0 - dist / R;
++          if (lcol[i].w > 0.5) {
++            float cs = dot(dv / max(dist, 0.001), ldir[i].xyz);
++            acc += lcol[i].rgb * a * a * smoothstep(ldir[i].w, ldir[i].w + 0.06, cs) * 0.35 * smoothstep(0.0, 40.0, dist);
++          } else acc += lcol[i].rgb * a * a * 0.12;
++        }
++      }
++    }
++    vec3 va = acc * (tmax / 12.0) * vol * 0.0016; c += va / (1.0 + va * 2.0);
++  }
++
++  if (dof > 0.0 && !isVM) {
++    float focus = doffocus > 1.0 ? doffocus : lin(T(depthtex, vec2(0.5)).r);
++    float L = isSky ? 3000.0 : lin(d0);
++    float coc = clamp(abs(L - focus) / (focus + 40.0) * dof, 0.0, 1.0);
++    if (coc > 0.02) {
++      vec3 acc = c; float w = 1.0;
++      for (int i = 0; i < 12; i++) {
++        float a = float(i) * 2.39996 + jit * 6.28; float r = sqrt((float(i) + 0.5) / 12.0) * coc * 9.0;
++        vec2 q = uv + vec2(cos(a), sin(a)) * r * texel;
++        if (T(depthtex, q).r > 0.3) { acc += T(scene, q).rgb; w += 1.0; }
++      }
++      c = mix(c, acc / w, min(1.0, coc * 1.5));
++    }
++  }
++  outColor = vec4(c, 1.0);
++}

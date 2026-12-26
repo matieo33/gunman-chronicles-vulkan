@@ -1,0 +1,1894 @@
+--- a/ref/rt/gl_alias.c
++++ b/ref/rt/gl_alias.c
+@@ -87,17 +87,6 @@
+ 	aliasedge_t edges[]; // every directed edge of every triangle, sorted for binary search
+ } aliasmesh_t;
+ 
+-typedef struct aliasarrays_s
+-{
+-	int numverts; // pose vertexes, then the back side copies of the seam vertexes
+-	int numelems;
+-	int *posevert; // pose vertex of every vertex
+-	vec2_t *texcoords;
+-	vec3_t *verts; // updated every frame
+-	vec4_t *colors; // updated every frame
+-	unsigned short *elems;
+-} aliasarrays_t;
+-
+ /*
+ ================
+ R_AliasCompareEdges
+@@ -376,94 +365,6 @@
+ 
+ /*
+ ================
+-R_AliasBuildArrays
+-
+-================
+-*/
+-static void R_AliasBuildArrays( model_t *m, aliashdr_t *hdr, aliasmesh_t *mesh )
+-{
+-	int numverts = hdr->numverts;
+-
+-	// the back side of the seam has other texture coordinates, so it needs a copy of the vertex
+-	for( int i = 0; i < hdr->numtris && numverts <= USHRT_MAX + 1; i++ )
+-	{
+-		if( mesh->triangles[i].facesfront )
+-			continue;
+-
+-		for( int k = 0; k < 3; k++ )
+-		{
+-			int v = mesh->triangles[i].vertindex[k];
+-
+-			if( mesh->stverts[v].onseam && !mesh->backverts[v] )
+-				mesh->backverts[v] = numverts++;
+-		}
+-	}
+-
+-	if( numverts > USHRT_MAX + 1 || hdr->numtris > INT_MAX / 3 )
+-	{
+-		gEngfuncs.Con_DPrintf( S_WARN "%s: %s is too big for glDrawElements\n", __func__, m->name );
+-		return;
+-	}
+-
+-	size_t size = sizeof( aliasarrays_t );
+-	qboolean overflow = false;
+-
+-	const size_t posevert = R_AliasMeshReserve( &size, &overflow, numverts, sizeof( int ));
+-	const size_t texcoords = R_AliasMeshReserve( &size, &overflow, numverts, sizeof( vec2_t ));
+-	const size_t verts = R_AliasMeshReserve( &size, &overflow, numverts, sizeof( vec3_t ));
+-	const size_t colors = R_AliasMeshReserve( &size, &overflow, numverts, sizeof( vec4_t ));
+-	const size_t elems = R_AliasMeshReserve( &size, &overflow, (size_t)hdr->numtris * 3, sizeof( unsigned short ));
+-
+-	if( overflow )
+-	{
+-		gEngfuncs.Con_Printf( S_ERROR "%s: %s is corrupted or too big\n", __func__, m->name );
+-		return;
+-	}
+-
+-	aliasarrays_t *arrays = Mem_Malloc( m->mempool, size );
+-
+-	arrays->numverts = numverts;
+-	arrays->numelems = hdr->numtris * 3;
+-	arrays->posevert = R_AliasMeshArray( arrays, posevert );
+-	arrays->texcoords = R_AliasMeshArray( arrays, texcoords );
+-	arrays->verts = R_AliasMeshArray( arrays, verts );
+-	arrays->colors = R_AliasMeshArray( arrays, colors );
+-	arrays->elems = R_AliasMeshArray( arrays, elems );
+-
+-	for( int v = 0; v < hdr->numverts; v++ )
+-	{
+-		arrays->posevert[v] = v;
+-		arrays->texcoords[v][0] = ( mesh->stverts[v].s + 0.5f ) / hdr->skinwidth;
+-		arrays->texcoords[v][1] = ( mesh->stverts[v].t + 0.5f ) / hdr->skinheight;
+-
+-		int back = mesh->backverts[v];
+-
+-		if( !back )
+-			continue;
+-
+-		arrays->posevert[back] = v;
+-		arrays->texcoords[back][0] = ( mesh->stverts[v].s + hdr->skinwidth / 2 + 0.5f ) / hdr->skinwidth;
+-		arrays->texcoords[back][1] = arrays->texcoords[v][1];
+-	}
+-
+-	for( int i = 0; i < hdr->numtris; i++ )
+-	{
+-		for( int k = 0; k < 3; k++ )
+-		{
+-			int v = mesh->triangles[i].vertindex[k];
+-
+-			if( !mesh->triangles[i].facesfront && mesh->backverts[v] )
+-				v = mesh->backverts[v];
+-
+-			arrays->elems[(size_t)i * 3 + k] = v;
+-		}
+-	}
+-
+-	hdr->arrays = arrays;
+-}
+-
+-/*
+-================
+ GL_MakeAliasModelDisplayLists
+ 
+ ================
+@@ -499,8 +400,6 @@
+ 
+ 	hdr->commands = Mem_Malloc( m->mempool, numcommands * sizeof( *hdr->commands ));
+ 	memcpy( hdr->commands, mesh->commands, numcommands * sizeof( *hdr->commands ));
+-
+-	R_AliasBuildArrays( m, hdr, mesh );
+ 
+ 	Mem_Free( mesh );
+ 
+@@ -870,67 +769,6 @@
+ 
+ /*
+ =============
+-GL_DrawAliasArrays
+-
+-=============
+-*/
+-static void GL_DrawAliasArrays( aliashdr_t *paliashdr )
+-{
+-	const trivertex_t *pose0 = &paliashdr->posedata[(size_t)g_alias.oldpose * paliashdr->poseverts];
+-	const trivertex_t *pose1 = &paliashdr->posedata[(size_t)g_alias.newpose * paliashdr->poseverts];
+-	aliasarrays_t *arrays = paliashdr->arrays;
+-
+-	for( int i = 0; i < arrays->numverts; i++ )
+-	{
+-		const trivertex_t *verts0 = &pose0[arrays->posevert[i]];
+-		const trivertex_t *verts1 = &pose1[arrays->posevert[i]];
+-
+-		vec3_t norm;
+-		VectorLerp( m_bytenormals[verts0->lightnormalindex], g_alias.lerpfrac, m_bytenormals[verts1->lightnormalindex], norm );
+-		VectorNormalize( norm );
+-
+-		float lv;
+-		R_AliasLighting( &lv, norm );
+-
+-		Vector4Set( arrays->colors[i], g_alias.lightcolor[0] * lv, g_alias.lightcolor[1] * lv, g_alias.lightcolor[2] * lv, tr.blend );
+-		VectorLerp( verts0->v, g_alias.lerpfrac, verts1->v, arrays->verts[i] );
+-	}
+-
+-	pglEnableClientState( GL_VERTEX_ARRAY );
+-	pglVertexPointer( 3, GL_FLOAT, 0, arrays->verts );
+-
+-	pglEnableClientState( GL_COLOR_ARRAY );
+-	pglColorPointer( 4, GL_FLOAT, 0, arrays->colors );
+-
+-	const qboolean luma = GL_Support( GL_ARB_MULTITEXTURE ) && glState.activeTMU > 0;
+-
+-	if( luma )
+-	{
+-		GL_SelectTexture( XASH_TEXTURE1 );
+-		pglEnableClientState( GL_TEXTURE_COORD_ARRAY );
+-		pglTexCoordPointer( 2, GL_FLOAT, 0, arrays->texcoords );
+-		GL_SelectTexture( XASH_TEXTURE0 );
+-	}
+-
+-	pglEnableClientState( GL_TEXTURE_COORD_ARRAY );
+-	pglTexCoordPointer( 2, GL_FLOAT, 0, arrays->texcoords );
+-
+-	GL_DrawRangeElements( GL_TRIANGLES, 0, arrays->numverts - 1, arrays->numelems, GL_UNSIGNED_SHORT, arrays->elems );
+-
+-	pglDisableClientState( GL_TEXTURE_COORD_ARRAY );
+-
+-	if( luma )
+-	{
+-		GL_SelectTexture( XASH_TEXTURE1 );
+-		pglDisableClientState( GL_TEXTURE_COORD_ARRAY );
+-	}
+-
+-	pglDisableClientState( GL_COLOR_ARRAY );
+-	pglDisableClientState( GL_VERTEX_ARRAY );
+-}
+-
+-/*
+-=============
+ GL_DrawAliasShadow
+ =============
+ */
+@@ -1092,9 +930,7 @@
+ 	g_alias.oldpose = oldpose;
+ 	g_alias.newpose = newpose;
+ 
+-	if( r_studio_drawelements.value && paliashdr->arrays )
+-		GL_DrawAliasArrays( paliashdr );
+-	else GL_DrawAliasFrame( paliashdr );
++	GL_DrawAliasFrame( paliashdr );
+ }
+ 
+ /*
+--- a/ref/rt/gl_context.c
++++ b/ref/rt/gl_context.c
+@@ -391,95 +391,23 @@
+ }
+ 
+ #if XASH_RAYTRACING
+-const float* rt_portal_posteffect_position = NULL;
+-
+-static const char* rt_trament_modelname = NULL;
+-cl_entity_t*       rt_trament           = NULL;
+-
+-static const char* rt_rocketblastdoor_modelname = NULL;
+-cl_entity_t*       rt_rocketblastdoor           = NULL;
+-
+-static void RT_ResetTramLights()
+-{
+-    typedef struct edef_t
+-    {
+-        const char* mapname;
+-        const char* modelname;
+-    } edef_t;
+-
+-    {
+-        rt_trament_modelname = NULL;
+-        rt_trament           = NULL;
+-
+-        edef_t traments[] = {
+-            { "maps/c0a0.bsp", "*12" },  { "maps/c0a0a.bsp", "*24" }, { "maps/c0a0b.bsp", "*15" },
+-            { "maps/c0a0c.bsp", "*74" }, { "maps/c0a0d.bsp", "*10" }, { "maps/c0a0e.bsp", "*1" },
+-        };
+-
+-        for( int m = 0; m < ( int )RT_ARRAYSIZE( traments ); m++ )
+-        {
+-            if( Q_strcmp( WORLDMODEL->name, traments[ m ].mapname ) == 0 )
+-            {
+-                rt_trament_modelname = traments[ m ].modelname;
+-                break;
+-            }
+-        }
+-    }
+-    {
+-        rt_rocketblastdoor_modelname = NULL;
+-        rt_rocketblastdoor           = NULL;
+-
+-        edef_t blastdoors[] = {
+-            { "maps/c2a2h.bsp", "*2" },
+-        };
+-
+-        for( int m = 0; m < ( int )RT_ARRAYSIZE( blastdoors ); m++ )
+-        {
+-            if( Q_strcmp( WORLDMODEL->name, blastdoors[ m ].mapname ) == 0 )
+-            {
+-                rt_rocketblastdoor_modelname = blastdoors[ m ].modelname;
+-                break;
+-            }
+-        }
+-    }
+-}
+-
+-void RT_TryFindTramLights()
+-{
+-    // if not found yet
+-    if( rt_trament == NULL )
+-    {
+-        // if tram may exist
+-        if( rt_trament_modelname )
+-        {
+-            if( RI.currententity && RI.currentmodel )
+-            {
+-                if( Q_strcmp( RI.currentmodel->name, rt_trament_modelname ) == 0 )
+-                {
+-                    rt_trament = RI.currententity;
+-                }
+-            }
+-        }
+-    }
+-}
+-
+-qboolean RT_IsBrushIgnored()
+-{
+-    if( rt_rocketblastdoor == NULL )
+-    {
+-        if( rt_rocketblastdoor_modelname )
+-        {
+-            if( RI.currententity && RI.currentmodel )
+-            {
+-                if( Q_strcmp( RI.currentmodel->name, rt_rocketblastdoor_modelname ) == 0 )
+-                {
+-                    rt_rocketblastdoor = RI.currententity;
+-                }
+-            }
+-        }
+-    }
+-
+-    return RI.currententity == rt_rocketblastdoor;
++// The path tracer needs unlit surfaces and models: r_fullbright 1 and r_dynamic 0. The cvars themselves belong to the engine
++// and are shared with the other renderers (r_dynamic is saved), so this module reads these copies and leaves those alone.
++static cvar_t rt_fullbright = { .name = "r_fullbright", .string = "1", .value = 1.0f };
++static cvar_t rt_dynamic = { .name = "r_dynamic", .string = "0", .value = 0.0f };
++
++void RT_RunLightStyles( lightstyle_t *ls )
++{
++	// the values drive the map lights, r_fullbright would freeze them
++	rt_fullbright.value = 0.0f;
++	CL_RunLightStyles( ls );
++	rt_fullbright.value = 1.0f;
++}
++
++void RT_UseOwnCvars( void )
++{
++	r_fullbright = &rt_fullbright;
++	r_dynamic = &rt_dynamic;
+ }
+ 
+ qboolean RT_IsCullingActive()
+@@ -550,56 +478,6 @@
+ 		}
+ 	}
+ 	RT_ParseStaticLightEntities();
+-	RT_ResetChapterLogo();
+-	RT_ResetTramLights();
+-
+-	// HACKHACK
+-	if( Q_strcmp( WORLDMODEL->name, "maps/c2a5.bsp" ) == 0 )
+-	{
+-		gEngfuncs.Cvar_Set( rt_cvars.rt_me_water_r->name, "150" );
+-		gEngfuncs.Cvar_Set( rt_cvars.rt_me_water_g->name, "150" );
+-		gEngfuncs.Cvar_Set( rt_cvars.rt_me_water_b->name, "155" );
+-	}
+-	else if( Q_strcmp( WORLDMODEL->name, "maps/c4a1.bsp" ) == 0 )
+-	{
+-		gEngfuncs.Cvar_Set( rt_cvars.rt_me_water_r->name, "2" );
+-		gEngfuncs.Cvar_Set( rt_cvars.rt_me_water_g->name, "1" );
+-		gEngfuncs.Cvar_Set( rt_cvars.rt_me_water_b->name, "2" );
+-	}
+-	else
+-	{
+-		// to default
+-		gEngfuncs.Cvar_Set( rt_cvars.rt_me_water_r->name, NULL );
+-		gEngfuncs.Cvar_Set( rt_cvars.rt_me_water_g->name, NULL );
+-		gEngfuncs.Cvar_Set( rt_cvars.rt_me_water_b->name, NULL );
+-	}
+-
+-	// HACKHACK
+-	if( Q_strcmp( WORLDMODEL->name, "maps/c1a4k.bsp" ) == 0 )
+-	{
+-		gEngfuncs.Cvar_Set( rt_cvars.rt_normalmap_stren_water->name, "20" );
+-	}
+-	else
+-	{
+-		// to default
+-		gEngfuncs.Cvar_Set( rt_cvars.rt_normalmap_stren_water->name, NULL );
+-	}
+-
+-	// HACKHACK
+-	if( Q_strcmp( WORLDMODEL->name, "maps/c3a2d.bsp" ) == 0 )
+-	{
+-		static const vec3_t campos    = { 1160.00000f, 268.921875f, -191.937500f };
+-		rt_portal_posteffect_position = campos;
+-	}
+-	else if( Q_strcmp( WORLDMODEL->name, "maps/c5a1.bsp" ) == 0 )
+-	{
+-		static const vec3_t campos    = { -1265.96875f, 427.031250f, -2674.29688f };
+-		rt_portal_posteffect_position = campos;
+-	}
+-	else
+-	{
+-		rt_portal_posteffect_position = NULL;
+-	}
+ #endif
+ }
+ 
+@@ -695,7 +573,7 @@
+ 
+ 	R_SetSkyCloudsTextures,
+ 	GL_SubdivideSurface,
+-	CL_RunLightStyles,
++	RT_RunLightStyles,
+ 
+ 
+ 	Mod_ProcessRenderData,
+--- a/ref/rt/gl_cull.c
++++ b/ref/rt/gl_cull.c
+@@ -74,7 +74,7 @@
+ {
+ 	const cl_entity_t *e = RI.currententity;
+ 
+-	if( unlikely( r_nocull.value ))
++	if( !RT_IsCullingActive( ) || r_nocull.value )
+ 		return CULL_VISIBLE;
+ 
+ 	if( surf->visframe != tr.framecount && e == CL_GetEntityByIndex( 0 ))
+--- a/ref/rt/gl_draw.c
++++ b/ref/rt/gl_draw.c
+@@ -90,6 +90,24 @@
+ 		return;
+ 	}
+ 
++#if XASH_RAYTRACING
++	// films come as BGRA, the library only takes RGBA
++	byte *rgba = NULL;
++	if( gl_format == GL_BGRA )
++	{
++		rgba = Mem_Malloc( r_temppool, (size_t)cols * rows * 4 );
++		for( size_t i = 0; i < (size_t)cols * rows * 4; i += 4 )
++		{
++			rgba[i+0] = buffer[i+2];
++			rgba[i+1] = buffer[i+1];
++			rgba[i+2] = buffer[i+0];
++			rgba[i+3] = buffer[i+3];
++		}
++		buffer = rgba;
++		gl_format = GL_RGBA;
++	}
++#endif
++
+ 	if( !GL_Support( GL_ARB_TEXTURE_NPOT_EXT ))
+ 	{
+ 		width = NearestPOW( width, true );
+@@ -114,6 +132,12 @@
+ 	gl_texture_t *tex = R_GetTexture( texnum );
+ 	GL_Bind( GL_KEEP_UNIT, texnum );
+ 
++#if XASH_RAYTRACING
++	// the library ignores new pixels for a name it knows, which stopped films at their first picture
++	if( rt_state.curTexture2DName )
++		rgMarkOriginalTextureAsDeleted( rg_instance, rt_state.curTexture2DName );
++#endif
++
+ 	if( cols == tex->width && rows == tex->height )
+ 		pglTexSubImage2D( GL_TEXTURE_2D, 0, 0, 0, cols, rows, gl_format, GL_UNSIGNED_BYTE, raw );
+ 	else
+@@ -122,6 +146,10 @@
+ 		tex->height = rows;
+ 		pglTexImage2D( GL_TEXTURE_2D, 0, tex->format, cols, rows, 0, gl_format, GL_UNSIGNED_BYTE, raw );
+ 	}
++#if XASH_RAYTRACING
++	if( rgba )
++		Mem_Free( rgba );
++#endif
+ 
+ 	GL_ApplyTextureParams( tex );
+ }
+--- a/ref/rt/gl_frustum.c
++++ b/ref/rt/gl_frustum.c
+@@ -92,7 +92,7 @@
+ {
+ 	int iClipFlags = userClipFlags != 0 ? userClipFlags : out->clipFlags;
+ 
+-	if( unlikely( r_nocull.value ))
++	if( !RT_IsCullingActive( ) || r_nocull.value )
+ 		return false;
+ 
+ 	if( !iClipFlags )
+@@ -151,7 +151,7 @@
+ {
+ 	int iClipFlags = userClipFlags != 0 ? userClipFlags : out->clipFlags;
+ 
+-	if( unlikely( r_nocull.value ))
++	if( !RT_IsCullingActive( ) || r_nocull.value )
+ 		return false;
+ 
+ 	if( !iClipFlags )
+--- a/ref/rt/gl_local.h
++++ b/ref/rt/gl_local.h
+@@ -759,6 +759,7 @@
+ 		case GL_OPENGL_110:
+ 		case GL_TEXTURE_2D_RECT_EXT:
+ 		case GL_ARB_VERTEX_BUFFER_OBJECT_EXT:
++		case GL_ARB_TEXTURE_NPOT_EXT:
+ 			return true;
+ 
+ 		default:
+@@ -892,6 +893,7 @@
+ 	int         curStudioMesh;
+ 	int         curStudioWeaponModel;
+ 	int         curStudioGlend;
++	qboolean	curStudioGlowShell;
+ 
+ 	int			curBrushSurface;
+ 	qboolean	curBrushSurfaceIsSky;
+@@ -922,21 +924,20 @@
+ 	void RT_ParseStaticLightEntities( void );
+ void RT_UploadAllLights( void );
+ void RT_TryAddParticleLight( const cl_entity_t* e );
++float RT_SkyLightScale( void );
+ void RT_TryAddBeamLight( vec3_t pos, uint8_t r, uint8_t g, uint8_t b );
+ void RT_BindLightmapTexture( int texnum );
+-void RT_ResetChapterLogo( void );
+-void RT_TryFindTramLights( void );
+-qboolean RT_IsBrushIgnored( void );
+ qboolean RT_IsCullingActive( void );
+ qboolean RT_IsNightVisionActive( void );
++void RT_UseOwnCvars( void );
++void RT_RunLightStyles( lightstyle_t *ls );
++void RT_CheckFrame( RgResult r );
+ 
+ // clang-format off
+ typedef cvar_t* cvar_ptr_t;
+ typedef struct rt_cvars_t
+ {
+     cvar_ptr_t
+-		rt_vsync,
+-		
+ 		rt_renderscale,
+ 		rt_upscale_method,
+ 		rt_upscale_quality,
+@@ -952,7 +953,10 @@
+ 	rt_emis_maxscrcolor,
+ 	rt_emis_additive_dflt,
+ 	rt_emis_additive_brush,
++	rt_emis_beam,
++	rt_emis_flash,
+ 	rt_emis_hologram,
++	rt_emis_glowshell,
+ 
+ 		
+ 	    rt_tnmp_ev100_min,
+@@ -965,7 +969,8 @@
+ 	    rt_tnmp_crosstalk_b,
+ 		
+ 		rt_sky,
+-		rt_sky_saturation,
++		rt_sky_nosun,
++	rt_sky_saturation,
+ 
+ 		rt_sun,
+ 		rt_sun_diameter,
+@@ -976,16 +981,12 @@
+ 		rt_flsh_angle,
+ 		rt_flsh_r,
+ 		rt_flsh_u,
+-		_rt_flsh_key,
+ 		
+ 	rt_light_d,
+ 	rt_light_s,
++	rt_light_color,
+ 	rt_light_p,
+ 	rt_light_b,
+-	rt_light_tram,
+-	rt_light_tram_h,
+-	rt_light_tram_ao,
+-	rt_light_tram_ai,
+ 	rt_light_radius,
+ 		
+ 	rt_reflrefr_depth,
+@@ -1003,8 +1004,6 @@
+ 		rt_norms_studio,
+ 		rt_norms_brush,
+ 
+-		rt_tent_life,
+-
+ 		rt_texture_nearest,
+ 		rt_particles_notex,
+ 
+@@ -1039,23 +1038,16 @@
+ 		rt_nv_noise,
+ 		rt_nv_vignette,
+ 		
+-	    _rt_labcoat,
+-	    rt_labcoat_force,
+-	    rt_labcoat_model,
+ 		
+-		rt_forcecvars,
+-
+ 		rt_cull,
+ 		rt_pvs_radius,
+-
+-		_rt_chapter,
+-		_rt_chaptershow,
+ 
+ 		_rt_skipframe,
+ 		
+ 		_rt_fsr3_available,
+ 		_rt_dlss_available,
+ 		rt_framegen,
++		_rt_framegen_ready,
+ 		_rt_framegen_available,
+ 		_rt_dlss_framegen_available,
+ 		_rt_dlss_framegen_max,
+--- a/ref/rt/gl_opengl.c
++++ b/ref/rt/gl_opengl.c
+@@ -1328,11 +1328,10 @@
+ 
+ 
+ 
+-	CVAR_DEF_T( rt_vsync,					"1",	"vertical synchronization to prevent tearing" )
+ 	
+ 	CVAR_DEF_T( rt_renderscale,				"0",	"[20, 100] resolution scale")
+-	CVAR_DEF_T( rt_upscale_method,			"0",	"0 - off, 1 - FSR, 2 - DLSS" )
+-	CVAR_DEF_T( rt_upscale_quality,			"0",	"0 - off, 1 - native aa, 2 - quality, 3 - balanced, 4 - perf, 5 - ultra perf" )
++	CVAR_DEF_T( rt_upscale_method,			"-1",	"-1 - automatic, 0 - off, 1 - FSR, 2 - DLSS" )
++	CVAR_DEF_T( rt_upscale_quality,			"3",	"0 - off, 1 - native aa, 2 - quality, 3 - balanced, 4 - perf, 5 - ultra perf" )
+ 	CVAR_DEF_T( rt_sharpen,					"0",	"image sharpening" )
+ 
+ 	CVAR_DEF_T( rt_denoiser,				"0",	"0 - ReBLUR, 1 - RELAX" )
+@@ -1345,39 +1344,39 @@
+ 	CVAR_DEF_T( rt_emis_maxscrcolor,		"16",	"burn on-screen emissive colors" )
+ 	CVAR_DEF_T( rt_emis_additive_dflt,		"0.01",	"" )
+ 	CVAR_DEF_T( rt_emis_additive_brush,		"1.0",	"" )
++	CVAR_DEF_T( rt_emis_beam,				"0.1",	"glow of beams, such as the shot of the gauss pistol" )
++	CVAR_DEF_T( rt_emis_flash,				"0.1",	"glow of the muzzle flash pictures" )
+ 	CVAR_DEF_T( rt_emis_hologram,			"0.2",	"" )
+-
+-	CVAR_DEF_T( rt_tnmp_ev100_min,			"2.0",	"min brightness for auto-exposure" )
++	CVAR_DEF_T( rt_emis_glowshell,			"0.05",	"light given off by glowing models, such as items" )
++
++	CVAR_DEF_T( rt_tnmp_ev100_min,			"4.5",	"min brightness for auto-exposure" )
+     CVAR_DEF_T( rt_tnmp_ev100_max,			"7.7",	"max brightness for auto-exposure" )
+-    CVAR_DEF_T( rt_tnmp_saturation_r,		"2",	"-1 desaturate, +1 over saturate" )
+-    CVAR_DEF_T( rt_tnmp_saturation_g,		"2",	"-1 desaturate, +1 over saturate" )
+-    CVAR_DEF_T( rt_tnmp_saturation_b,		"2",	"-1 desaturate, +1 over saturate" )
++    CVAR_DEF_T( rt_tnmp_saturation_r,		"0",	"-1 desaturate, +1 over saturate" )
++    CVAR_DEF_T( rt_tnmp_saturation_g,		"0",	"-1 desaturate, +1 over saturate" )
++    CVAR_DEF_T( rt_tnmp_saturation_b,		"0",	"-1 desaturate, +1 over saturate" )
+     CVAR_DEF_T( rt_tnmp_crosstalk_r,		"1",	"set one channel to 1.0, others to <= 1.0" )
+     CVAR_DEF_T( rt_tnmp_crosstalk_g,		"1",	"set one channel to 1.0, others to <= 1.0" )
+     CVAR_DEF_T( rt_tnmp_crosstalk_b,		"1",	"set one channel to 1.0, others to <= 1.0" )
+ 
+ 	CVAR_DEF_T( rt_sky,						"100",	"sky intensity")
++	CVAR_DEF_T( rt_sky_nosun,				"0.3",	"part of the sky intensity used in maps without sunlight")
+ 	CVAR_DEF_T( rt_sky_saturation,			"1",	"sky saturation")
+ 
+ 	CVAR_DEF_T( rt_sun,						"7000",	"sun intensity")
+ 	CVAR_DEF_T( rt_sun_diameter,			"0.5",	"sun angular diameter in degrees")
+ 	CVAR_DEF_T( rt_sun_scale,				"1",	"directional sun intensity multiplier" )
+ 
+-	CVAR_DEF_T( rt_flsh,					"800",	"flashlight intensity")
++	CVAR_DEF_T( rt_flsh,					"2400",	"flashlight intensity")
+     CVAR_DEF_T( rt_flsh_radius,				"0.02",	"flashlight source disk radius in meters")
+ 	CVAR_DEF_T( rt_flsh_angle,				"20",	"flashlight half-angle in degrees")
+ 	CVAR_DEF_T( rt_flsh_r,					"-0.2",	"flashlight position offset - right")
+ 	CVAR_DEF_T( rt_flsh_u,					"-0.3",	"flashlight position offset - up")
+-	CVAR_DEF_T( _rt_flsh_key,				"-1",	"internal variable; d-light key of the player's flashlight")
+ 
+ 	CVAR_DEF_T( rt_light_d,					"1000",	"dlight intensity (explosions, other dynamic lights)")
+-	CVAR_DEF_T( rt_light_s,					"1000",	"map lights intensity (lights defined by a map)")
++	CVAR_DEF_T( rt_light_s,					"2000",	"map lights intensity (lights defined by a map)")
++	CVAR_DEF_T( rt_light_color,				"2.2",	"how strongly map lights are coloured: 1 as written in the map, higher is stronger")
+ 	CVAR_DEF_T( rt_light_p,					"10",	"particle lights intensity (gauss)")
+ 	CVAR_DEF_T( rt_light_b,					"1000",	"beam lights intensity (egon)")
+-    CVAR_DEF_T( rt_light_tram,				"5",	"intro tram interior light intensity")
+-	CVAR_DEF_T( rt_light_tram_h,			"400",	"intro tram headlights intensity")
+-	CVAR_DEF_T( rt_light_tram_ao,			"45",	"intro tram headlights outer angle")
+-	CVAR_DEF_T( rt_light_tram_ai,			"30",	"intro tram headlights inner angle")
+ 	CVAR_DEF_T( rt_light_radius,			"0.02",	"default radius for original lights (in meters)")
+ 
+     CVAR_DEF_T( rt_reflrefr_depth,			"6",	"max depth of reflect/refract") 
+@@ -1394,9 +1393,8 @@
+ 	CVAR_DEF_T( rt_norms_studio,			"1",	"use original normals for studio models" )
+ 	CVAR_DEF_T( rt_norms_brush,				"1",	"use original normals for brushes" )
+ 
+-	CVAR_DEF_T( rt_tent_life,				"1",	"lifetime multiplier for tempentities" )
+-
+-	CVAR_DEF_T( rt_texture_nearest,			"1",	"nearest texture filter for the world" )
++
++	CVAR_DEF_T( rt_texture_nearest,			"0",	"nearest texture filter for the world" )
+ 	CVAR_DEF_T( rt_particles_notex,			"0",	"don't use texture for particles" )
+ 
+ 	CVAR_DEF_T( rt_volume_type,				"1",	"0 - none, 1 - volumetric, 2 - distance based" )
+@@ -1424,28 +1422,23 @@
+     CVAR_DEF_T( rt_ef_chraber,				"0.1",	"chromatic aberration intensity" )
+     CVAR_DEF_T( rt_ef_vintage,				"0",	"[0, 4] vintage effects, disabled if rt_renderscale>0" )
+     CVAR_DEF_T( rt_ef_water,				"1",	"warp screen while under water" )
+-	CVAR_DEF_T( rt_ef_nv,					"-1",	"-1 - auto, 0 - off, 1 - force night vision" )
++	CVAR_DEF_T( rt_ef_nv,					"0",	"night vision filter" )
+ 	CVAR_DEF_T( rt_nv_gain,					"4.0",	"night vision light amplification gain" )
+ 	CVAR_DEF_T( rt_nv_noise,				"0.15",	"night vision quantum noise intensity" )
+ 	CVAR_DEF_T( rt_nv_vignette,				"1.0",	"night vision optical tube vignette intensity" )
+ 
+-    CVAR_DEF_T( _rt_labcoat,				"0",	"internal variable; 0 - use default model, 1 - use labcoat (without HEV suit)" )
+-    CVAR_DEF_T( rt_labcoat_force,			"0",	"1 - force labcoat player model, 2 - force HEV, 0 - auto" )
+-    CVAR_DEF_T( rt_labcoat_model,			"rt/valve/models_rt/gordon_scientist.mdl", "path to Gordon's model without the HEV suit" )
+ 	
+-	CVAR_DEF_T( rt_forcecvars,				"1",	"force original cvars to be set to be compatible with RT mode: disable culling, no lightmaps" )
+ 
+ 	CVAR_DEF_T( rt_cull,					"0",	"enable PVS-based culling in RT mode" )
+ 	CVAR_DEF_T( rt_pvs_radius,				"768",	"radius for fattened PVS in RT mode (qu units)" )
+ 
+-	CVAR_DEF_T( _rt_chapter,				"",		"chapter logo name; checking folder: rt/mat/resource/ch/" )
+-	CVAR_DEF_T( _rt_chaptershow,			"0",	"show chapter logo" )
+ 
+ 	CVAR_DEF_T( _rt_skipframe,				"0",	"skip frame for level change" )
+ 
+     CVAR_DEF_T( _rt_fsr3_available,			"0",	"internal variable; for menu" )
+     CVAR_DEF_T( _rt_dlss_available,			"0",	"internal variable; for menu" )
+-    CVAR_DEF_T( rt_framegen,				"1",	"Frame Generation mode (0: off, 1: 2x, 2: 3x, 3: 4x)" )
++    CVAR_DEF_T( rt_framegen,				"0",	"generated frames between two drawn ones, needs a restart to turn on (0: off, 1: 2x, 2: 3x, 3: 4x)" )
++    CVAR_DEF_T( _rt_framegen_ready,			"0",	"internal variable; for menu" )
+     CVAR_DEF_T( _rt_framegen_available,		"0",	"internal variable; for menu" )
+     CVAR_DEF_T( _rt_dlss_framegen_available,	"0",	"internal variable; for menu" )
+     CVAR_DEF_T( _rt_dlss_framegen_max,		"0",	"internal variable; for menu" )
+@@ -1510,6 +1503,9 @@
+ }
+ 
+ #if XASH_RAYTRACING
++static char     rt_message[256]; // the library's last error
++static qboolean rt_started = false;
++
+ static void PrintMessage( const char *pMessage, RgMessageSeverityFlags severity, void *pUserData )
+ {
+ 	if( severity & RG_MESSAGE_SEVERITY_VERBOSE )
+@@ -1519,10 +1515,52 @@
+ 
+ 	if( severity & RG_MESSAGE_SEVERITY_ERROR )
+ 	{
+-		gEngfuncs.Host_Error( "%s\n", pMessage );
++		Q_strncpy( rt_message, pMessage, sizeof( rt_message ));
++		gEngfuncs.Con_Printf( S_ERROR "RayTracedGL1: %s\n", pMessage );
++		return;
+ 	}
+ 
+ 	gEngfuncs.Con_Printf( "%s\n", pMessage );
++}
++
++static void RT_InitError( const char *reason )
++{
++	gEngfuncs.Con_Printf( S_ERROR "Path tracing cannot start: %s\n", reason );
++	gEngfuncs.Cvar_FullSet( "r_init_error", reason, FCVAR_READ_ONLY );
++}
++
++// Without a frame there is nothing to go on with, for example after the graphics driver has reset
++void RT_CheckFrame( RgResult r )
++{
++	if( r != RG_RESULT_SUCCESS && rt_started )
++	{
++		rt_started = false; // the error screen draws frames too
++		gEngfuncs.Host_Error( "Path tracing stopped: %s\n", rt_message[0] ? rt_message : rgUtilGetResultDescription( r ));
++	}
++}
++
++// RayTracedGL1.dll is linked with /DELAYLOAD, so what is missing can be reported and another renderer takes over
++static qboolean RT_LoadLibrary( void )
++{
++	rt_message[0] = 0;
++#if XASH_WIN32
++	if( !IsProcessorFeaturePresent( PF_AVX2_INSTRUCTIONS_AVAILABLE ))
++	{
++		RT_InitError( "The processor has no AVX2." );
++		return false;
++	}
++	if( !LoadLibraryA( "RayTracedGL1.dll" ))
++	{
++		RT_InitError( "RayTracedGL1.dll or a file it needs is missing." );
++		return false;
++	}
++	if( GetFileAttributesA( "rt/shaders" ) == INVALID_FILE_ATTRIBUTES )
++	{
++		RT_InitError( "The folder rt with the shaders is missing." );
++		return false;
++	}
++#endif
++	return true;
+ }
+ #endif
+ 
+@@ -1538,49 +1576,45 @@
+ 
+ 	GL_InitCommands();
+ 	GL_InitRandomTable();
++	RT_UseOwnCvars();
+ 
+ 	GL_SetDefaultState();
+ 
+ 	r_temppool = Mem_AllocPool( "Render Zone" );
+ 
+ 	// create the window and set up the context
+-	if( !gEngfuncs.R_Init_Video( REF_RT )) // request GL context
++	qboolean ready = RT_LoadLibrary( );
++	if( ready && !gEngfuncs.R_Init_Video( REF_VULKAN )) // a window that Vulkan can draw to
++	{
++		RT_InitError( "No graphics driver with Vulkan was found." );
++		ready = false;
++	}
++	if( !ready )
+ 	{
+ 		GL_RemoveCommands();
+ 		gEngfuncs.R_Free_Video();
+-// Why? Host_Error again???
+-//		gEngfuncs.Host_Error( "Can't initialize video subsystem\nProbably driver was not installed" );
+ 		Mem_FreePool( &r_temppool );
+ 		return false;
+ 	}
+ 
+ #if XASH_RAYTRACING
+-	{
++	GL_InitExtensions( ); // the engine only does this for an OpenGL window
++	{
++		void *hwnd = NULL;
++		gEngfuncs.R_GetWindowHandle( &hwnd, REF_WINDOW_TYPE_WIN32 );
+ #if XASH_WIN32
+ 		RgWin32SurfaceCreateInfo win32Info = {
+ 			.hinstance = GetModuleHandle( NULL ),
+-			.hwnd      = gpGlobals->rtglHwnd,
++			.hwnd      = hwnd,
+ 		};
+-#elif XASH_LINUX
+-		RgWaylandSurfaceCreateInfo waylandInfo = {
+-			.display = gpGlobals->rtglDisplay,
+-			.surface = gpGlobals->rtglWaylandSurface,
+-		};
+-		RgXlibSurfaceCreateInfo xlibInfo = {
+-			.dpy    = gpGlobals->rtglDisplay,
+-			.window = (Window)gpGlobals->rtglX11Window,
+-		};
+ #endif
+ 
+ 		RgInstanceCreateInfo info = {
+-			.pAppName = "Xash",
+-			.pAppGUID = "986af412-bab4-4e44-a603-bfaf49e7ef4d",
++			.pAppName = "Gunman Chronicles",
++			.pAppGUID = "5b1f6a1e-6d0c-4a55-9b53-6f0c2f5d7e31",
+ 
+ #if XASH_WIN32
+ 			.pWin32SurfaceInfo = &win32Info,
+-#elif XASH_LINUX
+-			.pWaylandSurfaceCreateInfo = gpGlobals->rtglSurfaceType == REF_WINDOW_TYPE_WAYLAND ? &waylandInfo : NULL,
+-			.pXlibSurfaceCreateInfo    = gpGlobals->rtglSurfaceType == REF_WINDOW_TYPE_X11     ? &xlibInfo    : NULL,
+ #endif
+ 
+ 			.pOverrideFolderPath = "rt/",
+@@ -1627,8 +1661,17 @@
+ 		RgResult r = rgCreateInstance( &info, &rg_instance );
+ 		if( r != RG_RESULT_SUCCESS )
+ 		{
+-			gEngfuncs.Host_Error( "RayTracedGL1 init error: %s", rgUtilGetResultDescription( r ) );
++			// no Host_Error: the engine goes on with another renderer
++			RT_InitError( rt_message[0] ? rt_message : rgUtilGetResultDescription( r ));
++			rg_instance = NULL;
++			GL_RemoveCommands();
++			GL_ClearExtensions();
++			gEngfuncs.R_Free_Video();
++			Mem_FreePool( &r_temppool );
++			return false;
+ 		}
++		rt_started = true;
++		gEngfuncs.Cvar_SetValue( "_rt_framegen_ready", info.enableFrameGeneration ? 1.0f : 0.0f );
+ 
+ 		gEngfuncs.Cvar_SetValue(
+ 			"_rt_fsr3_available",
+@@ -1741,14 +1784,17 @@
+ #endif
+ 
+ 	// shut down OS specific OpenGL stuff like contexts, etc.
++#if XASH_RAYTRACING
++	// before the window: the library's swapchain belongs to it
++	if( rg_instance )
++	{
++		rgDestroyInstance( rg_instance );
++		rg_instance = NULL;
++	}
++	rt_started = false;
++	GL_ClearExtensions();
++#endif
+ 	gEngfuncs.R_Free_Video();
+-
+-#if XASH_RAYTRACING
+-	if( rg_instance )
+-	{
+-		rgDestroyInstance( rg_instance );
+-	}
+-#endif
+ }
+ 
+ /*
+@@ -2003,6 +2049,12 @@
+ }
+ 
+ #if XASH_RAYTRACING
++static void Matrix4x4_FromArrayFloatGL( matrix4x4 out, const float in[16] )
++{
++	for( int i = 0; i < 16; i++ )
++		out[i & 3][i >> 2] = in[i];
++}
++
+ #define EMPTY_LINKAGE extern
+ #define EMPTY_FUNCTION( name ) APIENTRY p##name
+ 
+@@ -2958,8 +3010,10 @@
+ 			.pTextureName = rt_texture_2d ? rt_state.curTexture2DName : NULL,
+ 			.textureFrame = 0,
+ 			.color        = rgUtilPackColorByte4D( 255, 255, 255, 255 ),
+-            .emissive     = ( ( rt_raster_blend && rt_state.curIsBeam ) || ( rt_state.curTexture2DName && strstr( rt_state.curTexture2DName, "muzzleflash" ) != NULL ) )
+-                                ? 2.0f
++            .emissive     = ( rt_raster_blend && rt_state.curIsBeam )
++                                ? Q_max( 0.001f, RT_CVAR_TO_FLOAT( rt_emis_beam ))		// 0 would not be drawn additive
++                                : ( rt_state.curTexture2DName && strstr( rt_state.curTexture2DName, "muzzleflash" ) != NULL )
++                                ? Q_max( 0.001f, RT_CVAR_TO_FLOAT( rt_emis_flash ))
+                                 : ( rt_raster_blend && rt_raster_additive
+                                     ? RT_CVAR_TO_FLOAT( rt_emis_additive_dflt )
+                                     : 0.0f ),
+@@ -2970,15 +3024,12 @@
+ 	}
+ 	else if( curtype == RT_BATCH_TYPE_STUDIO )
+ 	{
+-		qboolean isviewmodel    = ( RI.currententity == gEngfuncs.GetViewModel() );
+-		qboolean isplayerviewer = ( RI.currententity == gEngfuncs.GetLocalPlayer() &&
++		qboolean isviewmodel    = ( RI.currententity == tr.viewent );
++		qboolean isplayerviewer = ( RI.currententity == CL_GetEntityByIndex( gp_cl->playernum + 1 ) &&
+ 									!ENGINE_GET_PARM( PARM_THIRDPERSON ) );
+ 		qboolean ishologram     = ( RI.currententity->curstate.renderfx == kRenderFxHologram );
+ 		qboolean isfadeout      = ( RI.currententity->curstate.rendermode == kRenderTransTexture ||
+ 							   RI.currententity->curstate.rendermode == kRenderTransColor );
+-
+-		// look HL1RT_HACKS in hlsdk
+-		qboolean hasinvis = ( RI.currententity->curstate.renderfx == 63 );
+ 
+ 		uint8_t alpha = ( uint8_t )bound( 0.0f, 255.0f * tr.blend, 255.0f );
+ 
+@@ -3014,15 +3065,14 @@
+ 														 rt_state.curStudioWeaponModel,
+ 														 rt_state.curStudioGlend ),
+ 			.flags =
+-				( hasinvis ? RG_MESH_PRIMITIVE_GLASS | RG_MESH_PRIMITIVE_IGNORE_REFRACT_AFTER
+-						   : 0 ) |
+ 				( rt_alphatest ? RG_MESH_PRIMITIVE_ALPHA_TESTED : 0 ) |
+ 				( isviewmodel ? RG_MESH_PRIMITIVE_FIRST_PERSON
+ 							  : ( isplayerviewer ? RG_MESH_PRIMITIVE_FIRST_PERSON_VIEWER : 0 ) ),
+ 			.pTextureName = rt_state.curTexture2DName,
+ 			.textureFrame = 0,
+-			.color        = rgUtilPackColorByte4D( 255, 255, 255, ishologram ? alpha : 255 ),
+-			.emissive     = ishologram ? RT_CVAR_TO_FLOAT( rt_emis_hologram ) : 0.0f,
++			.color        = rgUtilPackColorByte4D( 255, 255, 255, ( ishologram || isfadeout ) ? alpha : 255 ),
++			.emissive     = ishologram ? RT_CVAR_TO_FLOAT( rt_emis_hologram )
++							: ( rt_state.curStudioGlowShell ? RT_CVAR_TO_FLOAT( rt_emis_glowshell ) : 0.0f ),
+ 			.pEditorInfo  = NULL,
+ 		};
+ 
+@@ -3142,9 +3192,9 @@
+ 					.pTextureName = rt_state.curTexture2DName,
+ 					.pPixels      = pixels,
+ 					.size         = { width, height },
+-				.filter       = ( rt_state.curTextureNearest || rt_state.curTextureIsHUD )
++				.filter       = rt_state.curTextureNearest
+ 									? RG_SAMPLER_FILTER_NEAREST
+-									: rt_state.curTexturePreferLinear
++									: ( rt_state.curTexturePreferLinear || rt_state.curTextureIsHUD )
+ 										? RG_SAMPLER_FILTER_LINEAR
+ 										: RG_SAMPLER_FILTER_AUTO,
+ 					.addressModeU = rt_state.curTextureClamped ? RG_SAMPLER_ADDRESS_MODE_CLAMP
+@@ -3217,6 +3267,17 @@
+ 
+ static GLenum    rt_matrix_mode = 0;
+ static matrix4x4 rt_matrix_proj = { 0 };
++static matrix4x4 rt_matrix_view = { { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 1, 0 }, { 0, 0, 0, 1 } };
++
++// R_Set2DOffset moves the HUD with the modelview matrix
++static void RT_Update2DMatrix( void )
++{
++	matrix4x4 both;
++
++	Matrix4x4_Concat( both, rt_matrix_proj, rt_matrix_view );
++	Matrix4x4_ToArrayFloatGL( both, rt_2dstate.view_projection );
++	rt_2dstate_changed = true;
++}
+ 
+ void pglMatrixMode( GLenum mode )
+ {
+@@ -3242,10 +3303,13 @@
+ {
+ 	if( rt_matrix_mode == GL_PROJECTION )
+ 	{
+-		memcpy( rt_2dstate.view_projection, m, 16 * sizeof( float ) );
+-		rt_2dstate_changed = true;
+-
+ 		Matrix4x4_FromArrayFloatGL( rt_matrix_proj, m );
++		RT_Update2DMatrix();
++	}
++	else if( rt_matrix_mode == GL_MODELVIEW )
++	{
++		Matrix4x4_FromArrayFloatGL( rt_matrix_view, m );
++		RT_Update2DMatrix();
+ 	}
+ }
+ 
+--- a/ref/rt/gl_rlight.c
++++ b/ref/rt/gl_rlight.c
+@@ -307,9 +307,9 @@
+ 
+                 if( has_info )
+                 {
+-                    float r = powf( bound( 0.0f, light.raw_rgb[ 0 ] / 255.0f, 1.0f ), 2.2f );
+-                    float g = powf( bound( 0.0f, light.raw_rgb[ 1 ] / 255.0f, 1.0f ), 2.2f );
+-                    float b = powf( bound( 0.0f, light.raw_rgb[ 2 ] / 255.0f, 1.0f ), 2.2f );
++                    float r = powf( bound( 0.0f, light.raw_rgb[ 0 ] / 255.0f, 1.0f ), 1.3f );
++                    float g = powf( bound( 0.0f, light.raw_rgb[ 1 ] / 255.0f, 1.0f ), 1.3f );
++                    float b = powf( bound( 0.0f, light.raw_rgb[ 2 ] / 255.0f, 1.0f ), 1.3f );
+                     RgColor4DPacked32 sun_pcolor = rgUtilPackColorFloat4D( r, g, b, 1.0f );
+ 
+                     float sun_intensity = light.raw_scale <= 255.0f
+@@ -506,8 +506,7 @@
+     {
+         return true;
+     }
+-    int flashlight_key = RT_CVAR_TO_INT32( _rt_flsh_key );
+-    return flashlight_key > 0 && l->key == flashlight_key;
++    return false;
+ }
+ 
+ 
+@@ -539,7 +538,8 @@
+ 
+ void RT_TryAddParticleLight( const cl_entity_t* e )
+ {
+-    if( !e || e->curstate.iuser1 <= 0 )
++    // sparks of a sprite trail (R_Sprite_Trail) are the glowing temporary entities that do not fade with distance
++    if( !e || e->index != 0 || e->curstate.renderfx != kRenderFxNoDissipation )
+     {
+         return;
+     }
+@@ -551,12 +551,13 @@
+ 
+ 	rt_particlelight_t* dst = &rt_particlelights[ rt_particlelights_count++ ];
+     {
+-        VectorCopy( e->curstate.origin, dst->position.data );
++        VectorCopy( e->origin, dst->position.data );
+         // prevent being close to a floor
+         dst->position.data[ 2 ] += 8;
+ 
+         dst->color = rgUtilPackColorByte4D( 255, 72, 0, 255 );
+-        dst->id    = e->curstate.iuser1;
++        // the entity stays at its address while it lives
++        dst->id    = ( uint32_t )( ( ( uintptr_t )e / sizeof( cl_entity_t ) ) % 1000000u );
+     }
+ }
+ 
+@@ -580,7 +581,6 @@
+ }
+ 
+ 
+-extern cl_entity_t* rt_trament;
+ 
+     #define VectorPow( in, pw, out )                  \
+         ( ( out )[ 0 ] = powf( ( in )[ 0 ], ( pw ) ), \
+@@ -591,7 +591,6 @@
+     #define RT_ID_LIGHTNONE			0
+     #define RT_IDBASE_SUN			1
+     #define RT_IDBASE_FLASHLIGHT	256
+-    #define RT_IDBASE_TRAMLIGHT		384
+     #define RT_IDBASE_DLIGHT		1000000
+     #define RT_IDBASE_ELIGHT		2000000
+     #define RT_IDBASE_PARTICLELIGHT	3000000
+@@ -602,6 +601,24 @@
+     static float    rt_dlight_last_die[ MAX_DLIGHTS ] = { 0 };
+     static uint32_t rt_elight_gen[ MAX_ELIGHTS ] = { 0 };
+     static float    rt_elight_last_die[ MAX_ELIGHTS ] = { 0 };
++
++// The original light compiler stores the colour of a light to the power of 0.6 in lightmaps, which are shown with a gamma of 2.2.
++// So 1.3 in linear light gives the same colour on a wall. The sun uses that. Lamps need more (rt_light_color), because
++// the light that bounces between them is stronger here and pales their colours.
++static RgColor4DPacked32 StaticLightColor( RgColor4DPacked32 c )
++{
++    float k = bound( 0.1f, RT_CVAR_TO_FLOAT( rt_light_color ), 4.0f );
++    float r = ( c & 255 ) / 255.0f, g = ( ( c >> 8 ) & 255 ) / 255.0f, b = ( ( c >> 16 ) & 255 ) / 255.0f;
++
++    return rgUtilPackColorFloat4D( powf( r, k ), powf( g, k ), powf( b, k ), 1.0f );
++}
++
++// The original light compiler takes light from the sky only where the map has a light_environment. Elsewhere the sky is
++// a picture, and at full strength it would drown the lamps the map is lit with.
++float RT_SkyLightScale( void )
++{
++    return g_lights.sun_exists ? 1.0f : RT_CVAR_TO_FLOAT( rt_sky_nosun );
++}
+ 
+ void RT_UploadAllLights( void )
+ {
+@@ -638,7 +655,7 @@
+                 .uniqueID     = RT_IDBASE_STATICLIGHT + src->index,
+                 .isExportable = true,
+                 .extra        = { .exists = true, .lightstyle = src->light_style },
+-                .color        = src->pcolor,
++                .color        = StaticLightColor( src->pcolor ),
+                 .intensity    = RT_CVAR_TO_FLOAT( rt_light_s ) * src->intensity,
+                 .position     = RT_VEC3( src->abs_position ),
+                 .direction    = RT_VEC3( src->dir ),
+@@ -656,7 +673,7 @@
+                 .uniqueID     = RT_IDBASE_STATICLIGHT + src->index,
+                 .isExportable = true,
+                 .extra        = { .exists = true, .lightstyle = src->light_style },
+-                .color        = src->pcolor,
++                .color        = StaticLightColor( src->pcolor ),
+                 .intensity    = RT_CVAR_TO_FLOAT( rt_light_s ) * src->intensity,
+                 .position     = RT_VEC3( src->abs_position ),
+                 .radius       = METRIC_TO_QUAKEUNIT( RT_CVAR_TO_FLOAT( rt_light_radius ) ),
+@@ -706,7 +723,6 @@
+                     RgResult r = rgUploadSpotLight( rg_instance, &info );
+                     RG_CHECK( r );
+ 
+-                    rt_cvars._rt_flsh_key->value = -1;
+                     rt_state.flashlight_uniqueid = info.uniqueID;
+                 }
+                 else
+@@ -731,7 +747,6 @@
+                     RgResult r = rgUploadSpotLight( rg_instance, &info );
+                     RG_CHECK( r );
+ 
+-                    rt_cvars._rt_flsh_key->value = -1;
+                     rt_state.flashlight_uniqueid = info.uniqueID;
+                 }
+             }
+@@ -800,73 +815,6 @@
+         rt_state.flashlight_uniqueid = info.uniqueID;
+     }
+ 
+-    if( rt_trament && WORLDMODEL )
+-    {
+-        vec3_t vf = { 1, 0, 0 };
+-        vec3_t vr = { 0, 1, 0 };
+-        vec3_t vu = { 0, 0, 1 };
+-        AngleVectors( rt_trament->curstate.angles, vf, vr, vu );
+-
+-    #define ToGlobal( dst, offset )                            \
+-        {                                                      \
+-            VectorCopy( rt_trament->curstate.origin, dst );    \
+-            VectorMA( ( dst ), ( offset )[ 0 ], vf, ( dst ) ); \
+-            VectorMA( ( dst ), ( offset )[ 1 ], vr, ( dst ) ); \
+-            VectorMA( ( dst ), ( offset )[ 2 ], vu, ( dst ) ); \
+-        }
+-
+-        const vec3_t lamps[] = {
+-            { 0, 0, 100 },
+-        };
+-
+-        for( int i = 0; i < ( int )RT_ARRAYSIZE( lamps ); i++ )
+-        {
+-            vec3_t pos;
+-            ToGlobal( pos, lamps[ i ] );
+-
+-            RgSphericalLightUploadInfo info = {
+-                .uniqueID     = RT_IDBASE_TRAMLIGHT + i,
+-                .isExportable = false,
+-                .color        = rgUtilPackColorByte4D( 255, 255, 255, 255 ),
+-                .intensity    = RT_CVAR_TO_FLOAT( rt_light_tram ),
+-                .position     = RT_VEC3( pos ),
+-                .radius       = METRIC_TO_QUAKEUNIT( RT_CVAR_TO_FLOAT( rt_light_radius ) ),
+-            };
+-
+-            RgResult r = rgUploadSphericalLight( rg_instance, &info );
+-            RG_CHECK( r );
+-        }
+-
+-        const vec3_t headlights[] = {
+-            { -150, 50, 0 },
+-            { -150, -50, 0 },
+-        };
+-
+-        for( int i = 0; i < ( int )RT_ARRAYSIZE( headlights ); i++ )
+-        {
+-            vec3_t pos;
+-            ToGlobal( pos, headlights[ i ] );
+-
+-            vec3_t dir;
+-            VectorNegate( vf, dir );
+-
+-            RgSpotLightUploadInfo info = {
+-                .uniqueID     = RT_IDBASE_TRAMLIGHT + RT_ARRAYSIZE( lamps ) + i,
+-                .isExportable = false,
+-                .color        = rgUtilPackColorByte4D( 255, 255, 255, 255 ),
+-                .intensity    = RT_CVAR_TO_FLOAT( rt_light_tram_h ),
+-                .position     = RT_VEC3( pos ),
+-                .direction    = RT_VEC3( dir ),
+-                .radius       = METRIC_TO_QUAKEUNIT( RT_CVAR_TO_FLOAT( rt_light_radius ) ),
+-                .angleOuter   = DEG2RAD( bound( 0, RT_CVAR_TO_FLOAT( rt_light_tram_ao ), 150 ) ),
+-                .angleInner   = DEG2RAD( bound( 0, RT_CVAR_TO_FLOAT( rt_light_tram_ai ), 150 ) ),
+-            };
+-
+-            RgResult r = rgUploadSpotLight( rg_instance, &info );
+-            RG_CHECK( r );
+-        }
+-    }
+-
+     for( uint32_t i = 0; i < rt_particlelights_count; i++ )
+     {
+         rt_particlelight_t* src = &rt_particlelights[ i ];
+--- a/ref/rt/gl_rmain.c
++++ b/ref/rt/gl_rmain.c
+@@ -1063,221 +1063,6 @@
+ 		R_GammaChanged( false );
+ }
+ 
+-#if XASH_RAYTRACING
+-extern const float* rt_portal_posteffect_position;
+-
+-static qboolean RT_IsPortalPosteffectActive()
+-{
+-    if( rt_portal_posteffect_position != NULL )
+-    {
+-        const float threshold = METRIC_TO_QUAKEUNIT( 2.0f );
+-
+-        return VectorDistance2( rt_portal_posteffect_position, RI.rvp.vieworigin ) < threshold * threshold;
+-    }
+-
+-    return false;
+-}
+-
+-static float RT_LerpAlpha( float a, float b, float lerp )
+-{
+-    float r = a + bound( 0.0f, lerp, 1.0f ) * ( b - a );
+-
+-	r = powf( r, 2.2f );
+-    return bound( 0.0f, r, 1.0f );
+-}
+-
+-static const char* RT_TryUploadChapterIntroTexture()
+-{
+-    static char tex[ 256 ]                      = "";
+-    static char tex_prev[ RT_ARRAYSIZE( tex ) ] = "";
+-
+-    const char* chaptername = CVAR_TO_STR( rt_cvars._rt_chapter );
+-    if( !chaptername )
+-    {
+-        if( Q_strlen( tex_prev ) > 0 )
+-        {
+-            RgResult r = rgMarkOriginalTextureAsDeleted( rg_instance, tex_prev );
+-            RG_CHECK( r );
+-
+-            tex_prev[ 0 ] = '\0';
+-        }
+-
+-        return NULL;
+-    }
+-
+-	Q_strncpy( tex, "resource/ch/", RT_ARRAYSIZE( tex ) );
+-    Q_strncat( tex, chaptername, RT_ARRAYSIZE( tex ) - RT_ARRAYSIZE( "resource/ch/" ) - 1 );
+-
+-	// same as previous
+-    if( Q_strncmp( tex, tex_prev, RT_ARRAYSIZE( tex ) ) == 0 )
+-    {
+-        return tex;
+-    }
+-
+-    {
+-        RgResult r = rgMarkOriginalTextureAsDeleted( rg_instance, tex_prev );
+-        RG_CHECK( r );
+-    }
+-    {
+-        const uint32_t pix = 0xFF000000;
+-
+-        RgOriginalTextureInfo info = {
+-            .pTextureName = tex,
+-            .pPixels      = &pix,
+-            .size         = { 1, 1 },
+-            .filter       = RG_SAMPLER_FILTER_LINEAR,
+-            .addressModeU = RG_SAMPLER_ADDRESS_MODE_CLAMP,
+-            .addressModeV = RG_SAMPLER_ADDRESS_MODE_CLAMP,
+-        };
+-        RgResult r = rgProvideOriginalTexture( rg_instance, &info );
+-        RG_CHECK( r );
+-    }
+-
+-    Q_strncpy( tex_prev, tex, RT_ARRAYSIZE( tex ) );
+-    return tex;
+-}
+-
+-static float rt_chaptertime_start     = -1;
+-static float rt_chaptertime_beginfade = -1;
+-static float rt_chaptertime_end       = -1;
+-void RT_ResetChapterLogo( void )
+-{
+-    rt_chaptertime_start     = -1;
+-    rt_chaptertime_beginfade = -1;
+-    rt_chaptertime_end       = -1;
+-}
+-static void RT_TryDrawCustomChapterIntro()
+-{
+-    const char* texname = RT_TryUploadChapterIntroTexture();
+-
+-    if( !texname )
+-    {
+-        return;
+-    }
+-
+-    const float duration_solid   = 3.0f;
+-    const float duration_fadeout = 2.0f;
+-    assert( duration_fadeout > 0 );
+-    const float background_opacity = 0.3f;
+-
+-    if( RT_CVAR_TO_BOOL( _rt_chaptershow ) )
+-    {
+-        rt_chaptertime_start     = gp_cl->time;
+-        rt_chaptertime_beginfade = rt_chaptertime_start + duration_solid;
+-        rt_chaptertime_end       = rt_chaptertime_start + duration_solid + duration_fadeout;
+-
+-		gEngfuncs.Cvar_Set( rt_cvars._rt_chaptershow->name, "0" );
+-    }
+-
+-    float curtime = gp_cl->time;
+-
+-    if( curtime < rt_chaptertime_start )
+-    {
+-        return;
+-    }
+-
+-	if( curtime > rt_chaptertime_end )
+-    {
+-        RT_ResetChapterLogo();
+-        return;
+-    }
+-
+-    float alpha = RT_LerpAlpha(
+-        1.0f, 0.0f, Q_max( 0, curtime - rt_chaptertime_beginfade ) / duration_fadeout );
+-
+-    if( alpha < 1.0f / 255.0f )
+-    {
+-        return;
+-    }
+-
+-    static const uint32_t indices[] = { 0, 1, 2, 2, 3, 0 };
+-
+-    static const RgPrimitiveVertex verts_fullscreen[] = {
+-        { .position = { -1, +1, 0 }, .texCoord = { 0, 1 }, .color = 0xFFFFFFFF },
+-        { .position = { -1, -1, 0 }, .texCoord = { 0, 0 }, .color = 0xFFFFFFFF },
+-        { .position = { +1, -1, 0 }, .texCoord = { 1, 0 }, .color = 0xFFFFFFFF },
+-        { .position = { +1, +1, 0 }, .texCoord = { 1, 1 }, .color = 0xFFFFFFFF },
+-    };
+-
+-    RgPrimitiveVertex verts_16by9[] = {
+-        { .position = { 0 }, .texCoord = { 0, 1 }, .color = 0xFFFFFFFF },
+-        { .position = { 0 }, .texCoord = { 0, 0 }, .color = 0xFFFFFFFF },
+-        { .position = { 0 }, .texCoord = { 1, 0 }, .color = 0xFFFFFFFF },
+-        { .position = { 0 }, .texCoord = { 1, 1 }, .color = 0xFFFFFFFF },
+-    };
+-
+-    {
+-        float xwin = ( float )gpGlobals->width / ( float )gpGlobals->height;
+-        float ximg = 16.0f / 9.0f;
+-		
+-		float tx, ty;
+-
+-        if( ximg < xwin )
+-        {
+-            tx = ximg / xwin;
+-            ty = 1.0f;
+-        }
+-        else
+-        {
+-            tx = 1.0f;
+-            ty = xwin / ximg;
+-        }
+-
+-		VectorSet( verts_16by9[ 0 ].position, -tx, +ty, 0 );
+-        VectorSet( verts_16by9[ 1 ].position, -tx, -ty, 0 );
+-		VectorSet( verts_16by9[ 2 ].position, +tx, -ty, 0 );
+-		VectorSet( verts_16by9[ 3 ].position, +tx, +ty, 0 );
+-    }
+-
+-    static const float identity_mat4[ 16 ] = {
+-        1.0f, 0.0f, 0.0f, 0.0f,
+-        0.0f, 1.0f, 0.0f, 0.0f,
+-        0.0f, 0.0f, 1.0f, 0.0f,
+-        0.0f, 0.0f, 0.0f, 1.0f,
+-    };
+-
+-    // background
+-    {
+-        RgMeshPrimitiveInfo prim = {
+-            .pPrimitiveNameInMesh = NULL,
+-            .primitiveIndexInMesh = 0,
+-            .flags                = RG_MESH_PRIMITIVE_TRANSLUCENT,
+-            .pVertices            = verts_fullscreen,
+-            .vertexCount          = RT_ARRAYSIZE( verts_fullscreen ),
+-            .pIndices             = indices,
+-            .indexCount           = RT_ARRAYSIZE( indices ),
+-            .pTextureName         = NULL,
+-            .textureFrame         = 0,
+-            .color       = rgUtilPackColorFloat4D( 0.0f, 0.0f, 0.0f, alpha * background_opacity ),
+-            .emissive    = 0,
+-            .pEditorInfo = NULL,
+-        };
+-        RgResult r = rgUploadNonWorldPrimitive( rg_instance, &prim, identity_mat4, NULL );
+-        RG_CHECK( r );
+-    }
+-    // text
+-    {
+-        RgMeshPrimitiveInfo prim = {
+-            .pPrimitiveNameInMesh = NULL,
+-            .primitiveIndexInMesh = 0,
+-            .flags                = RG_MESH_PRIMITIVE_TRANSLUCENT,
+-            .pVertices            = verts_16by9,
+-            .vertexCount          = RT_ARRAYSIZE( verts_16by9 ),
+-            .pIndices             = indices,
+-            .indexCount           = RT_ARRAYSIZE( indices ),
+-            .pTextureName         = texname,
+-            .textureFrame         = 0,
+-            .color                = rgUtilPackColorFloat4D( 1.0f, 1.0f, 1.0f, alpha ),
+-            .emissive             = 0,
+-            .pEditorInfo          = NULL,
+-        };
+-
+-        RgResult r = rgUploadNonWorldPrimitive( rg_instance, &prim, identity_mat4, NULL );
+-        RG_CHECK( r );
+-    }
+-}
+-#endif
+-
+ /*
+ ===============
+ R_BeginFrame
+@@ -1304,38 +1089,6 @@
+ 		pglDrawBuffer( GL_BACK );
+ 
+ #if XASH_RAYTRACING
+-
+-    if( RT_CVAR_TO_BOOL( rt_forcecvars ) )
+-    {
+-		// CVAR_TO_BOOL but without NULL check
+-    #define TO_BOOL( x ) ( ( ( x )->value != 0.0f ) ? true : false )
+-
+-        if( !TO_BOOL( r_fullbright ) )
+-        {
+-            gEngfuncs.Cvar_Set( r_fullbright->name, "1" );
+-        }
+-
+-        // dynamic lightmaps not supported
+-        if( CVAR_TO_BOOL( r_dynamic ) )
+-        {
+-            gEngfuncs.Cvar_Set( r_dynamic->name, "0" );
+-        }
+-        if( r_nocull.value <= 0.5f )
+-        {
+-            gEngfuncs.Cvar_Set( r_nocull.name, "1" );
+-        }
+-        if( r_novis.value <= 0.5f )
+-        {
+-            gEngfuncs.Cvar_Set( r_novis.name, "1" );
+-        }
+-
+-    #undef TO_BOOL
+-    }
+-
+-    if( gl_vsync && ( ( gl_vsync->value != 0.0f ) != ( RT_CVAR_TO_BOOL( rt_vsync ) ) ) )
+-    {
+-        gEngfuncs.Cvar_Set( gl_vsync->name, RT_CVAR_TO_BOOL( rt_vsync ) ? "1" : "0" );
+-    }
+ 
+ 	{
+ 		char mapname_storage[ 64 ] = "";
+@@ -1374,8 +1127,7 @@
+ 			.pMapFilePath           = ( mapname && rt_state.curMapBspPath[ 0 ] ) ? rt_state.curMapBspPath : NULL,
+ 		};
+ 
+-		RgResult r = rgStartFrame( rg_instance, &info );
+-		RG_CHECK( r );
++		RT_CheckFrame( rgStartFrame( rg_instance, &info ));
+ 	}
+ #endif
+ 
+@@ -1441,14 +1193,16 @@
+ 	tr.realframecount++; // right called after viewmodel events
+ 	R_RenderScene();
+ 
++	return;
++}
++
+ #if XASH_RAYTRACING
+-    RT_TryDrawCustomChapterIntro();
+-#endif
+-
+-	return;
+-}
+-
+-#if XASH_RAYTRACING
++static void Matrix4x4_Transpose( matrix4x4 out, const matrix4x4 in )
++{
++	for( int i = 0; i < 16; i++ )
++		out[i & 3][i >> 2] = in[i >> 2][i & 3];
++}
++
+ // clang-format off
+ typedef enum RT_VINTAGE
+ {
+@@ -1465,21 +1219,7 @@
+ 
+ qboolean RT_IsNightVisionActive( void )
+ {
+-    int cvarVal = RT_CVAR_TO_INT32( rt_ef_nv );
+-    if( cvarVal >= 0 )
+-    {
+-        return cvarVal > 0;
+-    }
+-
+-    if( gp_cl )
+-    {
+-        cl_entity_t *player = CL_GetEntityByIndex( gp_cl->playernum + 1 );
+-        if( player && FBitSet( player->curstate.effects, EF_BRIGHTLIGHT ) )
+-        {
+-            return true;
+-        }
+-    }
+-    return false;
++    return RT_CVAR_TO_BOOL( rt_ef_nv );
+ }
+ 
+ static void ResolutionToRtgl( RgDrawFrameRenderResolutionParams* dst,
+@@ -1589,47 +1329,25 @@
+     gEngfuncs.Cvar_Set( rt_cvars._rt_dlss_framegen_available->name, dlss_fg_ok ? "1" : "0" );
+     gEngfuncs.Cvar_SetValue( rt_cvars._rt_dlss_framegen_max->name, ( float )dlss_fg_max );
+ 
+-    int method = RT_CVAR_TO_INT32( rt_upscale_method );
+     int quality = RT_CVAR_TO_INT32( rt_upscale_quality );
+     int vintage = RT_CVAR_TO_INT32( rt_ef_vintage );
+-
+-    static qboolean initial_boot_done = false;
+-    if( !initial_boot_done )
++    int effective_method = RT_CVAR_TO_INT32( rt_upscale_method );
++    static int prev_missing = 0;
++
++    // Automatic, or a choice this graphics card does not have. The saved choice is left as it is.
++    if( effective_method < 0 )
+     {
+-        initial_boot_done = true;
+-        if( method == 0 && quality > 0 )
++        effective_method = dlss_ok ? 2 : ( fsr3_ok ? 1 : 0 );
++    }
++    else if( ( effective_method == 1 && !fsr3_ok ) || ( effective_method == 2 && !dlss_ok ) )
++    {
++        if( prev_missing != effective_method )
+         {
+-            method = dlss_ok ? 2 : 1;
+-            gEngfuncs.Cvar_SetValue( rt_cvars.rt_upscale_method->name, ( float )method );
++            gEngfuncs.Con_Printf( S_WARN "%s is not available here, using %s\n", effective_method == 2 ? "DLSS" : "FSR",
++                                  effective_method == 2 && fsr3_ok ? "FSR" : ( effective_method == 1 && dlss_ok ? "DLSS" : "no upscaling" ) );
++            prev_missing = effective_method;
+         }
+-    }
+-
+-    static int prev_rejected_method = -1;
+-    int effective_method = method;
+-    if( effective_method == 1 && !fsr3_ok )
+-    {
+-        effective_method = 0;
+-        if( prev_rejected_method != 1 )
+-        {
+-            gEngfuncs.Con_Printf( S_WARN "FSR upscaling is not available, disabling upscaling\n" );
+-            prev_rejected_method = 1;
+-        }
+-    }
+-    else if( effective_method == 2 && !dlss_ok )
+-    {
+-        method = fsr3_ok ? 1 : 0;
+-        effective_method = method;
+-        if( prev_rejected_method != 2 )
+-        {
+-            gEngfuncs.Con_Printf( S_WARN "DLSS upscaling is not available on this system, reverting rt_upscale_method to %d (%s)\n",
+-                                  method, method == 1 ? "FSR" : "off" );
+-            prev_rejected_method = 2;
+-        }
+-        gEngfuncs.Cvar_SetValue( rt_cvars.rt_upscale_method->name, ( float )method );
+-    }
+-    else
+-    {
+-        prev_rejected_method = -1;
++        effective_method = effective_method == 2 ? ( fsr3_ok ? 1 : 0 ) : ( dlss_ok ? 2 : 0 );
+     }
+ 
+     if( quality <= 0 )
+@@ -1743,7 +1461,6 @@
+ #if XASH_WIN32
+ 	R_NudgePresent();
+ #endif
+-	gEngfuncs.GL_SwapBuffers();
+ 
+ #if XASH_RAYTRACING
+ 	{
+@@ -1772,7 +1489,7 @@
+ 			? rgUtilGetDlssgMaxGeneratedFrames( rg_instance )
+ 			: ( rgUtilIsFrameGenerationAvailable( rg_instance ) ? 1u : 0u );
+ 
+-		if( fg_req > 0 && max_fg_frames > 0 )
++		if( fg_req > 0 && max_fg_frames > 0 && RT_CVAR_TO_BOOL( _rt_framegen_ready ))
+ 		{
+ 			if( fg_req > max_fg_frames )
+ 			{
+@@ -1903,7 +1620,7 @@
+ 			.pNext                       = &refl_refr_params,
+ 			.skyType                     = ( ENGINE_GET_PARM( PARM_CONNSTATE ) == ca_active && RI.isSkyVisible ) ? RG_SKY_TYPE_RASTERIZED_GEOMETRY : RG_SKY_TYPE_COLOR,
+ 			.skyColorDefault             = { 0, 0, 0 },
+-			.skyColorMultiplier          = RT_CVAR_TO_FLOAT( rt_sky ),
++			.skyColorMultiplier          = RT_CVAR_TO_FLOAT( rt_sky ) * RT_SkyLightScale(),
+ 			.skyColorSaturation          = RT_CVAR_TO_FLOAT( rt_sky_saturation ),
+ 			.skyViewerPosition           = RT_VEC3( RI.rvp.vieworigin ),
+ 			.pSkyCubemapTextureName      = NULL,
+@@ -1982,17 +1699,11 @@
+ 			.xMultiplier           = 0.5f,
+ 		};
+ 
+-		RgPostEffectTeleport teleport_effect = {
+-			.isActive              = true,
+-			.transitionDurationIn  = 1.5f,
+-			.transitionDurationOut = 0.1f,
+-		};
+-
+ 		RgDrawFramePostEffectsParams posteffect_params = {
+ 			.sType                = RG_STRUCTURE_TYPE_POSTEFFECTS,
+ 			.pNext                = &lightmap_params,
+ 			.pChromaticAberration = &chromatic_aberration_effect,
+-			.pTeleport            = RT_IsPortalPosteffectActive() ? &teleport_effect : NULL,
++			.pTeleport            = NULL,
+ 			.pWaves               = ENGINE_GET_PARM( PARM_CONNSTATE ) == ca_active ? &waves_effect : NULL,
+ 			.pCRT                 = &crt_effect,
+ 			.pNightVision         = &nv_effect,
+@@ -2007,7 +1718,7 @@
+ 								RG_DRAW_FRAME_RAY_CULL_WORLD_1_BIT | RG_DRAW_FRAME_RAY_CULL_SKY_BIT,
+ 			.presentPrevFrame = skipframe,
+ 			.currentTime      = gEngfuncs.pfnTime(),
+-			.vsync            = RT_CVAR_TO_BOOL( rt_vsync ),
++			.vsync            = gl_vsync->value != 0.0f,
+ 			.pParams          = &posteffect_params,
+ 		};
+ 
+@@ -2015,8 +1726,7 @@
+ 		matrix4x4* v = ( matrix4x4* )&info.view;
+ 		Matrix4x4_Transpose( *v, RI.worldviewMatrix );
+ 
+-		RgResult r = rgDrawFrame( rg_instance, &info );
+-		RG_CHECK( r );
++		RT_CheckFrame( rgDrawFrame( rg_instance, &info ));
+ 
+ 		RI.viewleaf = NULL;
+ 		RI.isSkyVisible = false;
+--- a/ref/rt/gl_rsurf.c
++++ b/ref/rt/gl_rsurf.c
+@@ -2003,13 +2003,6 @@
+ 	if( R_CullBox( mins, maxs ))
+ 		return;
+ 
+-#if XASH_RAYTRACING
+-	if( RT_IsBrushIgnored() )
+-	{
+-		return;
+-	}
+-#endif
+-
+ 	memset( gl_lms.lightmap_surfaces, 0, sizeof( gl_lms.lightmap_surfaces ));
+ 	int old_rendermode = e->curstate.rendermode;
+ 	gl_lms.dynamic_surfaces = NULL;
+@@ -2081,10 +2074,6 @@
+ 		GL_PopPolygonOffset();
+ 
+ 	R_DrawTriangleOutlines();
+-
+-#if XASH_RAYTRACING
+-    RT_TryFindTramLights();
+-#endif
+ 
+ 	// restore fog here
+ 	if( e->curstate.rendermode == kRenderTransAdd )
+@@ -3616,7 +3605,7 @@
+ 	if( node->visframe != tr.visframecount )
+ 		return;
+ 
+-	if( clipflags && !r_nocull.value )
++	if( clipflags && RT_IsCullingActive( ) && !r_nocull.value )
+ 	{
+ 		for( int i = 0; i < 6; i++ )
+ 		{
+@@ -3767,7 +3756,7 @@
+ 		if( node->visframe != tr.visframecount )
+ 			return;
+ 
+-		if( clipflags && !r_nocull.value )
++		if( clipflags && RT_IsCullingActive( ) && !r_nocull.value )
+ 		{
+ 			for( int i = 0; i < 6; i++ )
+ 			{
+@@ -3938,8 +3927,7 @@
+ 		novis = true;
+ 
+ #if XASH_RAYTRACING
+-	if( !RT_IsCullingActive() )
+-		novis = true;
++	novis = !RT_IsCullingActive();
+ 
+ 	float pvs_radius = ( RT_CVAR_TO_BOOL( rt_cull ) ) ? RT_CVAR_TO_FLOAT( rt_pvs_radius ) : r_pvs_radius->value;
+ #else
+@@ -4027,7 +4015,7 @@
+ 	gl_lms.current_lightmap_texture = 0;
+ 
+ 	// setup all the lightstyles
+-	CL_RunLightStyles((lightstyle_t *)ENGINE_GET_PARM( PARM_GET_LIGHTSTYLES_PTR ));
++	RT_RunLightStyles((lightstyle_t *)ENGINE_GET_PARM( PARM_GET_LIGHTSTYLES_PTR ));
+ 
+ 	LM_InitBlock();
+ 
+@@ -4090,7 +4078,7 @@
+ 	R_InitDlightTexture();
+ 
+ 	// setup all the lightstyles
+-	CL_RunLightStyles((lightstyle_t *)ENGINE_GET_PARM( PARM_GET_LIGHTSTYLES_PTR ));
++	RT_RunLightStyles((lightstyle_t *)ENGINE_GET_PARM( PARM_GET_LIGHTSTYLES_PTR ));
+ 
+ 	LM_InitBlock();
+ 
+--- a/ref/rt/gl_studio.c
++++ b/ref/rt/gl_studio.c
+@@ -2416,99 +2416,6 @@
+ 	memset( g_studio.player_models, 0, sizeof( g_studio.player_models ));
+ }
+ 
+-#if XASH_RAYTRACING
+-static model_t *RT_TryLoadModel( const char *path )
+-{
+-    if( !path || !path[0] )
+-        return NULL;
+-
+-    gEngfuncs.fsapi->AllowDirectPaths( true );
+-    model_t *mdl = gEngfuncs.Mod_ForName( path, false, false );
+-    gEngfuncs.fsapi->AllowDirectPaths( false );
+-
+-    if( mdl && mdl->type == mod_studio )
+-        return mdl;
+-
+-    return NULL;
+-}
+-
+-static model_t* RT_GetCurrentLocalPlayerModel( void )
+-{
+-    qboolean labcoat = RT_CVAR_TO_BOOL( _rt_labcoat );
+-
+-    if( RT_CVAR_TO_UINT32( rt_labcoat_force ) == 1 )
+-    {
+-        labcoat = true;
+-    }
+-    else if( RT_CVAR_TO_UINT32( rt_labcoat_force ) == 2 )
+-    {
+-        labcoat = false;
+-    }
+-
+-    const char *gamedir = gEngfuncs.pfnGetCvarString( "gamedir" );
+-    qboolean isBshift = ( gamedir && Q_stristr( gamedir, "bshift" ) != NULL );
+-
+-    if( labcoat )
+-    {
+-        if( rt_cvars.rt_labcoat_model && rt_cvars.rt_labcoat_model->string && rt_cvars.rt_labcoat_model->string[0] )
+-        {
+-            if( Q_stricmp( rt_cvars.rt_labcoat_model->string, "rt/valve/models_rt/gordon_scientist.mdl" ) != 0 )
+-            {
+-                model_t *mdl = RT_TryLoadModel( rt_cvars.rt_labcoat_model->string );
+-                if( mdl )
+-                    return mdl;
+-            }
+-        }
+-
+-        if( isBshift )
+-        {
+-            static const char *const bshift_unsuited[] = {
+-                "rt/bshift/models_rt/barney_unarmored.mdl",
+-                "rt/bshift/models_rt/barney_noarmor.mdl",
+-                "rt/bshift/models_rt/barney_guard.mdl",
+-                "rt/bshift/models_rt/gordon_scientist.mdl",
+-                "models/player/barney/barney.mdl",
+-            };
+-            for( size_t i = 0; i < sizeof( bshift_unsuited ) / sizeof( bshift_unsuited[0] ); i++ )
+-            {
+-                model_t *mdl = RT_TryLoadModel( bshift_unsuited[i] );
+-                if( mdl )
+-                    return mdl;
+-            }
+-        }
+-
+-        if( rt_cvars.rt_labcoat_model && rt_cvars.rt_labcoat_model->string )
+-        {
+-            model_t *mdl = RT_TryLoadModel( rt_cvars.rt_labcoat_model->string );
+-            if( mdl )
+-                return mdl;
+-        }
+-
+-        return RT_TryLoadModel( "rt/valve/models_rt/gordon_scientist.mdl" );
+-    }
+-    else
+-    {
+-        if( isBshift )
+-        {
+-            static const char *const bshift_suited[] = {
+-                "rt/bshift/models_rt/barney.mdl",
+-                "rt/bshift/models_rt/barney_armor.mdl",
+-                "models/player/barney/barney.mdl",
+-                "models/barney.mdl",
+-            };
+-            for( size_t i = 0; i < sizeof( bshift_suited ) / sizeof( bshift_suited[0] ); i++ )
+-            {
+-                model_t *mdl = RT_TryLoadModel( bshift_suited[i] );
+-                if( mdl )
+-                    return mdl;
+-            }
+-        }
+-    }
+-
+-    return NULL;
+-}
+-#endif
+-
+ /*
+ ===============
+ R_StudioSetupPlayerModel
+@@ -2523,21 +2430,6 @@
+ 		return NULL;
+ 
+ 	player_model_t *state = &g_studio.player_models[index];
+-
+-#if XASH_RAYTRACING
+-    if( ENGINE_GET_PARM( PARM_SINGLEPLAYER_GAME ) )
+-    {
+-        model_t* ovrd_model = RT_GetCurrentLocalPlayerModel();
+-
+-        if( ovrd_model != NULL )
+-        {
+-            state->model     = ovrd_model;
+-            state->name[ 0 ] = 0;
+-
+-            return state->model;
+-        }
+-    }
+-#endif
+ 
+ 	// g-cont: force for "dev-mode", non-local games and menu preview
+ 	if(( gpGlobals->developer || !ENGINE_GET_PARM( PARM_SINGLEPLAYER_GAME ) || !FBitSet( RI.rvp.flags, RF_DRAW_WORLD ) ) && info->model[0] )
+@@ -2690,7 +2582,7 @@
+ 			// if started inside
+ 			if( trace.startsolid )
+ 			{
+-				if( RI.currententity == gEngfuncs.GetViewModel() )
++				if( RI.currententity == tr.viewent )
+ 				{
+ 					VectorCopy( RI.rvp.vieworigin, offsetted_pos );
+ 				}
+@@ -3071,6 +2963,15 @@
+ 
+ 	if( RI.currententity->curstate.renderfx == kRenderFxGlowShell )
+ 	{
++#if XASH_RAYTRACING
++		// the shell would hide the model: it gives off light instead, see TryBeginBatch
++		RI.currententity->curstate.renderfx = kRenderFxNone;
++		rt_state.curStudioGlowShell = true;
++		R_StudioRenderFinal( );
++		rt_state.curStudioGlowShell = false;
++		RI.currententity->curstate.renderfx = kRenderFxGlowShell;
++		return;
++#endif
+ 		RI.currententity->curstate.renderfx = kRenderFxNone;
+ 
+ 		R_StudioRenderFinal( );
+--- /dev/null
++++ b/ref/rt/wscript
+@@ -0,0 +1,45 @@
++#! /usr/bin/env python
++# encoding: utf-8
++# gc: ref_rt, the path tracing renderer of Xash-RT Improved. Its C files come from that project (see scripts/patches.py)
++# and draw with RayTracedGL1, which scripts/build_rtgl1.ps1 builds.
++
++import os
++
++top = '.'
++
++def options(opt):
++	grp = opt.add_option_group('ref_rt options')
++
++	grp.add_option('--rtgl1-include', action='store', dest='RTGL1_INCLUDE', default=None,
++		help = 'path to the Include folder of RayTracedGL1')
++	grp.add_option('--rtgl1-lib', action='store', dest='RTGL1_LIB', default=None,
++		help = 'path to the folder with RayTracedGL1.lib')
++
++def configure(conf):
++	if conf.options.DEDICATED or not conf.env.RT:
++		return
++
++	if conf.env.DEST_OS != 'win32' or conf.env.DEST_CPU != 'x86_64' or conf.env.COMPILER_CC != 'msvc':
++		conf.fatal('ref_rt is only supported on 64-bit Windows with MSVC')
++
++	conf.start_msg('Checking for RayTracedGL1')
++	for path, name in ((conf.options.RTGL1_INCLUDE, 'RTGL1/RTGL1.h'), (conf.options.RTGL1_LIB, 'RayTracedGL1.lib')):
++		if not path or not os.path.isfile(os.path.join(path, name)):
++			conf.fatal('%s not found: set --rtgl1-include and --rtgl1-lib' % name)
++	conf.env.INCLUDES_RTGL1 = [os.path.abspath(conf.options.RTGL1_INCLUDE)]
++	conf.env.LIBPATH_RTGL1 = [os.path.abspath(conf.options.RTGL1_LIB)]
++	conf.env.LIB_RTGL1 = ['RayTracedGL1', 'delayimp']
++	conf.env.LINKFLAGS_RTGL1 = ['/DELAYLOAD:RayTracedGL1.dll']
++	conf.end_msg('yes')
++
++def build(bld):
++	if not bld.env.RT:
++		return
++
++	bld.shlib(source = bld.path.ant_glob(['*.c']),
++		target   = 'ref_rt',
++		features = 'c',
++		includes = ['.'],
++		use      = ['ref_common', 'engine_includes', 'public', 'M', 'RTGL1', 'USER32'],
++		defines  = ['REF_DLL=1', 'NOMINMAX=1', 'XASH_RAYTRACING=1', 'XASH_GL_STATIC=1'],
++		install_path = bld.env.LIBDIR)

@@ -2,7 +2,7 @@
 # Temperature limits in degrees Celsius
 gpu_limit = 85
 hotspot_limit = 100
-cpu_limit = 80
+cpu_limit = 85
 
 # yes or no
 use_gpu = yes

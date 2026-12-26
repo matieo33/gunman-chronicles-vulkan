@@ -3,6 +3,37 @@
 Work before 2026-12-21 (Git history starts that day) is summarised at the end. The full
 reasoning for each of those fixes is in `docs/archive/PLAN.md` in Git history (commit `291ed8c`).
 
+## Unreleased: path tracing renderer
+
+- New third renderer, "Path tracing", from Xash-RT Improved: all light is traced, with FSR 4 upscaling, FSR frame generation, two noise filters, light in
+  the air and more. Choose it under Video modes. OpenGL and Vulkan are unchanged. [Details](../rendering/rt/OVERVIEW.md).
+- Video has three pages for it: Path tracing (with quality presets), Lighting and Picture. They are saved in `rt.cfg`, apart from the other renderers.
+- A renderer that cannot start now says why, and the game goes on with the one used before.
+- Water, lava, lamps and glass of Gunman's maps have materials for it (`src/compat/rt`). The glowing textures were found again from the lightmaps of the maps.
+- Its lamps and sun have the colours of the map, holograms are see-through, and muzzle flashes and beams are as bright as under OpenGL.
+- Fixed: Vulkan stopped with `assert slot->refcount == 0` on quit after a film in the menu. The renderer had no texture for films and used the slot for "no texture".
+- The build needs about 1.5 GB more in `external/` and `build/`; the library is built once. [How](../development/BUILDING.md#path-tracing-library).
+
+## Unreleased: better subtitles
+
+- The subtitles of the Source version of this project replace the old ones: 686 sounds have a text instead of 510, many mishearings are
+  corrected, and more long lines appear phrase by phrase. They are now in the repository (`src/compat/subtitles.txt`) and staging copies them.
+- A line can name a speaker other than the usual one of its folder, and the speaker can change within a recording.
+- A line that starts twice at once is shown once, also if its first phrase is short.
+
+## Unreleased: enhanced look for Vulkan
+
+- New `r_enhance` (default 1) for Vulkan without ray tracing: relief and highlights on surfaces, smoother baked light, moving and reflecting water,
+  reflections on metal, better ambient occlusion and bloom, and bright places that keep their detail. `r_enhance 0` is the old picture.
+  [Details](../rendering/vk/ENHANCED_PATH.md).
+- `tools/visual_test`: repeatable screenshots for comparing renderer changes. [How](../development/VISUAL_TESTING.md).
+
+## Unreleased: cooler and faster texture converter
+
+- The converter cuts the AI models into short pieces and predicts the hotspot temperature before each one. The peaks are lower and it is a little
+  faster, with the same pictures. The CPU limit is now 85 C, and a warm CPU slows the graphics card instead of stopping it.
+  [Details](../research/TEXTURE_REMASTER.md#converter).
+
 ## 2026-12-24: release v0.2.0-remake
 
 - First release of the Remake with ready-made builds. It holds everything below.

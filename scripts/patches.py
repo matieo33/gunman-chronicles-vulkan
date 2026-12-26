@@ -15,14 +15,17 @@ refresh  Write hand edits in the checkout back into the patch that owns the file
 Renderer code is kept apart: patches/renderer/gl/ holds changes to ref/gl/, patches/renderer/vk/ holds changes to
 ref/vk/, and patches/engine/ and patches/ui/ hold everything else. A patch that breaks this is rejected.
 
-The pristine text comes from Git (HEAD of the engine or of the submodule owning the file). A file may belong to
-one patch only. Hunk context must match exactly but may have moved. Line endings on disk are preserved.
+The pristine text comes from Git (HEAD of the engine or of the submodule owning the file). ref/rt/ is derived: the engine
+does not have it, so its C files are taken from ref/gl/ of the pinned Xash-RT Improved checkout beside the engine, and
+patches/renderer/rt/ holds changes to them. A file may belong to one patch only. Hunk context must match exactly but may have moved. Line endings on disk are preserved.
 """
 import argparse, difflib, hashlib, json, os, re, subprocess, sys
 
 PATCH_ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'patches')
 STATE = '.gunman_patches.json'
 LEGACY_STATE = '.gc_remake_patches'
+# folder in the engine -> (checkout beside the engine, folder in it, file types)
+IMPORTS = {'ref/rt/': ('xash-rt', 'ref/gl/', ('.c', '.h'))}
 
 class PatchError(Exception):
     pass
@@ -47,6 +50,14 @@ class Engine:
             raise PatchError('not a Git checkout: %s (run scripts/fetch_deps.ps1)' % root)
         mods = git(root, 'config', '-f', '.gitmodules', '--get-regexp', r'\.path$').stdout.decode()
         self.submodules = [l.split(' ', 1)[1] for l in mods.splitlines()]
+        self.imported = {}      # {file in the engine: (checkout, file in it)}
+        for home, (repo, src, types) in IMPORTS.items():
+            repo = os.path.join(os.path.dirname(os.path.abspath(root)), repo)
+            names = git(repo, 'ls-tree', '--name-only', 'HEAD', src).stdout.decode().split() if os.path.exists(os.path.join(repo, '.git')) else []
+            if not names:
+                raise PatchError('no %s in %s (run scripts/fetch_deps.ps1)' % (src, repo))
+            for n in names:
+                if n.endswith(types): self.imported[home + n[len(src):]] = (repo, n)
 
     def path(self, rel):
         return os.path.join(self.root, *rel.split('/'))
@@ -59,8 +70,12 @@ class Engine:
         return '', rel
 
     def pristine(self, rel):
-        sub, inner = self.owner(rel)
-        r = git(self.path(sub) if sub else self.root, 'show', 'HEAD:' + inner)
+        if rel in self.imported:
+            repo, inner = self.imported[rel]
+        else:
+            sub, inner = self.owner(rel)
+            repo = self.path(sub) if sub else self.root
+        r = git(repo, 'show', 'HEAD:' + inner)
         return r.stdout.decode('latin-1').replace('\r\n', '\n') if r.returncode == 0 else None
 
     def write(self, rel, text):
@@ -165,9 +180,15 @@ def load(engine):
         out.append((pf, want))
     return out
 
+def unpatched_imports(engine, patches):
+    """Imported files that no patch changes: {rel: text}"""
+    owned = {rel for _, w in patches for rel in w}
+    return {rel: engine.pristine(rel) for rel in engine.imported if rel not in owned}
+
 def cmd_apply(engine, force):
     patches, state = load(engine), engine.load_state()
     want = {rel: text for _, w in patches for rel, text in w.items()}
+    want.update(unpatched_imports(engine, patches))
     writes, edited = {}, []
     for rel in sorted(set(want) | set(state)):
         cur, base = read(engine.path(rel)), engine.pristine(rel)
@@ -187,7 +208,9 @@ def cmd_apply(engine, force):
     print('patches: %d patches, %d files, %d written' % (len(patches), len(want), len(writes)))
 
 def cmd_check(engine):
-    bad = [rel for _, w in load(engine) for rel, text in w.items() if read(engine.path(rel)) != text]
+    patches = load(engine)
+    bad = [rel for w in [w for _, w in patches] + [unpatched_imports(engine, patches)] for rel, text in w.items()
+           if read(engine.path(rel)) != text]
     extra = uncovered(engine)
     for rel in bad: print('differs from its patch: ' + rel)
     for rel in extra: print('edited but in no patch: ' + rel)
@@ -198,7 +221,9 @@ def cmd_check(engine):
 def uncovered(engine):
     owned = {rel for pf in patch_files() for rel in parse(read(pf))}
     subs = {engine.owner(rel)[0] for rel in owned} - {''}
-    return [f for f in engine.edited(subs) if f not in owned]
+    # imported files are untracked in the engine: they count as edited when they differ from where they came from
+    return [f for f in engine.edited(subs) if f not in owned
+            and not (f in engine.imported and read(engine.path(f)) == engine.pristine(f))]
 
 def make_diff(engine, rel, text):
     base = engine.pristine(rel)
@@ -224,7 +249,10 @@ def cmd_refresh(engine, new):
         save_patch(os.path.abspath(new), engine, extra)
     elif extra:
         print('edited but in no patch (use --new to collect them):\n    ' + '\n    '.join(extra))
-    engine.save_state({rel: digest(text) for _, w in load(engine) for rel, text in w.items()})
+    patches = load(engine)
+    state = unpatched_imports(engine, patches)
+    for _, w in patches: state.update(w)
+    engine.save_state({rel: digest(text) for rel, text in state.items()})
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

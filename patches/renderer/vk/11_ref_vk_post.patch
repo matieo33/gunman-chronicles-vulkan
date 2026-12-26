@@ -136,7 +136,43 @@
  		// draw the single non-lerped frame
 --- a/ref/vk/vulkan/VPipeline.c
 +++ b/ref/vk/vulkan/VPipeline.c
-@@ -159,7 +159,7 @@
+@@ -71,7 +71,7 @@
+ 
+ VkPipeline VK_PipelineGraphicsCreate(const vk_pipeline_graphics_create_info_t *ci)
+ {
+-	VkPipeline pipeline;
++	VkPipeline pipeline = VK_NULL_HANDLE;
+ 	VkVertexInputBindingDescription vibd = {
+ 		.binding = 0,
+ 		.inputRate = VK_VERTEX_INPUT_RATE_VERTEX,
+@@ -110,7 +110,7 @@
+ 		.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
+ 	};
+ 
+-	VkPipelineColorBlendAttachmentState blend_attachment = {
++	VkPipelineColorBlendAttachmentState blend_attachment[2] = {{
+ 		.blendEnable = ci->blendEnable,
+ 		.srcColorBlendFactor = ci->srcColorBlendFactor,
+ 		.dstColorBlendFactor = ci->dstColorBlendFactor,
+@@ -119,12 +119,14 @@
+ 		.dstAlphaBlendFactor = ci->dstAlphaBlendFactor,
+ 		.alphaBlendOp = ci->alphaBlendOp,
+ 		.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
+-	};
++	}};
++	if (ci->write_surface_target)
++		blend_attachment[1].colorWriteMask = blend_attachment[0].colorWriteMask;
+ 
+ 	VkPipelineColorBlendStateCreateInfo color_blend = {
+ 		.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+-		.attachmentCount = 1,
+-		.pAttachments = &blend_attachment,
++		.attachmentCount = ci->has_surface_target ? 2 : 1,
++		.pAttachments = blend_attachment,
+ 	};
+ 
+ 	VkPipelineDepthStencilStateCreateInfo depth = {
+@@ -159,7 +161,7 @@
  		.pColorBlendState = &color_blend,
  		.pDepthStencilState = &depth,
  		.layout = ci->layout,
@@ -147,12 +183,15 @@
  	};
 --- a/ref/vk/vulkan/VPipeline.h
 +++ b/ref/vk/vulkan/VPipeline.h
-@@ -36,6 +36,8 @@
+@@ -36,6 +36,11 @@
    VkBlendOp                alphaBlendOp;
  
    VkCullModeFlags cullMode;
 +
 +	VkRenderPass render_pass; // optional, default: the window raster pass
++
++	// Second colour attachment, never blended (vk_post.c: what the surface is like)
++	VkBool32 has_surface_target, write_surface_target;
  } vk_pipeline_graphics_create_info_t;
  
  VkPipeline VK_PipelineGraphicsCreate(const vk_pipeline_graphics_create_info_t *ci);
@@ -580,7 +619,7 @@
 +}
 --- /dev/null
 +++ b/ref/vk/vk_post.c
-@@ -0,0 +1,804 @@
+@@ -0,0 +1,985 @@
 +// Port of the OpenGL renderer's post-processing and world lighting (ref/gl/gl_fbo.c).
 +// Cvar names, defaults, presets, pass order and constants match it; the shaders are generated from its GLSL.
 +
@@ -590,6 +629,7 @@
 +#include "vk_cvar.h"
 +#include "vk_framectl.h"
 +#include "vk_math.h"
++#include "vk_render.h"
 +#include "camera.h"
 +#include "vulkan/VBuffer.h"
 +#include "vulkan/VImage.h"
@@ -612,23 +652,30 @@
 +	float sunv[4], suncol[4], upv[4], mr[4], mu[4], mf[4];
 +	float w0[4], w1[4], w2[4];
 +	float lpos[POST_LIGHTS][4], lcol[POST_LIGHTS][4], ldir[POST_LIGHTS][4];
++	float hd[4], hd2[4]; // post_hd_common.glsl
 +} post_ubo_t;
 +
 +typedef struct {
 +	float dir[2];
 +	float height;
++	float mode;
 +} post_push_t;
 +
-+enum { IMG_SCENE, IMG_DEPTH, IMG_BLOOM0, IMG_BLOOM1, IMG_AO0, IMG_AO1, IMG_WORLD, IMG_COUNT };
-+enum { PIPE_COPY, PIPE_BRIGHT, PIPE_BLUR, PIPE_SSAO, PIPE_AOBLUR, PIPE_WORLD, PIPE_COMP, PIPE_COUNT };
++enum { IMG_SCENE, IMG_DEPTH, IMG_BLOOM0, IMG_BLOOM1, IMG_AO0, IMG_AO1, IMG_WORLD,
++	// enhanced path only: what the surface is like (hd_surface.frag), bloom from half to 1/32 size
++	IMG_SURF, IMG_GLOW0, IMG_GLOW1, IMG_GLOW2, IMG_GLOW3, IMG_GLOW4, IMG_COUNT };
++#define GLOW_LEVELS 5
++enum { PIPE_COPY, PIPE_BRIGHT, PIPE_BLUR, PIPE_SSAO, PIPE_AOBLUR, PIPE_WORLD, PIPE_COMP,
++	PIPE_HD_WORLD, PIPE_HD_COMP, PIPE_HD_AO, PIPE_HD_DOWN, PIPE_HD_UP, PIPE_COUNT };
 +
 +// one descriptor set per (pass, inputs); SRC_W variants read the world lighting result instead of the scene
 +enum {
 +	SET_COPY, SET_BLUR_A, SET_BLUR_B, SET_WORLD, SET_BRIGHT_S, SET_BRIGHT_W, SET_SSAO, SET_AOBLUR_A, SET_AOBLUR_B,
-+	SET_COMP_S, SET_COMP_W, SET_COUNT
++	SET_COMP_S, SET_COMP_W, SET_GLOWCOMP_S, SET_GLOWCOMP_W, SET_GLOW0, SET_GLOW1, SET_GLOW2, SET_GLOW3, SET_GLOW4, SET_COUNT
 +};
 +
-+#define BINDINGS 4
++#define BINDINGS 5
++#define HDR_FORMAT VK_FORMAT_R16G16B16A16_SFLOAT
 +
 +static struct {
 +	// cvars, same names and defaults as the OpenGL renderer
@@ -636,10 +683,13 @@
 +	cvar_t *dlights_post, *dlights_intensity, *dlights_spec, *bump, *adapt, *adapt_key, *smoke;
 +	cvar_t *world, *shafts, *sunglow, *sunshadow, *bounce, *ssr, *skypunch, *volumetric, *motionblur, *dof, *dof_focus, *sharpen;
 +	cvar_t *quality, *gfx_version;
++	cvar_t *enhance, *hd_surface, *hd_lightmap, *hd_water, *hd_reflect, *hd_ao, *hd_bloom, *hd_tonemap;
 +
 +	qboolean ready, failed, fresh;
 +	uint32_t width, height;
 +	VkRenderPass scene_pass, pass;
++	VkRenderPass hd_scene_pass, hdr_pass, hdr_add_pass; // enhanced path; the last one keeps the picture
++	qboolean hd, hd_failed, in_scene; // hd: the targets are those of the enhanced path
 +	r_vk_image_t img[IMG_COUNT];
 +	VkFramebuffer fb[IMG_COUNT], scene_fb;
 +	VkSampler linear, nearest;
@@ -652,7 +702,7 @@
 +	qboolean readback_pending[MAX_CONCURRENT_FRAMES];
 +
 +	// per frame state
-+	qboolean sky_seen, comp_world;
++	qboolean sky_seen, comp_world, comp_glow;
 +	float skyk, prev_r[3], prev_u[3], prev_f[3];
 +	qboolean prev_valid;
 +	double last_time, adapt_last;
@@ -682,6 +732,7 @@
 +	{ "r_volumetric",     { 0.0f, 0.0f, 1.0f, 1.3f }},
 +	{ "r_motionblur",     { 0.0f, 0.0f, 0.5f, 0.7f }},
 +	{ "r_dof",            { 0.0f, 0.0f, 0.0f, 0.0f }},
++	{ "r_enhance",        { 0.0f, 1.0f, 1.0f, 1.0f }},
 +	{ "r_smoke",          { 1.0f, 1.7f, 1.7f, 1.7f }},
 +};
 +
@@ -738,6 +789,14 @@
 +	CV( ssao, "r_ssao", "0.9", "screen-space ambient occlusion strength" );
 +	CV( ssao_radius, "r_ssao_radius", "28", "ambient occlusion radius in world units" );
 +	CV( fxaa, "r_fxaa", "1", "FXAA edge smoothing" );
++	CV( enhance, "r_enhance", "1", "enhanced lighting and materials (Vulkan without ray tracing, needs r_post 1); 0 = original look" );
++	CV( hd_surface, "r_hd_surface", "1", "r_enhance: relief and highlights on surfaces" );
++	CV( hd_lightmap, "r_hd_lightmap", "1", "r_enhance: smoother baked light" );
++	CV( hd_water, "r_hd_water", "1", "r_enhance: moving water surface" );
++	CV( hd_reflect, "r_hd_reflect", "1", "r_enhance: reflections on water and metal (needs r_world 1)" );
++	CV( hd_ao, "r_hd_ao", "1", "r_enhance: better ambient occlusion (needs r_ssao)" );
++	CV( hd_bloom, "r_hd_bloom", "1", "r_enhance: wider and softer bloom (needs r_bloom)" );
++	CV( hd_tonemap, "r_hd_tonemap", "1", "r_enhance: keep detail in very bright places" );
 +#undef CV
 +
 +	gEngine.Cmd_AddCommand( "gfx_preset", gfxPreset_f, "apply a graphics quality preset (0-3)" );
@@ -780,16 +839,49 @@
 +	g_post.sky_seen = true;
 +}
 +
-+static VkRenderPass createPostPass( void )
++qboolean R_VkPostSceneIsEnhanced( void )
++{
++	return g_post.in_scene && g_post.hd;
++}
++
++void R_VkPostEnhanceAmounts( vec4_t out )
++{
++	Vector4Set( out, bound( 0.0f, g_post.hd_surface->value, 2.0f ), bound( 0.0f, g_post.hd_lightmap->value, 1.0f ),
++		bound( 0.0f, g_post.hd_water->value, 2.0f ), g_post.world->value ? bound( 0.0f, g_post.hd_reflect->value, 2.0f ) : 0.0f );
++}
++
++void R_VkPostSun( vec3_t to_sun, vec3_t color, float *sky_visible )
++{
++	vec3_t sv = { 0, 0, 0 }, sc = { 0, 0, 0 };
++
++	if( globals.movevars )
++	{
++		VectorCopy( globals.movevars->skyvec, sv );
++		VectorCopy( globals.movevars->skycolor, sc );
++	}
++
++	if( VectorLength( sv ) < 0.01f ) VectorSet( to_sun, 0.35f, 0.25f, 0.9f );
++	else VectorNegate( sv, to_sun );
++	VectorNormalize( to_sun );
++	if( to_sun[2] < 0.0f ) VectorNegate( to_sun, to_sun );
++
++	const float mx = Q_max( sc[0], Q_max( sc[1], sc[2] ));
++	if( mx < 1.0f ) VectorSet( color, 1.0f, 0.92f, 0.75f );
++	else VectorScale( sc, 1.0f / mx, color );
++
++	*sky_visible = g_post.skyk;
++}
++
++static VkRenderPass createPostPass( VkFormat format, qboolean keep )
 +{
 +	const VkAttachmentDescription attachment = {
-+		.format = SWAPCHAIN_FORMAT,
++		.format = format,
 +		.samples = VK_SAMPLE_COUNT_1_BIT,
-+		.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
++		.loadOp = keep ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE,
 +		.storeOp = VK_ATTACHMENT_STORE_OP_STORE,
 +		.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
 +		.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
-+		.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
++		.initialLayout = keep ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
 +		.finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
 +	};
 +	const VkAttachmentReference ref = { .attachment = 0, .layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
@@ -804,10 +896,89 @@
 +	return pass;
 +}
 +
++// colour, what the surface is like, depth
++static VkRenderPass createHdScenePass( void )
++{
++	const VkAttachmentDescription color = {
++		.format = HDR_FORMAT,
++		.samples = VK_SAMPLE_COUNT_1_BIT,
++		.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
++		.storeOp = VK_ATTACHMENT_STORE_OP_STORE,
++		.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
++		.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
++		.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
++		.finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
++	};
++	VkAttachmentDescription depth = color;
++	depth.format = VK_FrameCtlDepthFormat();
++	depth.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
++
++	const VkAttachmentDescription attachments[] = { color, color, depth };
++	const VkAttachmentReference colors[] = {
++		{ .attachment = 0, .layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL },
++		{ .attachment = 1, .layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL },
++	};
++	const VkAttachmentReference depth_ref = { .attachment = 2, .layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
++	const VkSubpassDescription subpass = {
++		.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
++		.colorAttachmentCount = 2, .pColorAttachments = colors,
++		.pDepthStencilAttachment = &depth_ref,
++	};
++	const VkRenderPassCreateInfo rpci = {
++		.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
++		.attachmentCount = 3, .pAttachments = attachments,
++		.subpassCount = 1, .pSubpasses = &subpass,
++	};
++	VkRenderPass pass;
++	XVK_CHECK(vkCreateRenderPass(vk_core.device, &rpci, NULL, &pass));
++	return pass;
++}
++
++static VkPipeline createPostPipeline( const char *frag, VkRenderPass pass, qboolean add )
++{
++	const vk_shader_stage_t stages[] = {
++		{ .stage = VK_SHADER_STAGE_VERTEX_BIT, .filename = "post.vert.spv" },
++		{ .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .filename = frag },
++	};
++	const vk_pipeline_graphics_create_info_t ci = {
++		.layout = g_post.layout,
++		.stages = stages,
++		.num_stages = 2,
++		.depthCompareOp = VK_COMPARE_OP_ALWAYS,
++		.cullMode = VK_CULL_MODE_NONE,
++		.blendEnable = add,
++		.srcColorBlendFactor = VK_BLEND_FACTOR_ONE, .dstColorBlendFactor = VK_BLEND_FACTOR_ONE,
++		.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE, .dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
++		.render_pass = pass,
++	};
++	return VK_PipelineGraphicsCreate( &ci );
++}
++
++// everything of the enhanced path that does not depend on the resolution. False: the original path is used instead
++static qboolean prepareHd( void )
++{
++	if( g_post.hd_scene_pass )
++		return true;
++
++	g_post.hdr_pass = createPostPass( HDR_FORMAT, false );
++	g_post.hdr_add_pass = createPostPass( HDR_FORMAT, true );
++	g_post.hd_scene_pass = createHdScenePass();
++
++	g_post.pipe[PIPE_HD_WORLD] = createPostPipeline( "post_hd_world.frag.spv", g_post.hdr_pass, false );
++	g_post.pipe[PIPE_HD_COMP] = createPostPipeline( "post_hd_comp.frag.spv", VK_NULL_HANDLE, false );
++	g_post.pipe[PIPE_HD_AO] = createPostPipeline( "post_hd_ao.frag.spv", g_post.pass, false );
++	g_post.pipe[PIPE_HD_DOWN] = createPostPipeline( "post_hd_down.frag.spv", g_post.hdr_pass, false );
++	g_post.pipe[PIPE_HD_UP] = createPostPipeline( "post_hd_up.frag.spv", g_post.hdr_add_pass, true );
++
++	for( int i = PIPE_HD_WORLD; i < PIPE_COUNT; i++ )
++		if( !g_post.pipe[i] ) return false;
++	return VK_RenderPrepareEnhanced( g_post.hd_scene_pass );
++}
++
 +static qboolean createStatic( void )
 +{
 +	g_post.scene_pass = VK_FrameCtlCreateScenePass();
-+	g_post.pass = createPostPass();
++	g_post.pass = createPostPass( SWAPCHAIN_FORMAT, false );
 +
 +	for( int i = 0; i < 2; i++ )
 +	{
@@ -839,27 +1010,15 @@
 +	};
 +	XVK_CHECK(vkCreatePipelineLayout(vk_core.device, &plci, NULL, &g_post.layout));
 +
-+	static const char *const frag[PIPE_COUNT] = {
++	static const char *const frag[] = {
 +		"post_copy.frag.spv", "post_bright.frag.spv", "post_blur.frag.spv", "post_ssao.frag.spv",
 +		"post_aoblur.frag.spv", "post_world.frag.spv", "post_comp.frag.spv",
 +	};
 +
-+	for( int i = 0; i < PIPE_COUNT; i++ )
++	for( int i = 0; i < COUNTOF( frag ); i++ )
 +	{
-+		const vk_shader_stage_t stages[] = {
-+			{ .stage = VK_SHADER_STAGE_VERTEX_BIT, .filename = "post.vert.spv" },
-+			{ .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .filename = frag[i] },
-+		};
-+		const vk_pipeline_graphics_create_info_t ci = {
-+			.layout = g_post.layout,
-+			.stages = stages,
-+			.num_stages = 2,
-+			.depthCompareOp = VK_COMPARE_OP_ALWAYS,
-+			.cullMode = VK_CULL_MODE_NONE,
-+			// the composite is drawn inside the window pass, everything else into an offscreen colour target
-+			.render_pass = i == PIPE_COMP ? VK_NULL_HANDLE : g_post.pass,
-+		};
-+		g_post.pipe[i] = VK_PipelineGraphicsCreate( &ci );
++		// the composite is drawn inside the window pass, everything else into an offscreen colour target
++		g_post.pipe[i] = createPostPipeline( frag[i], i == PIPE_COMP ? VK_NULL_HANDLE : g_post.pass, false );
 +		if( !g_post.pipe[i] )
 +		{
 +			gEngine.Con_Printf( S_ERROR "r_post: can't create pipeline for %s, post-processing disabled\n", frag[i] );
@@ -909,7 +1068,7 @@
 +	{
 +		if( g_post.fb[i] ) vkDestroyFramebuffer(vk_core.device, g_post.fb[i], NULL);
 +		g_post.fb[i] = VK_NULL_HANDLE;
-+		R_VkImageDestroy( &g_post.img[i] );
++		if( g_post.img[i].image ) R_VkImageDestroy( &g_post.img[i] );
 +	}
 +
 +	for( int f = 0; f < MAX_CONCURRENT_FRAMES; f++ )
@@ -921,25 +1080,32 @@
 +	g_post.width = g_post.height = 0;
 +}
 +
-+static uint32_t targetWidth( int img ) { return img == IMG_BLOOM0 || img == IMG_BLOOM1 ? Q_max( 1, g_post.width / 4 ) : g_post.width; }
-+static uint32_t targetHeight( int img ) { return img == IMG_BLOOM0 || img == IMG_BLOOM1 ? Q_max( 1, g_post.height / 4 ) : g_post.height; }
++static int targetShift( int img ) { return img == IMG_BLOOM0 || img == IMG_BLOOM1 ? 2 : ( img >= IMG_GLOW0 ? img - IMG_GLOW0 + 1 : 0 ); }
++static uint32_t targetWidth( int img ) { return Q_max( 1, g_post.width >> targetShift( img )); }
++static uint32_t targetHeight( int img ) { return Q_max( 1, g_post.height >> targetShift( img )); }
++static qboolean targetIsHdr( int img ) { return g_post.hd && ( img == IMG_SCENE || img == IMG_WORLD || img >= IMG_SURF ); }
 +
-+static qboolean createTargets( uint32_t width, uint32_t height )
++static qboolean createTargets( uint32_t width, uint32_t height, qboolean hd )
 +{
-+	static const char *const names[IMG_COUNT] = { "post scene", "post depth", "post bloom0", "post bloom1", "post ao0", "post ao1", "post world" };
++	static const char *const names[IMG_COUNT] = { "post scene", "post depth", "post bloom0", "post bloom1", "post ao0", "post ao1", "post world",
++		"post surface", "post glow0", "post glow1", "post glow2", "post glow3", "post glow4" };
 +
 +	XVK_CHECK(vkDeviceWaitIdle(vk_core.device));
 +	destroyTargets();
 +	g_post.width = width;
 +	g_post.height = height;
++	g_post.hd = hd;
 +
 +	for( int i = 0; i < IMG_COUNT; i++ )
 +	{
++		if( i >= IMG_SURF && !hd )
++			break;
++
 +		const r_vk_image_create_t ic = {
 +			.debug_name = names[i],
 +			.width = targetWidth( i ), .height = targetHeight( i ), .depth = 1,
 +			.mips = 1, .layers = 1,
-+			.format = i == IMG_DEPTH ? VK_FrameCtlDepthFormat() : SWAPCHAIN_FORMAT,
++			.format = i == IMG_DEPTH ? VK_FrameCtlDepthFormat() : ( targetIsHdr( i ) ? HDR_FORMAT : SWAPCHAIN_FORMAT ),
 +			.tiling = VK_IMAGE_TILING_OPTIMAL,
 +			.usage = VK_IMAGE_USAGE_SAMPLED_BIT | ( i == IMG_DEPTH ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT :
 +				VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT ),
@@ -952,35 +1118,43 @@
 +
 +		const VkFramebufferCreateInfo fci = {
 +			.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
-+			.renderPass = g_post.pass,
++			.renderPass = targetIsHdr( i ) ? g_post.hdr_pass : g_post.pass,
 +			.attachmentCount = 1, .pAttachments = &g_post.img[i].view,
 +			.width = targetWidth( i ), .height = targetHeight( i ), .layers = 1,
 +		};
 +		XVK_CHECK(vkCreateFramebuffer(vk_core.device, &fci, NULL, &g_post.fb[i]));
 +	}
 +
-+	const VkImageView scene_views[] = { g_post.img[IMG_SCENE].view, g_post.img[IMG_DEPTH].view };
++	const VkImageView scene_views[] = { g_post.img[IMG_SCENE].view, g_post.img[hd ? IMG_SURF : IMG_DEPTH].view, g_post.img[IMG_DEPTH].view };
 +	const VkFramebufferCreateInfo fci = {
 +		.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
-+		.renderPass = g_post.scene_pass,
-+		.attachmentCount = 2, .pAttachments = scene_views,
++		.renderPass = hd ? g_post.hd_scene_pass : g_post.scene_pass,
++		.attachmentCount = hd ? 3 : 2, .pAttachments = scene_views,
 +		.width = width, .height = height, .layers = 1,
 +	};
 +	XVK_CHECK(vkCreateFramebuffer(vk_core.device, &fci, NULL, &g_post.scene_fb));
 +
-+	// inputs of every set, in shader binding order; unused bindings get the depth image
++	// inputs of every set, in shader binding order; unused bindings get the depth image, and so do images that
++	// only the enhanced path has
 +	static const int inputs[SET_COUNT][BINDINGS] = {
-+		[SET_COPY] = { IMG_SCENE, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH },
-+		[SET_BLUR_A] = { IMG_BLOOM0, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH },
-+		[SET_BLUR_B] = { IMG_BLOOM1, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH },
-+		[SET_WORLD] = { IMG_SCENE, IMG_DEPTH, IMG_BLOOM0, IMG_DEPTH },
-+		[SET_BRIGHT_S] = { IMG_SCENE, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH },
-+		[SET_BRIGHT_W] = { IMG_WORLD, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH },
-+		[SET_SSAO] = { IMG_DEPTH, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH },
-+		[SET_AOBLUR_A] = { IMG_AO0, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH },
-+		[SET_AOBLUR_B] = { IMG_AO1, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH },
-+		[SET_COMP_S] = { IMG_SCENE, IMG_BLOOM0, IMG_AO0, IMG_DEPTH },
-+		[SET_COMP_W] = { IMG_WORLD, IMG_BLOOM0, IMG_AO0, IMG_DEPTH },
++		[SET_COPY] = { IMG_SCENE, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH },
++		[SET_BLUR_A] = { IMG_BLOOM0, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH },
++		[SET_BLUR_B] = { IMG_BLOOM1, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH },
++		[SET_WORLD] = { IMG_SCENE, IMG_DEPTH, IMG_BLOOM0, IMG_SURF, IMG_DEPTH },
++		[SET_BRIGHT_S] = { IMG_SCENE, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH },
++		[SET_BRIGHT_W] = { IMG_WORLD, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH },
++		[SET_SSAO] = { IMG_DEPTH, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH },
++		[SET_AOBLUR_A] = { IMG_AO0, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH },
++		[SET_AOBLUR_B] = { IMG_AO1, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH },
++		[SET_COMP_S] = { IMG_SCENE, IMG_BLOOM0, IMG_AO0, IMG_DEPTH, IMG_SURF },
++		[SET_COMP_W] = { IMG_WORLD, IMG_BLOOM0, IMG_AO0, IMG_DEPTH, IMG_SURF },
++		[SET_GLOWCOMP_S] = { IMG_SCENE, IMG_GLOW0, IMG_AO0, IMG_DEPTH, IMG_SURF },
++		[SET_GLOWCOMP_W] = { IMG_WORLD, IMG_GLOW0, IMG_AO0, IMG_DEPTH, IMG_SURF },
++		[SET_GLOW0] = { IMG_GLOW0, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH },
++		[SET_GLOW1] = { IMG_GLOW1, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH },
++		[SET_GLOW2] = { IMG_GLOW2, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH },
++		[SET_GLOW3] = { IMG_GLOW3, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH },
++		[SET_GLOW4] = { IMG_GLOW4, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH, IMG_DEPTH },
 +	};
 +
 +	for( int f = 0; f < MAX_CONCURRENT_FRAMES; f++ )
@@ -996,9 +1170,9 @@
 +
 +			for( int b = 0; b < BINDINGS; b++ )
 +			{
-+				const int img = inputs[s][b];
++				const int img = inputs[s][b] >= IMG_SURF && !hd ? IMG_DEPTH : inputs[s][b];
 +				images[b] = (VkDescriptorImageInfo){
-+					.sampler = img == IMG_DEPTH ? g_post.nearest : g_post.linear,
++					.sampler = img == IMG_DEPTH || img == IMG_SURF ? g_post.nearest : g_post.linear,
 +					.imageView = g_post.img[img].view,
 +					.imageLayout = img == IMG_DEPTH ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
 +				};
@@ -1033,6 +1207,13 @@
 +	if( g_post.nearest ) vkDestroySampler(vk_core.device, g_post.nearest, NULL);
 +	if( g_post.pass ) vkDestroyRenderPass(vk_core.device, g_post.pass, NULL);
 +	if( g_post.scene_pass ) vkDestroyRenderPass(vk_core.device, g_post.scene_pass, NULL);
++	if( g_post.hd_scene_pass )
++	{
++		vkDestroyRenderPass(vk_core.device, g_post.hd_scene_pass, NULL);
++		vkDestroyRenderPass(vk_core.device, g_post.hdr_pass, NULL);
++		vkDestroyRenderPass(vk_core.device, g_post.hdr_add_pass, NULL);
++		g_post.hd_scene_pass = VK_NULL_HANDLE;
++	}
 +
 +	g_post.ready = false;
 +	g_post.pool = VK_NULL_HANDLE;
@@ -1056,20 +1237,20 @@
 +	vkCmdSetScissor(cmdbuf, 0, 1, &scissor);
 +}
 +
-+static void draw( VkCommandBuffer cmdbuf, int frame, int pipe, int set, uint32_t height, float dx, float dy )
++static void draw( VkCommandBuffer cmdbuf, int frame, int pipe, int set, uint32_t height, float dx, float dy, float mode )
 +{
-+	const post_push_t push = { .dir = { dx, dy }, .height = (float)height };
++	const post_push_t push = { .dir = { dx, dy }, .height = (float)height, .mode = mode };
 +	vkCmdBindPipeline(cmdbuf, VK_PIPELINE_BIND_POINT_GRAPHICS, g_post.pipe[pipe]);
 +	vkCmdBindDescriptorSets(cmdbuf, VK_PIPELINE_BIND_POINT_GRAPHICS, g_post.layout, 0, 1, &g_post.sets[frame][set], 0, NULL);
 +	vkCmdPushConstants(cmdbuf, g_post.layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof( push ), &push);
 +	vkCmdDraw(cmdbuf, 3, 1, 0, 0);
 +}
 +
-+static void runPass( VkCommandBuffer cmdbuf, int frame, int pipe, int set, int target, float dx, float dy )
++static void runPassEx( VkCommandBuffer cmdbuf, int frame, int pipe, int set, int target, float dx, float dy, float mode )
 +{
 +	const VkRenderPassBeginInfo rpbi = {
 +		.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
-+		.renderPass = g_post.pass,
++		.renderPass = pipe == PIPE_HD_UP ? g_post.hdr_add_pass : ( targetIsHdr( target ) ? g_post.hdr_pass : g_post.pass ),
 +		.framebuffer = g_post.fb[target],
 +		.renderArea.extent = { targetWidth( target ), targetHeight( target ) },
 +	};
@@ -1077,20 +1258,41 @@
 +	fullBarrier( cmdbuf );
 +	vkCmdBeginRenderPass(cmdbuf, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
 +	setViewport( cmdbuf, targetWidth( target ), targetHeight( target ));
-+	draw( cmdbuf, frame, pipe, set, targetHeight( target ), dx, dy );
++	draw( cmdbuf, frame, pipe, set, targetHeight( target ), dx, dy, mode );
 +	vkCmdEndRenderPass(cmdbuf);
++}
++
++static void runPass( VkCommandBuffer cmdbuf, int frame, int pipe, int set, int target, float dx, float dy )
++{
++	runPassEx( cmdbuf, frame, pipe, set, target, dx, dy, 0 );
 +}
 +
 +qboolean R_VkPostBeginScene( VkCommandBuffer cmdbuf, uint32_t width, uint32_t height )
 +{
++	g_post.in_scene = false;
 +	if( !g_post.post || !g_post.post->value || g_post.failed )
 +		return false;
 +
-+	if(( !g_post.ready && !createStatic( )) || (( width != g_post.width || height != g_post.height ) && !createTargets( width, height )))
++	if( !g_post.ready && !createStatic( ))
 +	{
 +		g_post.failed = true;
 +		return false;
 +	}
++
++	qboolean hd = g_post.enhance->value != 0.0f && !g_post.hd_failed;
++	if( hd && !prepareHd( ))
++	{
++		gEngine.Con_Printf( S_ERROR "r_enhance: can't create the pipelines, drawing without it\n" );
++		g_post.hd_failed = true;
++		hd = false;
++	}
++
++	if(( width != g_post.width || height != g_post.height || hd != g_post.hd ) && !createTargets( width, height, hd ))
++	{
++		g_post.failed = true;
++		return false;
++	}
++	g_post.in_scene = true;
 +
 +	fullBarrier( cmdbuf );
 +
@@ -1101,7 +1303,8 @@
 +		int n = 0;
 +		for( int i = 0; i < IMG_COUNT; i++ )
 +		{
-+			if( i == IMG_DEPTH || i == IMG_SCENE ) continue;
++			if( i == IMG_DEPTH || i == IMG_SCENE || i == IMG_SURF ) continue;
++			if( i > IMG_SURF && !g_post.hd ) break;
 +			barriers[n++] = (VkImageMemoryBarrier){
 +				.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
 +				.dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
@@ -1120,12 +1323,17 @@
 +		{ .color = {.float32 = {0.f, 0.f, 0.f, 1.f}}},
 +		{ .depthStencil = {1.f, 0}},
 +	};
++	const VkClearValue clear_hd[] = {
++		{ .color = {.float32 = {0.f, 0.f, 0.f, 1.f}}},
++		{ .color = {.float32 = {0.f, 0.f, 0.f, 0.f}}},
++		{ .depthStencil = {1.f, 0}},
++	};
 +	const VkRenderPassBeginInfo rpbi = {
 +		.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
-+		.renderPass = g_post.scene_pass,
++		.renderPass = hd ? g_post.hd_scene_pass : g_post.scene_pass,
 +		.framebuffer = g_post.scene_fb,
 +		.renderArea.extent = { width, height },
-+		.clearValueCount = 2, .pClearValues = clear,
++		.clearValueCount = hd ? 3 : 2, .pClearValues = hd ? clear_hd : clear,
 +	};
 +	vkCmdBeginRenderPass(cmdbuf, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
 +	setViewport( cmdbuf, width, height );
@@ -1251,6 +1459,7 @@
 +	post_ubo_t ubo;
 +
 +	vkCmdEndRenderPass(cmdbuf); // scene
++	g_post.in_scene = false;
 +	g_post.last_time = now;
 +	g_post.comp_world = world;
 +	memset( &ubo, 0, sizeof( ubo ));
@@ -1259,25 +1468,13 @@
 +
 +	// sun direction in view space, sky visibility (smoothed), previous camera orientation
 +	{
-+		vec3_t sv = { 0, 0, 0 }, toSun, sc = { 0, 0, 0 };
++		vec3_t toSun, sc;
++		float sky_visible;
 +
 +		g_post.skyk += (( g_post.sky_seen ? 1.0f : 0.0f ) - g_post.skyk ) * ( 1.0f - expf( -wdt * 3.0f ));
 +		g_post.sky_seen = false;
 +
-+		if( globals.movevars )
-+		{
-+			VectorCopy( globals.movevars->skyvec, sv );
-+			VectorCopy( globals.movevars->skycolor, sc );
-+		}
-+
-+		if( VectorLength( sv ) < 0.01f ) VectorSet( toSun, 0.35f, 0.25f, 0.9f );
-+		else VectorNegate( sv, toSun );
-+		VectorNormalize( toSun );
-+		if( toSun[2] < 0.0f ) VectorNegate( toSun, toSun );
-+
-+		const float mx = Q_max( sc[0], Q_max( sc[1], sc[2] ));
-+		if( mx < 1.0f ) VectorSet( sc, 1.0f, 0.92f, 0.75f );
-+		else VectorScale( sc, 1.0f / mx, sc );
++		R_VkPostSun( toSun, sc, &sky_visible );
 +
 +		Vector4Set( ubo.sunv, DotProduct( toSun, g_camera.vright ), DotProduct( toSun, g_camera.vup ), DotProduct( toSun, g_camera.vforward ), 0 );
 +		Vector4Set( ubo.suncol, sc[0], sc[1], sc[2], 0 );
@@ -1318,6 +1515,16 @@
 +	Vector4Set( ubo.w1, g_post.bounce->value, g_post.ssr->value, g_post.skypunch->value, g_post.volumetric->value );
 +	ubo.w2[1] = g_post.dof->value;
 +	ubo.w2[2] = g_post.dof_focus->value;
++	const qboolean glow = g_post.hd && bloom && g_post.hd_bloom->value > 0.0f;
++	const qboolean hd_ao = g_post.hd && ao && g_post.hd_ao->value > 0.0f;
++	if( g_post.hd )
++	{
++		vec4_t amounts;
++		R_VkPostEnhanceAmounts( amounts );
++		Vector4Set( ubo.hd, bound( 0.0f, g_post.hd_tonemap->value, 1.0f ), hd_ao ? g_post.hd_ao->value : 0.0f, glow ? g_post.hd_bloom->value : 0.0f, amounts[3] );
++		ubo.hd2[0] = amounts[0];
++	}
++	g_post.comp_glow = glow;
 +	memcpy( g_post.ubo[frame].mapped, &ubo, sizeof( ubo ));
 +
 +	const float bw = (float)targetWidth( IMG_BLOOM0 ), bh = (float)targetHeight( IMG_BLOOM0 );
@@ -1331,10 +1538,22 @@
 +			runPass( cmdbuf, frame, PIPE_BLUR, SET_BLUR_A, IMG_BLOOM1, 2.0f / bw, 0 );
 +			runPass( cmdbuf, frame, PIPE_BLUR, SET_BLUR_B, IMG_BLOOM0, 0, 2.0f / bh );
 +		}
-+		runPass( cmdbuf, frame, PIPE_WORLD, SET_WORLD, IMG_WORLD, 0, 0 );
++		runPass( cmdbuf, frame, g_post.hd ? PIPE_HD_WORLD : PIPE_WORLD, SET_WORLD, IMG_WORLD, 0, 0 );
 +	}
 +
-+	if( bloom )
++	if( glow )
++	{
++		int from = world ? IMG_WORLD : IMG_SCENE;
++		for( int i = 0; i < GLOW_LEVELS; i++ )
++		{
++			const int set = i ? SET_GLOW0 + i - 1 : ( world ? SET_BRIGHT_W : SET_BRIGHT_S );
++			runPassEx( cmdbuf, frame, PIPE_HD_DOWN, set, IMG_GLOW0 + i, 1.0f / targetWidth( from ), 1.0f / targetHeight( from ), i ? 0.0f : 1.0f );
++			from = IMG_GLOW0 + i;
++		}
++		for( int i = GLOW_LEVELS - 1; i > 0; i-- )
++			runPass( cmdbuf, frame, PIPE_HD_UP, SET_GLOW0 + i, IMG_GLOW0 + i - 1, 1.0f / targetWidth( IMG_GLOW0 + i ), 1.0f / targetHeight( IMG_GLOW0 + i ));
++	}
++	else if( bloom )
 +	{
 +		runPass( cmdbuf, frame, PIPE_BRIGHT, world ? SET_BRIGHT_W : SET_BRIGHT_S, IMG_BLOOM0, 0, 0 );
 +		for( int i = 0; i < 2; i++ )
@@ -1346,8 +1565,8 @@
 +
 +	if( ao )
 +	{
-+		runPass( cmdbuf, frame, PIPE_SSAO, SET_SSAO, IMG_AO0, 0, 0 );
-+		for( int i = 0; i < 2; i++ )
++		runPass( cmdbuf, frame, hd_ao ? PIPE_HD_AO : PIPE_SSAO, SET_SSAO, IMG_AO0, 0, 0 );
++		for( int i = 0; i < ( hd_ao ? 1 : 2 ); i++ )
 +		{
 +			runPass( cmdbuf, frame, PIPE_AOBLUR, SET_AOBLUR_A, IMG_AO1, 1.0f / width, 0 );
 +			runPass( cmdbuf, frame, PIPE_AOBLUR, SET_AOBLUR_B, IMG_AO0, 0, 1.0f / height );
@@ -1383,11 +1602,12 @@
 +
 +void R_VkPostComposite( VkCommandBuffer cmdbuf, int frame )
 +{
-+	draw( cmdbuf, frame, PIPE_COMP, g_post.comp_world ? SET_COMP_W : SET_COMP_S, g_post.height, 0, 0 );
++	const int set = ( g_post.comp_glow ? SET_GLOWCOMP_S : SET_COMP_S ) + ( g_post.comp_world ? 1 : 0 );
++	draw( cmdbuf, frame, g_post.hd ? PIPE_HD_COMP : PIPE_COMP, set, g_post.height, 0, 0, 0 );
 +}
 --- /dev/null
 +++ b/ref/vk/vk_post.h
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,35 @@
 +#pragma once
 +#include "vk_core.h"
 +#include "xash3d_types.h"
@@ -1405,6 +1625,12 @@
 +void R_VkPostComposite( VkCommandBuffer cmdbuf, int frame );
 +
 +void R_VkPostSkySeen( void );
++
++// Enhanced raster path (r_enhance)
++// true between R_VkPostBeginScene and the end of the scene when it draws into the floating point targets
++qboolean R_VkPostSceneIsEnhanced( void );
++void R_VkPostEnhanceAmounts( vec4_t out ); // surface detail, smooth lightmaps, water, reflections
++void R_VkPostSun( vec3_t to_sun, vec3_t color, float *sky_visible );
 +qboolean R_VkPostPerPixelDlights( void );
 +float R_VkPostSmoke( void );
 +
@@ -1487,6 +1713,28 @@
  			return BrushSurface_Hidden;
  		//}
  
+@@ -772,6 +777,7 @@
+ 			.material = NULL,
+ 			.old_texture = -1,
+ 		},
++		.shade = kVkRenderShade_Water,
+ 	});
+ 
+ 	APROF_SCOPE_END(brush_draw_water);
+@@ -1668,6 +1674,13 @@
+ 
+ 					vertex.lm_tc[0] = s;
+ 					vertex.lm_tc[1] = t;
++
++					// Where this surface's light is in the atlas (centres of the first and last sample), for filtering across several samples
++					const int smax = info->lightextents[0] / sample_size, tmax = info->lightextents[1] / sample_size;
++#define LM_UNORM16(v) ((uint32_t)(((v) + 0.5f) * (65535.f / BLOCK_SIZE) + 0.5f))
++					vertex.lm_min = LM_UNORM16(surf->light_s) | (LM_UNORM16(surf->light_t) << 16);
++					vertex.lm_max = LM_UNORM16(surf->light_s + smax) | (LM_UNORM16(surf->light_t + tmax) << 16);
++#undef LM_UNORM16
+ 				}
+ 
+ 				// Compute smoothed normal if needed
 --- a/ref/vk/vk_textures.h
 +++ b/ref/vk/vk_textures.h
 @@ -14,6 +14,12 @@

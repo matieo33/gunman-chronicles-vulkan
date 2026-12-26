@@ -1414,18 +1414,21 @@
  void CMenuMain::_VidInit()
 --- a/3rdparty/mainui/menus/Video.cpp
 +++ b/3rdparty/mainui/menus/Video.cpp
-@@ -24,6 +24,10 @@
+@@ -24,6 +24,13 @@
  
  #define ART_BANNER		"gfx/shell/head_video"
  
 +void UI_GraphicsFx_Menu( void );
 +void UI_RayTracing_Menu( void );
 +void UI_GraphicsExp_Menu( void );
++void UI_PathTracing_Menu( void );
++void UI_PathTracingLight_Menu( void );
++void UI_PathTracingPicture_Menu( void );
 +
  class CMenuVideo : public CMenuFramework
  {
  public:
-@@ -46,6 +50,17 @@
+@@ -46,6 +53,23 @@
  		menu_video->AddItem( menu_video->banner );
  		menu_video->AddButton( L( "Video options" ), L( "Set video options such as screen size, gamma and image quality." ), PC_VID_OPT, UI_VidOptions_Menu, QMF_NOTIFY );
  		menu_video->AddButton( L( "Video modes" ), L( "Set video modes and configure 3D accelerators." ), PC_VID_MODES, UI_VidModes_Menu, QMF_NOTIFY );
@@ -1436,6 +1439,12 @@
 +			menu_video->AddButton( L( "Graphics effects" ), L( "Quality presets and switches for lighting, shadows, reflections and post-processing effects." ), PC_VID_OPT, UI_GraphicsFx_Menu, QMF_NOTIFY );
 +		if( !stricmp( EngFuncs::GetCvarString( "r_refdll_loaded" ), "vk" ))
 +			menu_video->AddButton( L( "Ray tracing" ), L( "Hardware ray tracing: on or off, quality and brightness. Off by default." ), PC_VID_OPT, UI_RayTracing_Menu, QMF_NOTIFY );
++		if( !stricmp( EngFuncs::GetCvarString( "r_refdll_loaded" ), "rt" ))
++		{
++			menu_video->AddButton( L( "Path tracing" ), L( "Quality presets, upscaling, frame generation, bounces and reflections." ), PC_VID_OPT, UI_PathTracing_Menu, QMF_NOTIFY );
++			menu_video->AddButton( L( "Lighting" ), L( "Strength of the sun, sky, lamps and flashlight, haze and water." ), PC_VID_OPT, UI_PathTracingLight_Menu, QMF_NOTIFY );
++			menu_video->AddButton( L( "Picture" ), L( "Eye adaptation, colours, glow and screen effects." ), PC_VID_OPT, UI_PathTracingPicture_Menu, QMF_NOTIFY );
++		}
 +		if( gl )
 +		{
 +			menu_video->AddButton( L( "Experimental" ), L( "Ray traced shadows, ambient occlusion and reflections, and probe bounce lighting. Off by default." ), PC_VID_OPT, UI_GraphicsExp_Menu, QMF_NOTIFY );
@@ -1501,7 +1510,7 @@
  }
  
  void CMenuVidOptions::_VidInit()
-@@ -310,9 +331,10 @@
+@@ -310,9 +331,18 @@
  {
  	bool gl_active = !strnicmp( EngFuncs::GetCvarString( "r_refdll_loaded" ), "gl", 2 );
  	bool soft_active = !stricmp( EngFuncs::GetCvarString( "r_refdll_loaded" ), "soft" );
@@ -1509,13 +1518,21 @@
 -	detailtex.SetGrayed( !gl_active );
 -	detailtex.SetInactive( !gl_active );
 +	bool vk_active = !stricmp( EngFuncs::GetCvarString( "r_refdll_loaded" ), "vk" );
++	bool rt_active = !stricmp( EngFuncs::GetCvarString( "r_refdll_loaded" ), "rt" );
++
++	// they change lightmaps, which the path tracer does not use. It has its own on the Picture page
++	if( rt_active )
++	{
++		gammaIntensity.Hide();
++		brightness.Hide();
++	}
 +
 +	detailtex.SetGrayed( !gl_active && !vk_active );
 +	detailtex.SetInactive( !gl_active && !vk_active );
  
  	vbo.SetGrayed( !gl_active );
  	vbo.SetInactive( !gl_active );
-@@ -337,8 +359,8 @@
+@@ -337,8 +367,8 @@
  		}
  	}
  
@@ -1526,7 +1543,7 @@
  
  	overbright.SetGrayed( !gl_active );
  	overbright.SetInactive( !gl_active );
-@@ -380,7 +402,21 @@
+@@ -380,7 +410,21 @@
  		filtering.SetInactive( true );
  	}
  

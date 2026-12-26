@@ -41,8 +41,11 @@ New-Item -ItemType Directory -Force $RunDir | Out-Null
 foreach ($f in "$BuildDir\engine\xash.dll", "$BuildDir\x64\bin\Release\gunman.dll", "$BuildDir\x64\bin\Release\client.dll") {
   if (-not (Test-Path $f)) { throw "Not built yet: $f (run scripts\build.ps1 -Target all)" }
 }
-# Engine, both renderers, menu, SDL2.dll and Vulkan shaders. ref_vk loads *.spv and rt.meat by bare name, so they belong in the run folder root.
+# Engine, the renderers, menu, SDL2.dll and Vulkan shaders. ref_vk loads *.spv and rt.meat by bare name, so they belong in the run folder root.
 Copy-Item "$BuildDir\engine\*" $RunDir -Force
+# The path tracer's shaders and data. Its libraries lie beside xash3d.exe, where Windows and the library itself look for them.
+Copy-Item "$BuildDir\engine\rt" $RunDir -Recurse -Force
+Copy-Item "$Root\src\compat\rt" $RunDir -Recurse -Force
 
 $rw = Join-Path $RunDir "rewolf"
 New-Item -ItemType Directory -Force "$rw\dlls","$rw\cl_dlls" | Out-Null
@@ -62,6 +65,8 @@ Copy-Item "$BuildDir\x64\bin\Release\client.dll" "$rw\cl_dlls\client_amd64.dll" 
 # Labels for the menu. It expects a localisation file, which the retail game does not ship.
 New-Item -ItemType Directory -Force "$rw\resource" | Out-Null
 Copy-Item "$Root\src\compat\menu_strings_english.txt" "$rw\resource\rewolf_english.txt" -Force
+# Subtitles. This copy goes before one in the game folder.
+Copy-Item "$Root\src\compat\subtitles.txt" "$rw\subtitles.txt" -Force
 
 # Maps and cameras behind the main menu. Adds the project's own to what the game folder or the player (bgcam_save) already has.
 $cams = @(Get-Content "$Root\src\compat\menu_bgcam.txt" | Where-Object { $_.Trim() })
@@ -176,6 +181,7 @@ pause
 Set-Content "$RunDir\play.bat" (New-Launcher "" "Renderer chosen in the video menu" "0") -Encoding Oem
 Set-Content "$RunDir\play_opengl.bat" (New-Launcher "gl" "OpenGL" "0") -Encoding Oem
 Set-Content "$RunDir\play_vulkan.bat" (New-Launcher "vk" "Vulkan, ray tracing available in the video menu" "0") -Encoding Oem
+Set-Content "$RunDir\play_pathtracing.bat" (New-Launcher "rt" "Path tracing renderer (Xash-RT Improved)" "0") -Encoding Oem
 # Raster (non-ray-traced): RT needs per-map .rad light files that Gunman lacks ("The map will be completely black").
 Set-Content "$RunDir\play_vulkan_raster.bat" (New-Launcher "vk" "Vulkan, plain raster (ray tracing force-disabled)" "1") -Encoding Oem
 # Co-op: a dedicated server, which needs no player or window of its own. Its settings are written once and then belong to the user.

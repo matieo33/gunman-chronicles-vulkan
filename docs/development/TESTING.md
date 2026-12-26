@@ -30,7 +30,8 @@ There are **no automated gameplay or rendering tests**. A passing run does not m
 | Permissions, `server_admin.cpp`, `patches/engine/22` | Dedicated server and two clients: a plain player tries `give`, `god`, `impulse 101`, `ent_create`, `admin give`; grant, reconnect, change level, revoke; then `god` in single player |
 | Headers in `src/game/{engine,common,pm_shared}` | The ABI check must pass; rebuild both DLLs |
 | `ref/gl` | `test.ps1`; one indoor and one outdoor map; also with `r_post 0` |
-| `ref/vk` | `test.ps1`; one indoor and one outdoor map in raster mode; also `-vkvalidate` |
+| `ref/vk` | `test.ps1`; one indoor and one outdoor map in raster mode; also `-vkvalidate`, and `r_enhance 0` and `1`. [Compare pictures](VISUAL_TESTING.md) |
+| `ref/rt`, `src/compat/rt` | `test.ps1`; menu film, HUD, weapon, flashlight, water; switch to it and back during a game; rename `RayTracedGL1.dll` and start: a message, then the old renderer. `vtest.py shoot --ref rt` for pictures |
 | Shaders | SPIR-V validation, then as above |
 | `3rdparty/mainui` | Every menu page, change and reload settings |
 | `engine/` | Under both renderers: start, new game, save and load, console, clean exit |

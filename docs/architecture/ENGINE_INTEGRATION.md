@@ -42,6 +42,9 @@ file (`dlls/hl.def`). Shared struct layouts are checked by `scripts/check_abi.py
 | `engine/22_server_security` | `COM_SecureRandom` for seeds and challenges. The rest of the server protection is in `engine/01`, `03` and `17`, which own those files: `SV_Permission`, `SV_MayCheat`, `SV_IsFlooding`, `SV_CheckAutoCheats` |
 | `engine/23_turning_movers` | With `engine/03` and `16`: on a turning train or lift in multiplayer, the view turns with the train as it is drawn, not in steps with every server update |
 | `engine/26_fps_limit_vsync` | With `engine/03`: `fps_max` also applies while VSync is on. Near the refresh rate VSync sets the pace (`Host_MaxFPS`) |
+| `engine/28_path_tracer` | Builds `ref/rt`, flag `ref.path_tracer`. With `engine/03`: the renderer's entry in the list, the reason when one cannot start, `-refprev`, one held frame at level changes. With `engine/19`: the player's own body for `ref_rt` |
+| `ui/30_path_tracing_menu` | Pages of the path tracing renderer (`PathTracing.cpp`). Their entries under Video are in `ui/04` |
+| `renderer/rt/29_ref_rt` | [Path tracing renderer](../rendering/rt/OVERVIEW.md). `ref/rt` starts as a copy of `ref/gl` of Xash-RT Improved, made by `patches.py` |
 | `ui/10_mainui_renderer_restart` | Video modes offers to restart when the renderer changes (command `vid_restart_renderer` in `engine/03`) |
 | `ui/12_mainui_no_update` | No "Update" button in the Configuration menu |
 | `ui/13_mainui_4k_font` | Font texture page grows to fit large fonts; 4K crashed without it |
@@ -52,6 +55,7 @@ file (`dlls/hl.def`). Shared struct layouts are checked by `scripts/check_abi.py
 | `renderer/vk/15_ref_vk_player_weapons` | Vulkan: the weapon model attached to another player |
 | `renderer/vk/24_ref_vk_raytracing` | Vulkan ray tracing: shadow rays, bounced light, filter fixes, memory reserved on first use, optional extensions |
 | `renderer/vk/25_ref_vk_light_reuse` | Vulkan ray tracing: light picking and reuse (ReSTIR), noise filter over many frames, temporal upscaling. `-vkvalidate_gpu` |
+| `renderer/vk/27_ref_vk_enhance` | Shaders of the [enhanced raster path](../rendering/vk/ENHANCED_PATH.md). Its C code is in patches 05, 11 and 24, which own those files |
 
 Renderer patches are kept apart; see [where to add code](../rendering/OVERVIEW.md#where-to-add-or-change-code).
 
